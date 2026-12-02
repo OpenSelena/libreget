@@ -6,12 +6,12 @@ use super::args::{
 use super::cookies::resolve_active_cookies;
 use super::fetcher::{ensure_latest_gallery_dl, resolve_gallery_dl, resolve_yt_dlp};
 use super::ledger::{self, NamiMediaRecord};
+use crate::runtime::CoreRuntime;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use crate::runtime::CoreRuntime;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio_util::sync::CancellationToken;

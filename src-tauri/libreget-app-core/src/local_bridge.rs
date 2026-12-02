@@ -307,9 +307,8 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
         }
         Body::from_stream(ReaderStream::new(file.take(length)))
     } else if let MediaSource::ContentUri { uri, .. } = grant.source {
-        let stream = futures::stream::unfold(
-            (uri, start, length),
-            move |(uri, pos, rem)| async move {
+        let stream =
+            futures::stream::unfold((uri, start, length), move |(uri, pos, rem)| async move {
                 if rem == 0 {
                     return None;
                 }
@@ -330,8 +329,7 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
                     Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
                     (uri, pos + read, next_rem),
                 ))
-            },
-        );
+            });
         Body::from_stream(stream)
     } else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -1012,10 +1010,7 @@ async fn mcp_post(
                 .into_response()
         }
     };
-    match crate::providers::app_hooks()
-        .mcp_handle_body(&msg)
-        .await
-    {
+    match crate::providers::app_hooks().mcp_handle_body(&msg).await {
         Some(resp) => (StatusCode::OK, Json(resp)).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }

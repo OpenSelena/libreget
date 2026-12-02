@@ -66,10 +66,7 @@ impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
     }
 
     async fn write_content_uri(&self, uri: &str, data: &[u8]) -> Result<(), String> {
-        self.app
-            .libreget_android()
-            .write_content_uri(uri, data)
-            .await
+        self.app.libreget_android().write_content_uri(uri, data).await
     }
 
     fn content_uri_stat(&self, uri: &str) -> Option<(u64, String)> {
@@ -77,9 +74,7 @@ impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
     }
 
     fn content_uri_read_chunk(&self, uri: &str, offset: u64, len: usize) -> Option<Vec<u8>> {
-        self.app
-            .libreget_android()
-            .read_content_uri_chunk(uri, offset, len)
+        self.app.libreget_android().read_content_uri_chunk(uri, offset, len)
     }
 }
 
