@@ -31,4 +31,5 @@ panic = "abort"
 codegen-units = 1
 lto = "thin"
 opt-level = "s"
-strip = true
+# Keep UniFFI metadata symbols in target/*.so; cargo-ndk and AGP strip packaged libs.
+strip = "none"
