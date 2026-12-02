@@ -3,6 +3,10 @@
 # UniFFI & JNA bindings
 -keep class com.sun.jna.** { *; }
 -dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 -keep class * implements com.sun.jna.Library { *; }
 -keep class * implements com.sun.jna.Structure { *; }
 -keep class * implements com.sun.jna.Callback { *; }
