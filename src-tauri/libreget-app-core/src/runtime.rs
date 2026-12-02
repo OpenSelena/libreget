@@ -24,7 +24,7 @@ struct TokioTaskSpawner {
 
 impl TaskSpawner for TokioTaskSpawner {
     fn spawn_boxed(&self, fut: Pin<Box<dyn Future<Output = ()> + Send>>) {
-        let _ = self.handle.spawn(fut);
+        self.handle.spawn(fut);
     }
 }
 

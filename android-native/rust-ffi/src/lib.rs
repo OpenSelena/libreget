@@ -961,10 +961,8 @@ impl LibreGetEngine {
                     Err(e) => last_err = Some(e),
                 }
             }
-            if ids.is_empty() {
-                if let Some(err) = last_err {
-                    return Err(err);
-                }
+            if let (true, Some(err)) = (ids.is_empty(), last_err) {
+                return Err(err);
             }
             Ok(ids)
         })
