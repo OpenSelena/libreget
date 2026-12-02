@@ -10,9 +10,7 @@ use libreget_app_core::core::queue::{
     emit_queue_state_from_state, set_queue_observer, start_scheduler, DownloadQueue, QueueItemInfo,
     QueueObserver, QueueStatus,
 };
-use libreget_app_core::providers::{
-    install_default_core_providers, set_app_hooks, AppHooks,
-};
+use libreget_app_core::providers::{install_default_core_providers, set_app_hooks, AppHooks};
 use libreget_app_core::storage::config::{load_settings_standalone, save_settings_standalone};
 use libreget_app_core::{AppState, CoreRuntime, EventSink};
 use libreget_core::core::external_runner::{
@@ -20,8 +18,7 @@ use libreget_core::core::external_runner::{
 };
 use libreget_core::core::registry::PlatformRegistry;
 use libreget_core::fs_paths::{
-    has_custom_paths, is_virtual_output_uri, set_app_paths, AndroidPaths,
-    ANDROID_MEDIA_DEFAULT_URI,
+    has_custom_paths, is_virtual_output_uri, set_app_paths, AndroidPaths, ANDROID_MEDIA_DEFAULT_URI,
 };
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
@@ -261,9 +258,7 @@ impl ExternalRunner for NativeExternalRunner {
     }
 
     fn is_available_sync(&self, tool: &str) -> bool {
-        self.bridge
-            .is_available(tool.to_string())
-            .unwrap_or(false)
+        self.bridge.is_available(tool.to_string()).unwrap_or(false)
     }
 
     async fn version(&self, tool: &str) -> Option<String> {
@@ -287,9 +282,7 @@ impl ExternalRunner for NativeExternalRunner {
             "yt-dlp" => {
                 tokio::task::spawn_blocking(move || bridge.update_ytdlp(channel_owned)).await
             }
-            "gallery-dl" => {
-                tokio::task::spawn_blocking(move || bridge.update_gallery_dl()).await
-            }
+            "gallery-dl" => tokio::task::spawn_blocking(move || bridge.update_gallery_dl()).await,
             _ => anyhow::bail!("Updating '{}' is not supported on mobile", tool),
         }
         .map_err(|e| anyhow::anyhow!("Update task panicked: {}", e))?
@@ -490,8 +483,7 @@ impl QueueObserver for NativeQueueObserver {
         if active_count == 0 && prev_active == 0 {
             return;
         }
-        if active_count > 0 && active_count == prev_active && now_ms.saturating_sub(last_ms) < 500
-        {
+        if active_count > 0 && active_count == prev_active && now_ms.saturating_sub(last_ms) < 500 {
             return;
         }
         LAST_FG_UPDATE_MS.store(now_ms, Ordering::Relaxed);
@@ -717,7 +709,10 @@ impl LibreGetEngine {
 
         let mut current_settings = load_settings_standalone();
         let should_reset_default = {
-            let raw_out_cow = current_settings.download.default_output_dir.to_string_lossy();
+            let raw_out_cow = current_settings
+                .download
+                .default_output_dir
+                .to_string_lossy();
             let raw_out = raw_out_cow.trim();
             raw_out.is_empty()
                 || raw_out == "/storage/emulated/0/Download"
@@ -727,8 +722,7 @@ impl LibreGetEngine {
                 || Path::new(raw_out) == staging_path
         };
         if should_reset_default {
-            current_settings.download.default_output_dir =
-                PathBuf::from(ANDROID_MEDIA_DEFAULT_URI);
+            current_settings.download.default_output_dir = PathBuf::from(ANDROID_MEDIA_DEFAULT_URI);
             if let Err(err) = save_settings_standalone(&current_settings) {
                 tracing::warn!("Failed to normalize Android default_output_dir: {}", err);
             }
@@ -1128,7 +1122,8 @@ impl LibreGetEngine {
     }
 
     pub fn update_settings(&self, patch_json: String) -> Result<String, FfiError> {
-        let updated = settings::core_update_settings(&self.core_rt, &patch_json).map_err(ffi_err)?;
+        let updated =
+            settings::core_update_settings(&self.core_rt, &patch_json).map_err(ffi_err)?;
         to_json(&updated)
     }
 
@@ -1298,8 +1293,8 @@ impl LibreGetEngine {
                 guard.as_ref().cloned()
             };
             if let Some(session) = session {
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), session.stop())
-                    .await;
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), session.stop()).await;
             }
         });
     }
