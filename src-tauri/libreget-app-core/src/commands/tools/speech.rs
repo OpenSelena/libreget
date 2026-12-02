@@ -29,7 +29,6 @@ pub async fn tool_tts_speak(
                 .unwrap_or("tts");
             if let Some(exported_srt) = crate::providers::app_hooks()
                 .post_download_export(
-                    &app,
                     srt,
                     title,
                     "tools",

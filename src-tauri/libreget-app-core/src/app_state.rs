@@ -1,9 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::external_url::ExternalUrlEvent;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalUrlEvent {
+    pub url: String,
+    pub source: String,
+    pub action: String,
+}
 
 pub struct P2pSendHandle {
     pub cancel_token: CancellationToken,

@@ -1,9 +1,9 @@
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_hwaccel_info() -> libreget_core::core::hwaccel::HwAccelInfo {
     libreget_core::core::hwaccel::detect_hwaccel().await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn diagnose_download_error(stderr: String) -> Option<crate::core::root_cause::Diagnosis> {
     crate::core::root_cause::diagnose(&stderr)
 }
@@ -12,7 +12,7 @@ pub fn diagnose_download_error(stderr: String) -> Option<crate::core::root_cause
 ///
 /// As linhas ja saem redigidas pelo `flight_recorder::redact` — token, cookie e
 /// caminho com nome de usuario nao chegam ate aqui.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn flight_recorder_dump() -> Vec<String> {
     crate::core::flight_recorder::dump()
 }
@@ -21,7 +21,7 @@ pub fn flight_recorder_dump() -> Vec<String> {
 ///
 /// Existe porque o usuario tem que poder decidir nao mandar nada, mesmo depois
 /// de ter aberto o relatorio.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn flight_recorder_clear() {
     crate::core::flight_recorder::clear();
 }
@@ -33,12 +33,11 @@ pub fn flight_recorder_clear() {
 /// aulas custa muito mais do que a checagem. Nao consulta a rede: as perguntas
 /// caras (tamanho real de cada item) ficam de fora de proposito — a resposta
 /// util e "vale comecar?", nao "quanto exatamente".
-#[tauri::command]
-pub async fn preflight_batch(
-    state: tauri::State<'_, crate::AppState>,
+pub fn core_preflight_batch(
+    state: &crate::AppState,
     urls: Vec<String>,
     output_dir: Option<String>,
-) -> Result<crate::core::preflight::PreflightReport, String> {
+) -> crate::core::preflight::PreflightReport {
     let checks = classificar_lote(urls, |u| state.registry.find_platform(u).is_some());
 
     let livre = output_dir
@@ -47,7 +46,17 @@ pub async fn preflight_batch(
         .as_deref()
         .and_then(crate::core::preflight::available_space);
 
-    Ok(crate::core::preflight::build_report(checks, livre))
+    crate::core::preflight::build_report(checks, livre)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn preflight_batch(
+    state: tauri::State<'_, crate::AppState>,
+    urls: Vec<String>,
+    output_dir: Option<String>,
+) -> Result<crate::core::preflight::PreflightReport, String> {
+    Ok(core_preflight_batch(&state, urls, output_dir))
 }
 
 /// Classifica cada URL do lote. Separado do comando para poder ser testado sem

@@ -47,7 +47,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn yt_templates_list() -> Result<Vec<YtTemplate>, String> {
     Ok(load().templates)
 }
@@ -59,7 +59,7 @@ pub struct SaveRequest {
     pub args: Vec<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn yt_templates_save(request: SaveRequest) -> Result<YtTemplate, String> {
     let name = request.name.trim().to_string();
     if name.is_empty() {
@@ -94,7 +94,7 @@ pub struct DeleteRequest {
     pub id: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn yt_templates_delete(request: DeleteRequest) -> Result<(), String> {
     let mut store = load();
     let before = store.templates.len();

@@ -92,7 +92,7 @@ pub struct ClearBatchResponse {
 
 const DEFAULT_SLUG: &str = "_default";
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_list() -> Result<CookieListResponse, String> {
     let registry = storage::load_registry();
     let cookies_dir = storage::cookies_root().to_string_lossy().into_owned();
@@ -102,7 +102,7 @@ pub async fn cookies_list() -> Result<CookieListResponse, String> {
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_read(request: ReadRequest) -> Result<ReadResponse, String> {
     let slug = request.slug.as_deref().unwrap_or(DEFAULT_SLUG);
     let content = storage::read_account_file(&request.domain, slug).map_err(|e| e.to_string())?;
@@ -112,7 +112,7 @@ pub async fn cookies_read(request: ReadRequest) -> Result<ReadResponse, String> 
     Ok(ReadResponse { content, path })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_import(request: ImportRequest) -> Result<ImportResponse, String> {
     let source_domain = request.source_url.as_deref().and_then(domain_from_url);
     let cookies = match source_domain.as_deref() {
@@ -150,14 +150,14 @@ pub async fn cookies_import(request: ImportRequest) -> Result<ImportResponse, St
     Ok(ImportResponse { buckets_written })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_clear(request: ClearRequest) -> Result<OkResponse, String> {
     let slug = request.slug.as_deref().unwrap_or(DEFAULT_SLUG);
     storage::move_to_trash(&request.domain, slug).map_err(|e| e.to_string())?;
     Ok(OkResponse { ok: true })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_clear_batch(request: ClearBatchRequest) -> Result<ClearBatchResponse, String> {
     let mut cleared = 0usize;
     for item in request.items {
@@ -168,7 +168,7 @@ pub async fn cookies_clear_batch(request: ClearBatchRequest) -> Result<ClearBatc
     Ok(ClearBatchResponse { ok: true, cleared })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_rename(request: RenameRequest) -> Result<OkResponse, String> {
     let slug = request.slug.as_deref().unwrap_or(DEFAULT_SLUG);
     if request.new_alias.trim().is_empty() {
@@ -204,7 +204,7 @@ pub struct ReadAsJsonRequest {
     pub slug: Option<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_read_as_json(
     request: ReadAsJsonRequest,
 ) -> Result<Vec<CookieJsonEntry>, String> {
@@ -231,7 +231,7 @@ pub struct SetBucketEnabledRequest {
     pub enabled: bool,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_set_bucket_enabled(
     request: SetBucketEnabledRequest,
 ) -> Result<OkResponse, String> {
@@ -239,7 +239,7 @@ pub async fn cookies_set_bucket_enabled(
     Ok(OkResponse { ok: true })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_accounts_for_url(url: String) -> Result<AccountsForUrlResponse, String> {
     let parsed = url::Url::parse(&url).map_err(|e| e.to_string())?;
     let host = parsed.host_str().unwrap_or("");
@@ -275,7 +275,7 @@ pub struct ImportFileRequest {
     pub alias: Option<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_import_file(request: ImportFileRequest) -> Result<ImportResponse, String> {
     let path = std::path::Path::new(&request.path);
     let content = std::fs::read_to_string(path)
@@ -335,7 +335,7 @@ pub struct AddAccountResponse {
     pub cookie_count: usize,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_add_account(request: AddAccountRequest) -> Result<AddAccountResponse, String> {
     if request.alias.trim().is_empty() {
         return Err("Alias is required for a new account".to_string());
@@ -359,22 +359,27 @@ pub async fn cookies_add_account(request: AddAccountRequest) -> Result<AddAccoun
     Ok(AddAccountResponse { slug, cookie_count })
 }
 
-#[tauri::command]
-pub async fn cookies_export_to(
-    app: tauri::AppHandle,
-    request: ExportToRequest,
-) -> Result<OkResponse, String> {
+pub async fn core_cookies_export_to(request: ExportToRequest) -> Result<OkResponse, String> {
     let slug = request.slug.as_deref().unwrap_or(DEFAULT_SLUG);
     let content = storage::read_account_file(&request.domain, slug).map_err(|e| e.to_string())?;
     if request.destination_path.starts_with("content://") {
         crate::providers::app_hooks()
-            .write_content_uri(&app, &request.destination_path, content.as_bytes())
+            .write_content_uri(&request.destination_path, content.as_bytes())
             .await?;
     } else {
         std::fs::write(&request.destination_path, content)
             .map_err(|e| format!("Failed to write {}: {e}", request.destination_path))?;
     }
     Ok(OkResponse { ok: true })
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn cookies_export_to(
+    _app: tauri::AppHandle,
+    request: ExportToRequest,
+) -> Result<OkResponse, String> {
+    core_cookies_export_to(request).await
 }
 
 const COOKIE_FRESH_DAYS: i64 = 7;
@@ -397,7 +402,7 @@ pub struct CookieHealthResponse {
     pub expire_days: i64,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_health() -> Result<CookieHealthResponse, String> {
     let registry = storage::load_registry();
     let now = storage::current_unix_ms();
@@ -530,7 +535,7 @@ fn test_instagram_cookie(slug: Option<&str>) -> CookieTestResponse {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn cookies_test(request: CookieTestRequest) -> Result<CookieTestResponse, String> {
     if let Some(domain) = domain_from_url(&request.url) {
         if matches!(domain.as_str(), "x.com" | "twitter.com") {

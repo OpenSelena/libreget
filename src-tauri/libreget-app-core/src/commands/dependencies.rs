@@ -27,7 +27,7 @@ pub struct DependencyVariantInfo {
     pub recommended: bool,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn check_dependencies() -> Result<Vec<DependencyStatus>, String> {
     let (ytdlp_result, ffmpeg_result, gallerydl_result) = tokio::join!(
         dependencies::find_tool_with_source("yt-dlp"),
@@ -145,14 +145,14 @@ pub async fn check_dependencies() -> Result<Vec<DependencyStatus>, String> {
     Ok(statuses)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn check_ytdlp_available() -> Result<bool, String> {
     Ok(libreget_core::core::ytdlp::find_ytdlp_cached()
         .await
         .is_some())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn install_dependency(
     name: String,
     variant: Option<String>,
@@ -284,7 +284,7 @@ pub struct ArchivedVersion {
 }
 
 /// Versoes anteriores guardadas de uma dependencia, da mais nova para a mais velha.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn dependency_archived_versions(name: String) -> Result<Vec<ArchivedVersion>, String> {
     let Some(bin) = managed_binary_path(&name).await else {
         return Ok(Vec::new());
@@ -302,7 +302,7 @@ pub async fn dependency_archived_versions(name: String) -> Result<Vec<ArchivedVe
 }
 
 /// Volta uma dependencia para uma versao guardada.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn rollback_dependency(name: String, stamp_ms: String) -> Result<String, String> {
     let alvo: u128 = stamp_ms
         .parse()
@@ -328,7 +328,7 @@ pub async fn rollback_dependency(name: String, stamp_ms: String) -> Result<Strin
         .ok_or_else(|| "voltou, mas a checagem de versao falhou".to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn dependency_variants(name: String) -> Result<Vec<DependencyVariantInfo>, String> {
     match name.as_str() {
         #[cfg(feature = "desktop")]
@@ -347,7 +347,7 @@ pub fn dependency_variants(name: String) -> Result<Vec<DependencyVariantInfo>, S
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn dependency_install_dir(name: String) -> Result<String, String> {
     let dir = match name.as_str() {
         #[cfg(feature = "desktop")]
@@ -363,7 +363,7 @@ pub fn dependency_install_dir(name: String) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn set_dependency_path(name: String, source_path: String) -> Result<String, String> {
     let src = PathBuf::from(&source_path);
 
@@ -394,7 +394,7 @@ pub async fn set_dependency_path(name: String, source_path: String) -> Result<St
 ///
 /// Existe porque escolher um caminho tem que ser reversivel com o mesmo esforco
 /// de escolher — sem isso, o usuario que apontou o arquivo errado fica preso.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn clear_dependency_path(name: String) -> Result<(), String> {
     libreget_core::core::binary_overrides::clear(&name)?;
     if name == "yt-dlp" {
@@ -408,7 +408,7 @@ pub async fn clear_dependency_path(name: String) -> Result<(), String> {
 }
 
 /// Caminho customizado em uso, se houver.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn dependency_custom_path(name: String) -> Option<String> {
     libreget_core::core::binary_overrides::get(&name).map(|p| p.to_string_lossy().to_string())
 }

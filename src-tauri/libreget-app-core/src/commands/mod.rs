@@ -3,18 +3,23 @@ pub mod bilibili_auth;
 pub mod dependencies;
 pub mod diagnostics;
 pub mod downloads;
+#[cfg(feature = "tauri-runtime")]
 pub mod integration;
 pub mod media_history;
 pub mod nami;
+#[cfg(feature = "tauri-runtime")]
 pub mod p2p;
+#[cfg(feature = "tauri-runtime")]
 pub mod plugins;
 pub mod rules;
 pub mod settings;
 pub mod smart_speed;
+#[cfg(feature = "tauri-runtime")]
 pub mod tools;
 pub mod torrent_playback;
 pub mod yt_templates;
 
+#[cfg(feature = "tauri-runtime")]
 #[inline]
 pub fn dispatch_invoke<R: tauri::Runtime, F: FnOnce(tauri::ipc::Invoke<R>) -> bool>(
     invoke: tauri::ipc::Invoke<R>,
@@ -23,6 +28,7 @@ pub fn dispatch_invoke<R: tauri::Runtime, F: FnOnce(tauri::ipc::Invoke<R>) -> bo
     handler(invoke)
 }
 
+#[cfg(feature = "tauri-runtime")]
 macro_rules! shared_commands {
     ($( $path:path => $name:literal ),* $(,)?) => {
         pub fn is_shared_command(command: &str) -> bool {
@@ -35,6 +41,7 @@ macro_rules! shared_commands {
     };
 }
 
+#[cfg(feature = "tauri-runtime")]
 shared_commands! {
     crate::local_bridge::media_stream_url => "media_stream_url",
     bilibili_auth::bilibili_qr_generate => "bilibili_qr_generate",

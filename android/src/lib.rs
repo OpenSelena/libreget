@@ -17,15 +17,14 @@ use tauri_plugin_libreget_android::{
     DesktopAuthWebviewInput, LibreGetAndroidExt,
 };
 
-struct AndroidAppHooks;
+struct AndroidAppHooks {
+    app: tauri::AppHandle,
+}
 
 #[async_trait::async_trait]
 impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
-    async fn bilibili_webview_auth(
-        &self,
-        app: &tauri::AppHandle,
-    ) -> Result<Vec<(String, String)>, String> {
-        tauri_plugin_libreget_android::bilibili_webview_auth(app).await
+    async fn bilibili_webview_auth(&self) -> Result<Vec<(String, String)>, String> {
+        tauri_plugin_libreget_android::bilibili_webview_auth(&self.app).await
     }
 
     fn cancel_fallback_download(&self, download_id: u64) -> bool {
@@ -37,7 +36,6 @@ impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
 
     async fn post_download_export(
         &self,
-        app: &tauri::AppHandle,
         file_path: &Path,
         title: &str,
         platform: &str,
@@ -49,7 +47,7 @@ impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
             return None;
         }
         tauri_plugin_libreget_android::export_download_to_media_store(
-            app,
+            &self.app,
             file_path,
             title,
             platform,
@@ -59,35 +57,28 @@ impl libreget_app_core::providers::AppHooks for AndroidAppHooks {
         .await
     }
 
-    async fn reveal_file(&self, app: &tauri::AppHandle, path: &str) -> Result<(), String> {
-        app.libreget_android().reveal_file(path).await
+    async fn reveal_file(&self, path: &str) -> Result<(), String> {
+        self.app.libreget_android().reveal_file(path).await
     }
 
-    async fn open_path_default(&self, app: &tauri::AppHandle, path: &str) -> Result<(), String> {
-        app.libreget_android().open_path_default(path).await
+    async fn open_path_default(&self, path: &str) -> Result<(), String> {
+        self.app.libreget_android().open_path_default(path).await
     }
 
-    async fn write_content_uri(
-        &self,
-        app: &tauri::AppHandle,
-        uri: &str,
-        data: &[u8],
-    ) -> Result<(), String> {
-        app.libreget_android().write_content_uri(uri, data).await
+    async fn write_content_uri(&self, uri: &str, data: &[u8]) -> Result<(), String> {
+        self.app
+            .libreget_android()
+            .write_content_uri(uri, data)
+            .await
     }
 
-    fn content_uri_stat(&self, app: &tauri::AppHandle, uri: &str) -> Option<(u64, String)> {
-        app.libreget_android().stat_content_uri(uri)
+    fn content_uri_stat(&self, uri: &str) -> Option<(u64, String)> {
+        self.app.libreget_android().stat_content_uri(uri)
     }
 
-    fn content_uri_read_chunk(
-        &self,
-        app: &tauri::AppHandle,
-        uri: &str,
-        offset: u64,
-        len: usize,
-    ) -> Option<Vec<u8>> {
-        app.libreget_android()
+    fn content_uri_read_chunk(&self, uri: &str, offset: u64, len: usize) -> Option<Vec<u8>> {
+        self.app
+            .libreget_android()
             .read_content_uri_chunk(uri, offset, len)
     }
 }
@@ -306,14 +297,18 @@ pub fn run() {
             ));
 
             libreget_app_core::providers::install_default_core_providers();
-            libreget_app_core::providers::set_app_hooks(Arc::new(AndroidAppHooks));
+            libreget_app_core::providers::set_app_hooks(Arc::new(AndroidAppHooks {
+                app: app.handle().clone(),
+            }));
             let _ = libreget_core::core::external_runner::set_external_runner(Arc::new(
                 AndroidExternalRunner::new(app.handle().clone()),
             ));
             let _ = libreget_plugin_courses::auth_bridge::set_auth_webview_provider(Arc::new(
                 AndroidAuthProvider::new(app.handle().clone()),
             ));
-            libreget_app_core::core::queue::set_queue_observer(Arc::new(AndroidQueueObserver));
+            libreget_app_core::core::queue::set_queue_observer(Arc::new(
+                AndroidQueueObserver::new(app.handle().clone()),
+            ));
 
             {
                 let handle = app.handle().clone();
@@ -378,7 +373,7 @@ pub fn run() {
             }
 
             libreget_app_core::core::queue::start_scheduler(
-                app.handle().clone(),
+                Arc::new(libreget_app_core::CoreRuntime::from_tauri(app.handle())),
                 Arc::clone(&queue),
             );
 
@@ -392,7 +387,7 @@ pub fn run() {
                     };
                     if !snapshot.is_empty() {
                         libreget_app_core::core::queue::emit_queue_state_from_state(
-                            &app_handle,
+                            &libreget_app_core::CoreRuntime::from_tauri(&app_handle),
                             snapshot,
                         );
                     }

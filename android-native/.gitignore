@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+app/src/main/java/com/openselena/libreget/ffi/
+rust-ffi/target/
+*.apk
+*.aab
+*.keystore
+*.jks
+keystore.properties
+local.properties
+.idea/
+*.iml

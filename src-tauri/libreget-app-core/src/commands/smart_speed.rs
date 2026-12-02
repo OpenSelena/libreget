@@ -75,7 +75,7 @@ pub struct SilenceMapInfo {
 }
 
 /// Computa (ou reaproveita) o mapa de silencio de um arquivo.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn compute_silence_map(
     path: String,
     force: Option<bool>,
@@ -141,14 +141,14 @@ pub async fn compute_silence_map(
 /// Chamada pelo player a cada atualizacao de tempo. Fica no backend em vez de
 /// duplicar a regra em TypeScript: uma segunda implementacao do mesmo calculo
 /// divergiria no primeiro ajuste de padding.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn silence_skip_target(path: String, position_secs: f64) -> Option<f64> {
     let mapa = load();
     skip_target(mapa.get(&path)?, position_secs)
 }
 
 /// Esquece o mapa de um arquivo.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn forget_silence_map(path: String) {
     let mut todos = load();
     if todos.remove(&path).is_some() {

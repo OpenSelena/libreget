@@ -20,17 +20,18 @@ pub mod platforms;
 pub mod storage;
 pub mod tray;
 
-struct DesktopAppHooks;
+struct DesktopAppHooks {
+    app: tauri::AppHandle,
+}
 
 #[async_trait::async_trait]
 impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
-    fn show_window(&self, app: &tauri::AppHandle) {
-        tray::show_window(app);
+    fn show_window(&self) {
+        tray::show_window(&self.app);
     }
 
     fn on_settings_updated(
         &self,
-        app: &tauri::AppHandle,
         previous: &models::settings::AppSettings,
         current: &models::settings::AppSettings,
     ) -> Result<(), String> {
@@ -41,11 +42,11 @@ impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
             || previous.download.music_hotkey_enabled != current.download.music_hotkey_enabled
             || previous.download.music_hotkey_binding != current.download.music_hotkey_binding
         {
-            hotkey::reregister(app);
+            hotkey::reregister(&self.app);
         }
 
         if previous.start_with_system != current.start_with_system {
-            commands::autostart::apply_autostart(app, current.start_with_system)?;
+            commands::autostart::apply_autostart(&self.app, current.start_with_system)?;
         }
 
         if previous.rpc.enabled != current.rpc.enabled
@@ -62,9 +63,9 @@ impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
         Ok(())
     }
 
-    fn on_settings_reset(&self, app: &tauri::AppHandle, defaults: &models::settings::AppSettings) {
-        hotkey::reregister(app);
-        let _ = commands::autostart::apply_autostart(app, defaults.start_with_system);
+    fn on_settings_reset(&self, defaults: &models::settings::AppSettings) {
+        hotkey::reregister(&self.app);
+        let _ = commands::autostart::apply_autostart(&self.app, defaults.start_with_system);
     }
 
     fn cancel_fallback_download(&self, download_id: u64) -> bool {
@@ -75,18 +76,11 @@ impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
         mcp::enabled()
     }
 
-    async fn mcp_handle_body(
-        &self,
-        app: &tauri::AppHandle,
-        body: &serde_json::Value,
-    ) -> Option<serde_json::Value> {
-        mcp::handle_body(app, body).await
+    async fn mcp_handle_body(&self, body: &serde_json::Value) -> Option<serde_json::Value> {
+        mcp::handle_body(&self.app, body).await
     }
 
-    async fn bilibili_webview_auth(
-        &self,
-        app: &tauri::AppHandle,
-    ) -> Result<Vec<(String, String)>, String> {
+    async fn bilibili_webview_auth(&self) -> Result<Vec<(String, String)>, String> {
         use commands::auth_webview::{open_auth_webview, AuthWebviewRequest};
 
         let request = AuthWebviewRequest {
@@ -104,7 +98,7 @@ impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
             height: Some(720.0),
         };
 
-        let result = open_auth_webview(app.clone(), request)
+        let result = open_auth_webview(self.app.clone(), request)
             .await
             .map_err(|e| format!("errors.bilibili.network_failed: {}", e))?;
 
@@ -124,12 +118,14 @@ impl libreget_app_core::providers::AppHooks for DesktopAppHooks {
     }
 }
 
-struct DesktopQueueObserver;
+struct DesktopQueueObserver {
+    app: tauri::AppHandle,
+}
 
 impl core::queue::QueueObserver for DesktopQueueObserver {
-    fn on_queue_state_updated(&self, app: &tauri::AppHandle, state: &[core::queue::QueueItemInfo]) {
-        let total = tray::compute_total_active(app);
-        tray::update_active_count(app, total);
+    fn on_queue_state_updated(&self, state: &[core::queue::QueueItemInfo]) {
+        let total = tray::compute_total_active(&self.app);
+        tray::update_active_count(&self.app, total);
         core::awake::sync(total > 0);
 
         let active_items: Vec<_> = state
@@ -143,10 +139,10 @@ impl core::queue::QueueObserver for DesktopQueueObserver {
             0.0
         };
         let total_speed: f64 = active_items.iter().map(|i| i.speed_bytes_per_sec).sum();
-        tray::update_speed_tooltip(app, total, total_speed);
-        tray::update_taskbar_badge(app, total, avg_percent);
+        tray::update_speed_tooltip(&self.app, total, total_speed);
+        tray::update_taskbar_badge(&self.app, total, avg_percent);
 
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = self.app.get_webview_window("main") {
             let title = if total > 0 {
                 format!("({}) LibreGet", total)
             } else {
@@ -379,8 +375,12 @@ pub fn run() {
                 settings.advanced.max_concurrent_segments as usize,
             );
             libreget_app_core::providers::install_default_core_providers();
-            libreget_app_core::providers::set_app_hooks(Arc::new(DesktopAppHooks));
-            core::queue::set_queue_observer(Arc::new(DesktopQueueObserver));
+            libreget_app_core::providers::set_app_hooks(Arc::new(DesktopAppHooks {
+                app: app.handle().clone(),
+            }));
+            core::queue::set_queue_observer(Arc::new(DesktopQueueObserver {
+                app: app.handle().clone(),
+            }));
             {
                 let app_handle = app.handle().clone();
                 libreget_core::core::log_hook::set_log_sink(std::sync::Arc::new(move |id, line| {
@@ -407,7 +407,7 @@ pub fn run() {
             core::channels::init_from_disk();
             core::channel_poller::start(app.handle().clone());
             core::queue::start_scheduler(
-                app.handle().clone(),
+                Arc::new(libreget_app_core::CoreRuntime::from_tauri(app.handle())),
                 app.state::<AppState>().download_queue.clone(),
             );
             {
@@ -420,7 +420,10 @@ pub fn run() {
                         q.get_state()
                     };
                     if !snapshot.is_empty() {
-                        core::queue::emit_queue_state_from_state(&app_handle, snapshot);
+                        core::queue::emit_queue_state_from_state(
+                            &libreget_app_core::CoreRuntime::from_tauri(&app_handle),
+                            snapshot,
+                        );
                     }
                 });
             }

@@ -29,12 +29,9 @@ pub struct BilibiliWebviewLoginResult {
     pub is_vip: bool,
 }
 
-#[tauri::command]
-pub async fn bilibili_webview_login(
-    app: tauri::AppHandle,
-) -> Result<BilibiliWebviewLoginResult, String> {
+pub async fn core_bilibili_webview_login() -> Result<BilibiliWebviewLoginResult, String> {
     let cookies = crate::providers::app_hooks()
-        .bilibili_webview_auth(&app)
+        .bilibili_webview_auth()
         .await?;
     if cookies.is_empty() {
         return Err("errors.bilibili.not_logged_in".to_string());
@@ -61,7 +58,15 @@ pub async fn bilibili_webview_login(
     })
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
+pub async fn bilibili_webview_login(
+    _app: tauri::AppHandle,
+) -> Result<BilibiliWebviewLoginResult, String> {
+    core_bilibili_webview_login().await
+}
+
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_qr_generate(user_agent: Option<String>) -> Result<qr::QrSession, String> {
     let client = build_anonymous_client(user_agent).await?;
     qr::generate(&client)
@@ -69,7 +74,7 @@ pub async fn bilibili_qr_generate(user_agent: Option<String>) -> Result<qr::QrSe
         .map_err(|e| e.i18n_key().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_qr_poll(
     qrcode_key: String,
     user_agent: Option<String>,
@@ -80,7 +85,7 @@ pub async fn bilibili_qr_poll(
         .map_err(|e| e.i18n_key().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_captcha_challenge(
     user_agent: Option<String>,
 ) -> Result<auth::captcha::CaptchaChallenge, String> {
@@ -90,7 +95,7 @@ pub async fn bilibili_captcha_challenge(
         .map_err(|e| e.i18n_key().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_sms_send(
     input: sms::SmsSendInput,
     user_agent: Option<String>,
@@ -101,7 +106,7 @@ pub async fn bilibili_sms_send(
         .map_err(|e| e.i18n_key().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_sms_verify(
     input: sms::SmsVerifyInput,
     user_agent: Option<String>,
@@ -150,7 +155,7 @@ pub struct BilibiliPreviewSummary {
     pub premium_required: bool,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_preview_info(
     url: String,
     slug: Option<String>,
@@ -289,7 +294,7 @@ async fn run_import(slug: String, kind: UrlKind) -> Result<BilibiliImportResult,
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_import_watch_later(
     slug: Option<String>,
 ) -> Result<BilibiliImportResult, String> {
@@ -298,14 +303,14 @@ pub async fn bilibili_import_watch_later(
     run_import(slug, UrlKind::WatchLater).await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_import_history(slug: Option<String>) -> Result<BilibiliImportResult, String> {
     let slug =
         resolve_account_slug(slug).ok_or_else(|| "errors.bilibili.not_logged_in".to_string())?;
     run_import(slug, UrlKind::History).await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn bilibili_account_status(
     slug: Option<String>,
 ) -> Result<BilibiliAccountStatus, String> {

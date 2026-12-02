@@ -5,10 +5,11 @@ use super::{
     libreget_nami_dir, nami_load_app_settings, nami_load_profiles, update_profile_last_pulled,
     Profile,
 };
+use crate::runtime::CoreRuntime;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct PullResult {
@@ -42,7 +43,7 @@ pub struct PullBatchSummary {
 }
 
 pub async fn pull_single_creator(
-    app: AppHandle,
+    rt: Arc<CoreRuntime>,
     profile_url: String,
     platform: String,
     content_type: Option<String>,
@@ -69,7 +70,7 @@ pub async fn pull_single_creator(
     let username = dispatcher::extract_username_generic(&profile_url);
 
     let dl_result = dispatcher::execute_download_workflow(
-        app.clone(),
+        rt,
         profile_url.clone(),
         output_dir,
         settings.cookies_file,
@@ -98,7 +99,7 @@ pub async fn pull_single_creator(
 }
 
 pub async fn pull_all_creators(
-    app: AppHandle,
+    rt: Arc<CoreRuntime>,
     platform: Option<String>,
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
@@ -128,9 +129,9 @@ pub async fn pull_all_creators(
     let mut total_downloaded = 0u32;
 
     for (idx, prof) in all_profiles.into_iter().enumerate() {
-        let _ = app.emit(
+        rt.emit(
             "nami_pull_batch_progress",
-            PullBatchProgress {
+            &PullBatchProgress {
                 current_index: idx + 1,
                 total,
                 profile_url: prof.url.clone(),
@@ -142,7 +143,7 @@ pub async fn pull_all_creators(
         );
 
         match pull_single_creator(
-            app.clone(),
+            rt.clone(),
             prof.url.clone(),
             prof.platform.clone(),
             content_type.clone(),

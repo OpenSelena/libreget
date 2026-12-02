@@ -204,8 +204,9 @@ async fn queue_control(app: &AppHandle, id: u64, action: &str) -> Result<Value, 
         let q = state.download_queue.lock().await;
         q.get_state()
     };
-    crate::core::queue::emit_queue_state_from_state(app, snapshot);
-    crate::core::queue::try_start_next(app.clone(), state.download_queue.clone()).await;
+    let rt = std::sync::Arc::new(libreget_app_core::CoreRuntime::from_tauri(app));
+    crate::core::queue::emit_queue_state_from_state(&rt, snapshot);
+    crate::core::queue::try_start_next(rt, state.download_queue.clone()).await;
     let item = queue_item(app, id).await.ok();
     Ok(json!({ "download_id": id, "action": action, "item": item }))
 }

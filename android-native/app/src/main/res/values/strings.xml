@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"LibreGet"</string>
+    <string name="main_activity_title">"LibreGet"</string>
+    <string name="quick_download_label">"Quick Download"</string>
+</resources>

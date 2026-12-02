@@ -1,59 +1,95 @@
 use libreget_core::models::settings::AppSettings;
 
+use crate::runtime::CoreRuntime;
+#[cfg(feature = "tauri-runtime")]
 use crate::storage::config;
 
-#[tauri::command]
-pub fn get_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
-    Ok(config::load_settings(&app))
+pub fn core_get_settings(rt: &CoreRuntime) -> AppSettings {
+    rt.load_settings()
 }
 
-#[tauri::command]
-pub fn update_settings(app: tauri::AppHandle, partial: String) -> Result<AppSettings, String> {
-    let mut current = config::load_settings(&app);
+pub fn core_update_settings(rt: &CoreRuntime, partial: &str) -> Result<AppSettings, String> {
+    let mut current = rt.load_settings();
     let previous = current.clone();
 
     let patch: serde_json::Value =
-        serde_json::from_str(&partial).map_err(|e| format!("Invalid JSON: {}", e))?;
+        serde_json::from_str(partial).map_err(|e| format!("Invalid JSON: {}", e))?;
     let mut current_val =
         serde_json::to_value(&current).map_err(|e| format!("Serialize: {}", e))?;
     merge_json(&mut current_val, &patch);
     current = serde_json::from_value(current_val).map_err(|e| format!("Deserialize: {}", e))?;
-    config::save_settings(&app, &current).map_err(|e| format!("Save: {}", e))?;
+    rt.save_settings(&current)
+        .map_err(|e| format!("Save: {}", e))?;
 
     libreget_core::core::http_client::init_proxy(current.proxy.clone());
     libreget_core::core::http_fetcher::set_global_max_concurrent_segments(
         current.advanced.max_concurrent_segments as usize,
     );
 
-    crate::providers::app_hooks().on_settings_updated(&app, &previous, &current)?;
+    crate::providers::app_hooks().on_settings_updated(&previous, &current)?;
 
     Ok(current)
 }
 
-#[tauri::command]
-pub fn reset_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
+pub fn core_reset_settings(rt: &CoreRuntime) -> Result<AppSettings, String> {
     let defaults = AppSettings::default();
-    config::save_settings(&app, &defaults).map_err(|e| format!("Save: {}", e))?;
-    crate::providers::app_hooks().on_settings_reset(&app, &defaults);
+    rt.save_settings(&defaults)
+        .map_err(|e| format!("Save: {}", e))?;
+    libreget_core::core::http_client::init_proxy(defaults.proxy.clone());
+    libreget_core::core::http_fetcher::set_global_max_concurrent_segments(
+        defaults.advanced.max_concurrent_segments as usize,
+    );
+    crate::providers::app_hooks().on_settings_reset(&defaults);
     Ok(defaults)
 }
 
+pub fn core_mark_onboarding_complete(rt: &CoreRuntime) -> Result<(), String> {
+    let mut current = rt.load_settings();
+    current.onboarding_completed = true;
+    rt.save_settings(&current)
+        .map_err(|e| format!("Save: {}", e))?;
+    Ok(())
+}
+
+pub fn core_mark_legal_acknowledged(rt: &CoreRuntime) -> Result<(), String> {
+    let mut current = rt.load_settings();
+    current.legal_acknowledged = true;
+    rt.save_settings(&current)
+        .map_err(|e| format!("Save: {}", e))?;
+    Ok(())
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub fn get_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
+    Ok(core_get_settings(&CoreRuntime::from_tauri(&app)))
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub fn update_settings(app: tauri::AppHandle, partial: String) -> Result<AppSettings, String> {
+    core_update_settings(&CoreRuntime::from_tauri(&app), &partial)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub fn reset_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
+    core_reset_settings(&CoreRuntime::from_tauri(&app))
+}
+
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn mark_onboarding_complete(app: tauri::AppHandle) -> Result<(), String> {
-    let mut current = config::load_settings(&app);
-    current.onboarding_completed = true;
-    config::save_settings(&app, &current).map_err(|e| format!("Save: {}", e))?;
-    Ok(())
+    core_mark_onboarding_complete(&CoreRuntime::from_tauri(&app))
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn mark_legal_acknowledged(app: tauri::AppHandle) -> Result<(), String> {
-    let mut current = config::load_settings(&app);
-    current.legal_acknowledged = true;
-    config::save_settings(&app, &current).map_err(|e| format!("Save: {}", e))?;
-    Ok(())
+    core_mark_legal_acknowledged(&CoreRuntime::from_tauri(&app))
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[derive(serde::Serialize)]
 pub struct BridgeInfo {
     pub enabled: bool,
@@ -66,6 +102,7 @@ pub struct BridgeInfo {
 ///
 /// `port == 0` means the bridge has not finished binding yet (the user can
 /// retry shortly). `token` may be empty until the first run completes.
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn get_bridge_info(app: tauri::AppHandle) -> Result<BridgeInfo, String> {
     let settings = config::load_settings(&app);
@@ -84,6 +121,7 @@ pub fn get_bridge_info(app: tauri::AppHandle) -> Result<BridgeInfo, String> {
 
 /// Forces a fresh token to be generated. Used by the Settings UI when the
 /// user wants to revoke a previously-paired browser.
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn rotate_bridge_token(app: tauri::AppHandle) -> Result<BridgeInfo, String> {
     let mut current = config::load_settings(&app);
@@ -94,6 +132,7 @@ pub fn rotate_bridge_token(app: tauri::AppHandle) -> Result<BridgeInfo, String> 
     get_bridge_info(app)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[derive(serde::Serialize)]
 pub struct BridgePairStatus {
     pub ok: bool,
@@ -105,6 +144,7 @@ pub struct BridgePairStatus {
 /// Opens a short, single-use, user-consented pairing window so an installed
 /// browser extension can fetch the bearer token from `GET /v1/pair` without
 /// the user copy-pasting it.
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn bridge_open_pairing(app: tauri::AppHandle) -> Result<BridgePairStatus, String> {
     let settings = config::load_settings(&app);

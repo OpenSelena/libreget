@@ -90,7 +90,6 @@ enum MediaSource {
         uri: String,
         size: u64,
         mime: String,
-        app: AppHandle,
     },
 }
 
@@ -154,16 +153,15 @@ fn is_media_extension(path: &Path) -> bool {
 }
 
 /// Mints a playback URL for one local media file or Android `content://` URI, for [`media_stream_url`].
-fn mint_media_grant(app: &AppHandle, path: &str) -> Result<String, String> {
+fn mint_media_grant(path: &str) -> Result<String, String> {
     let source = if path.starts_with("content://") {
         let (size, mime) = crate::providers::app_hooks()
-            .content_uri_stat(app, path)
+            .content_uri_stat(path)
             .ok_or_else(|| format!("media: cannot inspect content URI: {path}"))?;
         MediaSource::ContentUri {
             uri: path.to_string(),
             size,
             mime,
-            app: app.clone(),
         }
     } else {
         let p = Path::new(path);
@@ -217,8 +215,8 @@ fn media_grant_lookup(token: &str) -> Option<MediaGrant> {
 /// purpose: it only stats the file and mints a token, and keeping it off the
 /// async runtime means it can never trip the nested-runtime class of bugs.
 #[tauri::command]
-pub fn media_stream_url(app: AppHandle, path: String) -> Result<String, String> {
-    mint_media_grant(&app, &path)
+pub fn media_stream_url(_app: AppHandle, path: String) -> Result<String, String> {
+    mint_media_grant(&path)
 }
 
 /// MIME types the player asks this bridge for. `typefind` sniffs the bytes
@@ -308,18 +306,17 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         Body::from_stream(ReaderStream::new(file.take(length)))
-    } else if let MediaSource::ContentUri { uri, app, .. } = grant.source {
+    } else if let MediaSource::ContentUri { uri, .. } = grant.source {
         let stream = futures::stream::unfold(
-            (uri, app, start, length),
-            move |(uri, app, pos, rem)| async move {
+            (uri, start, length),
+            move |(uri, pos, rem)| async move {
                 if rem == 0 {
                     return None;
                 }
                 let take = (rem.min(262_144)) as usize;
                 let uri_c = uri.clone();
-                let app_c = app.clone();
                 let chunk = tokio::task::spawn_blocking(move || {
-                    crate::providers::app_hooks().content_uri_read_chunk(&app_c, &uri_c, pos, take)
+                    crate::providers::app_hooks().content_uri_read_chunk(&uri_c, pos, take)
                 })
                 .await
                 .ok()
@@ -331,7 +328,7 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
                 let next_rem = rem.saturating_sub(read);
                 Some((
                     Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
-                    (uri, app, pos + read, next_rem),
+                    (uri, pos + read, next_rem),
                 ))
             },
         );
@@ -1016,7 +1013,7 @@ async fn mcp_post(
         }
     };
     match crate::providers::app_hooks()
-        .mcp_handle_body(&state.app, &msg)
+        .mcp_handle_body(&msg)
         .await
     {
         Some(resp) => (StatusCode::OK, Json(resp)).into_response(),

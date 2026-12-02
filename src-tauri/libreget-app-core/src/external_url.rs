@@ -1,21 +1,15 @@
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use libreget_core::models::media;
 use libreget_core::platforms::Platform;
 
+pub use crate::app_state::ExternalUrlEvent;
 use crate::core::queue::{self, emit_queue_state_from_state};
+use crate::runtime::CoreRuntime;
 use crate::storage::config;
 use crate::AppState;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExternalUrlEvent {
-    pub url: String,
-    pub source: String,
-    pub action: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueUrlOutcome {
@@ -273,7 +267,7 @@ pub async fn queue_url_with_defaults(
         }
         let state = q.get_state();
         drop(q);
-        emit_queue_state_from_state(app, state);
+        emit_queue_state_from_state(&CoreRuntime::from_tauri(app), state);
     }
 
     let q_clone = download_queue.clone();
@@ -298,10 +292,10 @@ pub async fn queue_url_with_defaults(
             if i > 0 && stagger > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(stagger)).await;
             }
-            let app_handle = app_clone.clone();
+            let rt = std::sync::Arc::new(CoreRuntime::from_tauri(&app_clone));
             let queue_handle = q_clone.clone();
             tokio::spawn(async move {
-                queue::spawn_download(app_handle, queue_handle, nid).await;
+                queue::spawn_download(rt, queue_handle, nid).await;
             });
         }
     });
@@ -330,14 +324,14 @@ pub async fn handle_external_url(
     let action = if can_queue_directly {
         let outcome = queue_url_with_defaults(app, url.clone(), false, None).await?;
         if open_app_flag == Some(true) || scheme_arrival {
-            crate::providers::app_hooks().show_window(app);
+            crate::providers::app_hooks().show_window();
         }
         match outcome {
             QueueUrlOutcome::Queued => ExternalUrlAction::Queued,
             QueueUrlOutcome::AlreadyQueued => ExternalUrlAction::AlreadyQueued,
         }
     } else {
-        crate::providers::app_hooks().show_window(app);
+        crate::providers::app_hooks().show_window();
         ExternalUrlAction::Prefill
     };
 

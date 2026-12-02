@@ -30,7 +30,7 @@ pub struct PlaybackReadiness {
 /// Recebe o bitfield em vez de ler do motor porque quem tem a sessao viva e o
 /// downloader; passar o estado para ca mantem a decisao testavel e sem depender
 /// de um torrent rodando.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn torrent_playback_readiness(
     total_pieces: u32,
     playhead_piece: u32,

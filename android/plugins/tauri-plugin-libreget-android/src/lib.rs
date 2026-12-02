@@ -413,10 +413,18 @@ static FG_GENERATION: AtomicU64 = AtomicU64::new(0);
 static LAST_FG_ACTIVE: AtomicU64 = AtomicU64::new(0);
 static LAST_FG_UPDATE_MS: AtomicU64 = AtomicU64::new(0);
 
-pub struct AndroidQueueObserver;
+pub struct AndroidQueueObserver {
+    app: AppHandle,
+}
+
+impl AndroidQueueObserver {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
 
 impl QueueObserver for AndroidQueueObserver {
-    fn on_queue_state_updated(&self, app: &AppHandle, state: &[QueueItemInfo]) {
+    fn on_queue_state_updated(&self, state: &[QueueItemInfo]) {
         let active_items: Vec<&QueueItemInfo> = state
             .iter()
             .filter(|i| i.status == QueueStatus::Active)
@@ -444,12 +452,12 @@ impl QueueObserver for AndroidQueueObserver {
         };
         let total_speed: f64 = active_items.iter().map(|i| i.speed_bytes_per_sec).sum();
         let active_title = active_items.first().map(|i| i.title.clone());
-        let prevent_sleep = libreget_app_core::storage::config::load_settings(app)
+        let prevent_sleep = libreget_app_core::storage::config::load_settings(&self.app)
             .advanced
             .prevent_sleep;
 
         let gen_id = FG_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        let handle = app.clone();
+        let handle = self.app.clone();
         tauri::async_runtime::spawn(async move {
             if FG_GENERATION.load(Ordering::SeqCst) != gen_id {
                 return;

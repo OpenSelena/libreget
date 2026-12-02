@@ -173,11 +173,10 @@ impl VirtualSaveTarget {
         self.local_path.to_string_lossy().to_string()
     }
 
-    pub(crate) async fn commit(self, app: &tauri::AppHandle) -> Result<String, String> {
+    pub(crate) async fn commit(self, _app: &tauri::AppHandle) -> Result<String, String> {
         let out = if let Some(ref dest_uri) = self.export_dest_uri {
             crate::providers::app_hooks()
                 .post_download_export(
-                    app,
                     &self.local_path,
                     title_stem(&self.local_path),
                     "tools",
@@ -190,7 +189,7 @@ impl VirtualSaveTarget {
         } else if let Some(ref doc_uri) = self.document_write_uri {
             let bytes = tokio::fs::read(&self.local_path).await.map_err(err)?;
             crate::providers::app_hooks()
-                .write_content_uri(app, doc_uri, &bytes)
+                .write_content_uri(doc_uri, &bytes)
                 .await?;
             doc_uri.clone()
         } else {
@@ -246,7 +245,7 @@ impl VirtualDirTarget {
             .unwrap_or_else(|| self.local_str())
     }
 
-    pub(crate) async fn export_file(&self, app: &tauri::AppHandle, path: &str) -> String {
+    pub(crate) async fn export_file(&self, _app: &tauri::AppHandle, path: &str) -> String {
         let Some(ref dest_uri) = self.virtual_dest else {
             return path.to_string();
         };
@@ -255,7 +254,7 @@ impl VirtualDirTarget {
             return path.to_string();
         }
         match crate::providers::app_hooks()
-            .post_download_export(app, p, title_stem(p), "tools", dest_uri, false)
+            .post_download_export(p, title_stem(p), "tools", dest_uri, false)
             .await
         {
             Some(exported) => exported.to_string_lossy().to_string(),

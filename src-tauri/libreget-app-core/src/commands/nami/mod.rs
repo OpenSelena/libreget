@@ -8,14 +8,16 @@ pub mod http;
 pub mod ledger;
 pub mod pull;
 
+use crate::runtime::CoreRuntime;
 use chrono::Utc;
 pub use dispatcher::{DownloadProgress, DownloadResult};
 pub use http::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
-use tauri::{command, AppHandle};
+use std::sync::{Arc, LazyLock, Mutex};
+#[cfg(feature = "tauri-runtime")]
+use tauri::AppHandle;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Profile {
@@ -147,7 +149,7 @@ fn normalize_profile_url(platform: &str, raw_input: &str) -> String {
     format!("https://{}{}", canonical_host, path_part)
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_check_python_dependencies() -> Result<DependencyStatus, String> {
     let app_dir = libreget_nami_dir().unwrap_or_else(|_| PathBuf::from("."));
     let status = fetcher::check_engines_status(&app_dir).await;
@@ -168,7 +170,7 @@ pub async fn nami_check_python_dependencies() -> Result<DependencyStatus, String
     })
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_ensure_binaries() -> Result<DependencyStatus, String> {
     let app_dir = libreget_nami_dir()?;
     let _ = fetcher::ensure_latest_gallery_dl(&app_dir).await;
@@ -177,9 +179,9 @@ pub async fn nami_ensure_binaries() -> Result<DependencyStatus, String> {
     nami_check_python_dependencies().await
 }
 
-#[command]
-pub async fn nami_run_gallery_dl_download(
-    app: AppHandle,
+#[allow(clippy::too_many_arguments)]
+pub async fn core_nami_run_gallery_dl_download(
+    rt: Arc<CoreRuntime>,
     url: String,
     output_dir: String,
     cookies_file: Option<String>,
@@ -189,7 +191,7 @@ pub async fn nami_run_gallery_dl_download(
 ) -> Result<DownloadResult, String> {
     let app_dir = libreget_nami_dir()?;
     dispatcher::execute_download_workflow(
-        app,
+        rt,
         url,
         output_dir,
         cookies_file,
@@ -202,12 +204,35 @@ pub async fn nami_run_gallery_dl_download(
     .await
 }
 
-#[command]
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn nami_run_gallery_dl_download(
+    app: AppHandle,
+    url: String,
+    output_dir: String,
+    cookies_file: Option<String>,
+    content_type: String,
+    download_id: String,
+    skip_replies: Option<bool>,
+) -> Result<DownloadResult, String> {
+    core_nami_run_gallery_dl_download(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        url,
+        output_dir,
+        cookies_file,
+        content_type,
+        download_id,
+        skip_replies,
+    )
+    .await
+}
+
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_cancel_download(download_id: String) -> Result<String, String> {
     dispatcher::cancel_running_download(&download_id)
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_save_app_settings(
     output_directory: Option<String>,
     cookies_file: Option<String>,
@@ -246,7 +271,7 @@ fn default_nami_output_dir() -> Option<String> {
     }
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_load_app_settings() -> Result<AppSettings, String> {
     let _storage_guard = NAMI_STORAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 
@@ -274,12 +299,12 @@ pub fn nami_load_app_settings() -> Result<AppSettings, String> {
     Ok(settings)
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_detect_browsers() -> Result<Vec<cookies::DetectedBrowser>, String> {
     Ok(cookies::list_detected_browsers())
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_extract_browser_cookies(
     browser_id: String,
     platform: String,
@@ -377,7 +402,7 @@ pub fn nami_extract_browser_cookies(
     }
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_load_profiles(platform: String) -> Result<Vec<Profile>, String> {
     validate_profile_platform(&platform)?;
     let _storage_guard = NAMI_STORAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -405,7 +430,7 @@ pub fn nami_load_profiles(platform: String) -> Result<Vec<Profile>, String> {
     Ok(platform_profiles)
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_save_profile(platform: String, url: String) -> Result<String, String> {
     validate_profile_platform(&platform)?;
     let _storage_guard = NAMI_STORAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -480,7 +505,7 @@ pub fn nami_save_profile(platform: String, url: String) -> Result<String, String
     Ok("Profile saved successfully".to_string())
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn nami_delete_profile(platform: String, profile_url: String) -> Result<String, String> {
     validate_profile_platform(&platform)?;
     let _storage_guard = NAMI_STORAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -522,7 +547,7 @@ pub fn nami_delete_profile(platform: String, profile_url: String) -> Result<Stri
     Ok("Profile deleted".to_string())
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_get_history(
     platform: Option<String>,
     limit: Option<u32>,
@@ -535,12 +560,12 @@ pub async fn nami_get_history(
     )
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_reconcile_disk() -> Result<ledger::ReconcileResult, String> {
     ledger::reconcile_disk()
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_delete_history_record(id: String) -> Result<bool, String> {
     ledger::delete_record(&id)
 }
@@ -585,9 +610,8 @@ pub fn update_profile_last_pulled(
     Ok(())
 }
 
-#[command]
-pub async fn nami_pull_creator(
-    app: AppHandle,
+pub async fn core_nami_pull_creator(
+    rt: Arc<CoreRuntime>,
     profile_url: String,
     platform: String,
     content_type: Option<String>,
@@ -595,7 +619,7 @@ pub async fn nami_pull_creator(
     download_id: Option<String>,
 ) -> Result<pull::PullResult, String> {
     pull::pull_single_creator(
-        app,
+        rt,
         profile_url,
         platform,
         content_type,
@@ -605,14 +629,51 @@ pub async fn nami_pull_creator(
     .await
 }
 
-#[command]
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn nami_pull_creator(
+    app: AppHandle,
+    profile_url: String,
+    platform: String,
+    content_type: Option<String>,
+    early_exit_threshold: Option<u32>,
+    download_id: Option<String>,
+) -> Result<pull::PullResult, String> {
+    core_nami_pull_creator(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        profile_url,
+        platform,
+        content_type,
+        early_exit_threshold,
+        download_id,
+    )
+    .await
+}
+
+pub async fn core_nami_pull_all_creators(
+    rt: Arc<CoreRuntime>,
+    platform: Option<String>,
+    content_type: Option<String>,
+    early_exit_threshold: Option<u32>,
+) -> Result<pull::PullBatchSummary, String> {
+    pull::pull_all_creators(rt, platform, content_type, early_exit_threshold).await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
 pub async fn nami_pull_all_creators(
     app: AppHandle,
     platform: Option<String>,
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
 ) -> Result<pull::PullBatchSummary, String> {
-    pull::pull_all_creators(app, platform, content_type, early_exit_threshold).await
+    core_nami_pull_all_creators(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        platform,
+        content_type,
+        early_exit_threshold,
+    )
+    .await
 }
 
 #[cfg(test)]

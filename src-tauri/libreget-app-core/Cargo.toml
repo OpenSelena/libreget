@@ -5,8 +5,9 @@ edition = "2021"
 description = "Shared queue, SQLite persistence, cookies, settings store, runtime bridges, and shared commands for LibreGet desktop and mobile"
 
 [features]
-default = ["desktop"]
+default = ["desktop", "tauri-runtime"]
 desktop = [
+    "tauri-runtime",
     "libreget-core/desktop",
     "dep:which",
     "dep:dirs",
@@ -15,12 +16,13 @@ desktop = [
     "dep:open",
 ]
 mobile = ["libreget-core/mobile"]
+tauri-runtime = ["dep:tauri", "dep:tauri-plugin-store"]
 
 [dependencies]
 libreget-core = { path = "../libreget-core", default-features = false }
 libreget-plugin-sdk = { path = "../libreget-plugin-sdk" }
-tauri = { version = "2", features = [] }
-tauri-plugin-store = "2"
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-store = { version = "2", optional = true }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream", "http2", "gzip", "brotli", "deflate", "rustls-tls", "socks"] }

@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::time::Duration;
-use tauri::command;
 
 #[derive(Debug, Deserialize)]
 pub struct HttpRequestOptions {
@@ -65,7 +64,7 @@ pub fn parse_netscape_cookies(content: &str, filter_domain: Option<&str>) -> Vec
     cookies
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_http_fetch(options: HttpRequestOptions) -> Result<HttpResponsePayload, String> {
     let timeout = Duration::from_millis(options.timeout_ms.unwrap_or(15_000));
     let client = reqwest::Client::builder()
@@ -152,7 +151,7 @@ pub struct CachedAvatar {
     pub data_url: String,
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_cache_avatar(url: String) -> Result<CachedAvatar, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -312,7 +311,7 @@ pub struct ResolvedProfileAvatar {
     pub name: Option<String>,
 }
 
-#[command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn nami_resolve_facebook_avatar(
     url: String,
 ) -> Result<Option<ResolvedProfileAvatar>, String> {

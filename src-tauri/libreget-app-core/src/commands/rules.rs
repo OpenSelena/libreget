@@ -46,14 +46,14 @@ fn save_to_disk(rules: &[Rule]) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn list_rules() -> Vec<Rule> {
     load_rules()
 }
 
 /// Grava a lista inteira. A ordem importa: a primeira regra que casar vence, e
 /// e por isso que a UI deixa reordenar em vez de so ligar e desligar.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn save_rules(rules: Vec<Rule>) -> Result<(), String> {
     for r in &rules {
         if r.name.trim().is_empty() {
@@ -67,7 +67,7 @@ pub fn save_rules(rules: Vec<Rule>) -> Result<(), String> {
 ///
 /// Existe para a UI poder responder "esta regra pega o que voce espera?" antes
 /// de o usuario descobrir no download errado.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn preview_rule_match(url: String, platform: Option<String>) -> Option<Rule> {
     let rules = load_rules();
     first_match(&rules, &url, platform.as_deref()).cloned()

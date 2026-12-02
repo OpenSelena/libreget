@@ -1,6 +1,10 @@
 use serde::Serialize;
+#[cfg(feature = "tauri-runtime")]
 use tauri::AppHandle;
 
+use crate::runtime::CoreRuntime;
+
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn force_exit_app(app: AppHandle) {
     app.exit(0);
@@ -14,15 +18,20 @@ pub struct DebugInfo {
     pub proxy_enabled: bool,
 }
 
-#[tauri::command]
-pub fn get_debug_info(app: AppHandle) -> DebugInfo {
-    let settings = crate::storage::config::load_settings(&app);
+pub fn core_get_debug_info(rt: &CoreRuntime) -> DebugInfo {
+    let settings = rt.load_settings();
     DebugInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         os_family: std::env::consts::FAMILY.to_string(),
         proxy_enabled: settings.proxy.enabled,
     }
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub fn get_debug_info(app: AppHandle) -> DebugInfo {
+    core_get_debug_info(&CoreRuntime::from_tauri(&app))
 }
 
 #[derive(Debug, Serialize)]
@@ -42,7 +51,7 @@ pub struct PortableInfo {
 ///
 /// Reads the same environment `main.rs` publishes rather than re-detecting
 /// `portable.txt`, so there is a single source of truth for the mode.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_portable_info() -> PortableInfo {
     let is_portable = std::env::var("LIBREGET_PORTABLE").ok().as_deref() == Some("1");
 
@@ -219,7 +228,7 @@ pub fn app_capabilities_for(is_mobile: bool) -> AppCapabilities {
 }
 
 /// Reports which desktop and media capabilities are available in this build.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_app_capabilities() -> AppCapabilities {
     app_capabilities_for(cfg!(any(feature = "mobile", target_os = "android")))
 }

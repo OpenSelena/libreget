@@ -339,18 +339,17 @@ pub fn install_default_core_providers() {
 
 #[async_trait]
 pub trait AppHooks: Send + Sync {
-    fn show_window(&self, _app: &tauri::AppHandle) {}
+    fn show_window(&self) {}
 
     fn on_settings_updated(
         &self,
-        _app: &tauri::AppHandle,
         _previous: &AppSettings,
         _current: &AppSettings,
     ) -> Result<(), String> {
         Ok(())
     }
 
-    fn on_settings_reset(&self, _app: &tauri::AppHandle, _defaults: &AppSettings) {}
+    fn on_settings_reset(&self, _defaults: &AppSettings) {}
 
     fn cancel_fallback_download(&self, _download_id: u64) -> bool {
         false
@@ -360,24 +359,16 @@ pub trait AppHooks: Send + Sync {
         false
     }
 
-    async fn mcp_handle_body(
-        &self,
-        _app: &tauri::AppHandle,
-        _body: &serde_json::Value,
-    ) -> Option<serde_json::Value> {
+    async fn mcp_handle_body(&self, _body: &serde_json::Value) -> Option<serde_json::Value> {
         None
     }
 
-    async fn bilibili_webview_auth(
-        &self,
-        _app: &tauri::AppHandle,
-    ) -> Result<Vec<(String, String)>, String> {
+    async fn bilibili_webview_auth(&self) -> Result<Vec<(String, String)>, String> {
         Err("errors.bilibili.webview_unsupported".to_string())
     }
 
     async fn post_download_export(
         &self,
-        _app: &tauri::AppHandle,
         _file_path: &std::path::Path,
         _title: &str,
         _platform: &str,
@@ -387,34 +378,23 @@ pub trait AppHooks: Send + Sync {
         None
     }
 
-    async fn reveal_file(&self, _app: &tauri::AppHandle, _path: &str) -> Result<(), String> {
+    async fn reveal_file(&self, _path: &str) -> Result<(), String> {
         Err("reveal_file is not supported on mobile".to_string())
     }
 
-    async fn open_path_default(&self, _app: &tauri::AppHandle, _path: &str) -> Result<(), String> {
+    async fn open_path_default(&self, _path: &str) -> Result<(), String> {
         Err("open_path_default is not supported on mobile".to_string())
     }
 
-    async fn write_content_uri(
-        &self,
-        _app: &tauri::AppHandle,
-        _uri: &str,
-        _data: &[u8],
-    ) -> Result<(), String> {
+    async fn write_content_uri(&self, _uri: &str, _data: &[u8]) -> Result<(), String> {
         Err("Writing content URIs is not supported on this platform".to_string())
     }
 
-    fn content_uri_stat(&self, _app: &tauri::AppHandle, _uri: &str) -> Option<(u64, String)> {
+    fn content_uri_stat(&self, _uri: &str) -> Option<(u64, String)> {
         None
     }
 
-    fn content_uri_read_chunk(
-        &self,
-        _app: &tauri::AppHandle,
-        _uri: &str,
-        _offset: u64,
-        _len: usize,
-    ) -> Option<Vec<u8>> {
+    fn content_uri_read_chunk(&self, _uri: &str, _offset: u64, _len: usize) -> Option<Vec<u8>> {
         None
     }
 }

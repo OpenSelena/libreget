@@ -36,7 +36,7 @@ async-trait = "0.1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 libreget-core = { path = "../src-tauri/libreget-core", default-features = false, features = ["mobile"] }
-libreget-app-core = { path = "../src-tauri/libreget-app-core", default-features = false, features = ["mobile"] }
+libreget-app-core = { path = "../src-tauri/libreget-app-core", default-features = false, features = ["mobile", "tauri-runtime"] }
 libreget-plugin-sdk = { path = "../src-tauri/libreget-plugin-sdk" }
 libreget-plugin-convert = { path = "../src-tauri/plugins/convert", default-features = false, features = ["mobile"] }
 libreget-plugin-telegram = { path = "../src-tauri/plugins/telegram", default-features = false, features = ["mobile"] }

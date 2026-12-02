@@ -12,18 +12,17 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn append_download_log(app: &tauri::AppHandle, id: u64, line: impl AsRef<str>) {
+fn append_download_log(rt: &CoreRuntime, id: u64, line: impl AsRef<str>) {
     crate::core::download_log::push_line(id, line.as_ref());
-    let _ = app.emit(
+    rt.emit(
         "download-log-update",
-        serde_json::json!({
+        &serde_json::json!({
             "id": id,
         }),
     );
 }
 
 use serde::Serialize;
-use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -36,7 +35,7 @@ fn shared_http_client() -> &'static reqwest::Client {
     })
 }
 
-use crate::storage::config;
+use crate::runtime::CoreRuntime;
 use libreget_core::core::ffmpeg::{self, MetadataEmbed};
 use libreget_core::core::ytdlp::CommandRecord;
 use libreget_core::models::media::MediaInfo;
@@ -1139,7 +1138,7 @@ pub struct QueueItemProgress {
 }
 
 pub trait QueueObserver: Send + Sync {
-    fn on_queue_state_updated(&self, app: &tauri::AppHandle, state: &[QueueItemInfo]);
+    fn on_queue_state_updated(&self, state: &[QueueItemInfo]);
 }
 
 static QUEUE_OBSERVER: OnceLock<Arc<dyn QueueObserver>> = OnceLock::new();
@@ -1148,20 +1147,20 @@ pub fn set_queue_observer(observer: Arc<dyn QueueObserver>) {
     let _ = QUEUE_OBSERVER.set(observer);
 }
 
-pub fn emit_queue_state_from_state(app: &tauri::AppHandle, state: Vec<QueueItemInfo>) {
+pub fn emit_queue_state_from_state(rt: &CoreRuntime, state: Vec<QueueItemInfo>) {
     let n = EMIT_COUNT.fetch_add(1, Ordering::Relaxed);
     if n.is_multiple_of(10) {
         tracing::debug!("[perf] emit_queue_state called {} times", n);
     }
-    let _ = app.emit("queue-state-update", &state);
+    rt.emit("queue-state-update", &state);
     if let Some(observer) = QUEUE_OBSERVER.get() {
-        observer.on_queue_state_updated(app, &state);
+        observer.on_queue_state_updated(&state);
     }
 }
 
-pub fn emit_queue_state(app: &tauri::AppHandle, queue: &DownloadQueue) {
+pub fn emit_queue_state(rt: &CoreRuntime, queue: &DownloadQueue) {
     let state = queue.get_state();
-    emit_queue_state_from_state(app, state);
+    emit_queue_state_from_state(rt, state);
 }
 
 /// RAII guard that ensures an Active queue item never leaks a slot.
@@ -1174,7 +1173,7 @@ pub fn emit_queue_state(app: &tauri::AppHandle, queue: &DownloadQueue) {
 /// When the download reaches a terminal state through the normal paths, the
 /// guard sees the item is no longer Active and does nothing (idempotent).
 struct ActiveJobSlot {
-    app: tauri::AppHandle,
+    rt: Arc<CoreRuntime>,
     queue: Arc<tokio::sync::Mutex<DownloadQueue>>,
     item_id: u64,
     armed: bool,
@@ -1182,12 +1181,12 @@ struct ActiveJobSlot {
 
 impl ActiveJobSlot {
     fn new(
-        app: tauri::AppHandle,
+        rt: Arc<CoreRuntime>,
         queue: Arc<tokio::sync::Mutex<DownloadQueue>>,
         item_id: u64,
     ) -> Self {
         Self {
-            app,
+            rt,
             queue,
             item_id,
             armed: true,
@@ -1204,10 +1203,10 @@ impl Drop for ActiveJobSlot {
         if !self.armed {
             return;
         }
-        let app = self.app.clone();
+        let rt = self.rt.clone();
         let queue = self.queue.clone();
         let item_id = self.item_id;
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             let state = {
                 let mut q = queue.lock().await;
                 let still_active = q
@@ -1232,21 +1231,21 @@ impl Drop for ActiveJobSlot {
                 );
                 q.get_state()
             };
-            emit_queue_state_from_state(&app, state);
-            try_start_next(app, queue).await;
+            emit_queue_state_from_state(&rt, state);
+            try_start_next(rt, queue).await;
         });
     }
 }
 
 pub fn spawn_download(
-    app: tauri::AppHandle,
+    rt: Arc<CoreRuntime>,
     queue: Arc<tokio::sync::Mutex<DownloadQueue>>,
     item_id: u64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let _timer_start = std::time::Instant::now();
-        let slot = ActiveJobSlot::new(app.clone(), queue.clone(), item_id);
-        spawn_download_inner(app, queue, item_id).await;
+        let slot = ActiveJobSlot::new(rt.clone(), queue.clone(), item_id);
+        spawn_download_inner(rt, queue, item_id).await;
         slot.disarm();
         tracing::debug!(
             "[perf] spawn_download {} took {:?}",
@@ -1257,13 +1256,13 @@ pub fn spawn_download(
 }
 
 async fn spawn_download_inner(
-    app: tauri::AppHandle,
+    rt: Arc<CoreRuntime>,
     queue: Arc<tokio::sync::Mutex<DownloadQueue>>,
     item_id: u64,
 ) {
     tracing::info!("[queue] download {} started", item_id);
 
-    let _ = app.emit(
+    rt.emit(
         "queue-item-progress",
         &QueueItemProgress {
             id: item_id,
@@ -1341,7 +1340,7 @@ async fn spawn_download_inner(
     };
 
     {
-        let settings = crate::storage::config::load_settings(&app);
+        let settings = rt.load_settings();
         let proxy = settings.proxy.clone();
         libreget_core::core::http_client::init_proxy(proxy.clone());
         let proxy_status = if !proxy.enabled {
@@ -1355,7 +1354,7 @@ async fn spawn_download_inner(
             )
         };
         append_download_log(
-            &app,
+            &rt,
             item_id,
             format!("[network] proxy setting: {}", proxy_status),
         );
@@ -1370,7 +1369,7 @@ async fn spawn_download_inner(
                 info_start.elapsed()
             );
             append_download_log(
-                &app,
+                &rt,
                 item_id,
                 format!(
                     "[libreget] using cached video info: platform={} title=\"{}\"",
@@ -1385,7 +1384,7 @@ async fn spawn_download_inner(
                 item_id
             );
             append_download_log(
-                &app,
+                &rt,
                 item_id,
                 format!(
                     "[libreget] fetching video info: platform={} url={}",
@@ -1394,12 +1393,12 @@ async fn spawn_download_inner(
             );
             if let Some(slug) = cookie_slug.as_deref() {
                 append_download_log(
-                    &app,
+                    &rt,
                     item_id,
                     format!("[cookies] selected managed cookie account: {}", slug),
                 );
             }
-            let _ = app.emit(
+            rt.emit(
                 "queue-item-progress",
                 &QueueItemProgress {
                     id: item_id,
@@ -1440,7 +1439,7 @@ async fn spawn_download_inner(
             match info_result {
                 Ok(Ok(i)) => {
                     append_download_log(
-                        &app,
+                        &rt,
                         item_id,
                         format!(
                             "[libreget] video info fetched in {:.1}s: title=\"{}\"",
@@ -1452,7 +1451,7 @@ async fn spawn_download_inner(
                 }
                 Ok(Err(e)) => {
                     append_download_log(
-                        &app,
+                        &rt,
                         item_id,
                         format!(
                             "[libreget] failed fetching video info after {:.1}s: {}",
@@ -1465,8 +1464,8 @@ async fn spawn_download_inner(
                         q.mark_complete(item_id, false, Some(e.to_string()), None, None);
                         q.get_state()
                     };
-                    emit_queue_state_from_state(&app, state);
-                    try_start_next(app, queue).await;
+                    emit_queue_state_from_state(&rt, state);
+                    try_start_next(rt, queue).await;
                     return;
                 }
                 Err(_) => {
@@ -1476,7 +1475,7 @@ async fn spawn_download_inner(
                         info_timeout_secs
                     );
                     append_download_log(
-                        &app,
+                        &rt,
                         item_id,
                         format!(
                             "[libreget] video info timed out after {}s",
@@ -1494,8 +1493,8 @@ async fn spawn_download_inner(
                         );
                         q.get_state()
                     };
-                    emit_queue_state_from_state(&app, state);
-                    try_start_next(app, queue).await;
+                    emit_queue_state_from_state(&rt, state);
+                    try_start_next(rt, queue).await;
                     return;
                 }
             }
@@ -1543,9 +1542,9 @@ async fn spawn_download_inner(
         }
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state);
+    emit_queue_state_from_state(&rt, state);
 
-    let _ = app.emit(
+    rt.emit(
         "queue-item-progress",
         &QueueItemProgress {
             id: item_id,
@@ -1561,7 +1560,7 @@ async fn spawn_download_inner(
         },
     );
 
-    let settings = config::load_settings(&app);
+    let settings = rt.load_settings();
     let tmpl = settings.download.filename_template.clone();
     let is_virtual_dest = libreget_core::fs_paths::is_virtual_output_uri(&output_dir);
     let mut final_output_dir = libreget_core::fs_paths::resolve_local_output_dir(&output_dir);
@@ -1626,7 +1625,7 @@ async fn spawn_download_inner(
     let item_platform = platform_name.clone();
     let (tx, mut rx) = mpsc::channel::<libreget_core::models::progress::ProgressUpdate>(32);
 
-    let app_progress = app.clone();
+    let rt_progress = rt.clone();
     let queue_progress = queue.clone();
     let torrent_id_slot_progress = torrent_id_slot.clone();
     let progress_forwarder = tokio::spawn(async move {
@@ -1659,7 +1658,7 @@ async fn spawn_download_inner(
                                 item_id, last_percent, 0.0, last_bytes, total_bytes, tid, None,
                             );
                         }
-                        let _ = app_progress.emit(
+                        rt_progress.emit(
                             "queue-item-progress",
                             &QueueItemProgress {
                                 id: item_id,
@@ -1813,7 +1812,7 @@ async fn spawn_download_inner(
                 );
             }
 
-            let _ = app_progress.emit(
+            rt_progress.emit(
                 "queue-item-progress",
                 &QueueItemProgress {
                     id: item_id,
@@ -1844,7 +1843,7 @@ async fn spawn_download_inner(
 
     let dl_start = std::time::Instant::now();
     append_download_log(
-        &app,
+        &rt,
         item_id,
         format!(
             "[libreget] starting download: platform={} title=\"{}\" url={}",
@@ -1861,7 +1860,7 @@ async fn spawn_download_inner(
     };
     if let Some(argv) = argv_override.as_ref() {
         append_download_log(
-            &app,
+            &rt,
             item_id,
             format!(
                 "[libreget] running user-edited command ({} args), single attempt",
@@ -1902,15 +1901,15 @@ async fn spawn_download_inner(
             let q = queue.lock().await;
             q.get_state()
         };
-        emit_queue_state_from_state(&app, state);
-        try_start_next(app, queue).await;
+        emit_queue_state_from_state(&rt, state);
+        try_start_next(rt, queue).await;
         return;
     }
 
     match result {
         Ok(dl) => {
             append_download_log(
-                &app,
+                &rt,
                 item_id,
                 format!(
                     "[libreget] download finished: path={} size={} bytes",
@@ -1927,7 +1926,7 @@ async fn spawn_download_inner(
                         dl.file_path
                     );
                     append_download_log(
-                        &app,
+                        &rt,
                         item_id,
                         format!(
                             "[libreget] download reported success but output missing or empty: {}",
@@ -1939,8 +1938,8 @@ async fn spawn_download_inner(
                         q.mark_complete(item_id, false, Some(msg), None, None);
                         q.get_state()
                     };
-                    emit_queue_state_from_state(&app, state);
-                    try_start_next(app, queue).await;
+                    emit_queue_state_from_state(&rt, state);
+                    try_start_next(rt, queue).await;
                     return;
                 }
             }
@@ -1973,7 +1972,7 @@ async fn spawn_download_inner(
             {
                 match crate::core::nfo_sidecar::write(&dl.file_path, &info, &url).await {
                     Ok(path) => append_download_log(
-                        &app,
+                        &rt,
                         item_id,
                         format!("[libreget] wrote NFO sidecar: {}", path.to_string_lossy()),
                     ),
@@ -1988,9 +1987,9 @@ async fn spawn_download_inner(
                         .await
                     {
                         Ok(()) => {
-                            let _ = app.emit(
+                            rt.emit(
                                 "file-copied-to-clipboard",
-                                serde_json::json!({
+                                &serde_json::json!({
                                     "path": dl.file_path.to_string_lossy(),
                                 }),
                             );
@@ -2005,7 +2004,6 @@ async fn spawn_download_inner(
             let final_path = if !is_seeding {
                 crate::providers::app_hooks()
                     .post_download_export(
-                        &app,
                         &dl.file_path,
                         &info.title,
                         &platform_name,
@@ -2038,12 +2036,12 @@ async fn spawn_download_inner(
                 }
                 q.get_state()
             };
-            emit_queue_state_from_state(&app, state);
+            emit_queue_state_from_state(&rt, state);
         }
         Err(e) => {
             let raw_err = e.to_string();
             append_download_log(
-                &app,
+                &rt,
                 item_id,
                 format!("[libreget] download failed: {}", raw_err),
             );
@@ -2101,12 +2099,12 @@ async fn spawn_download_inner(
                     }
                     q.get_state()
                 };
-                emit_queue_state_from_state(&app, state);
-                let app_for_retry = app.clone();
+                emit_queue_state_from_state(&rt, state);
+                let rt_for_retry = rt.clone();
                 let queue_for_retry = queue.clone();
-                tokio::spawn(async move {
+                rt.spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
-                    try_start_next(app_for_retry, queue_for_retry).await;
+                    try_start_next(rt_for_retry, queue_for_retry).await;
                 });
                 return;
             }
@@ -2116,11 +2114,11 @@ async fn spawn_download_inner(
                 q.mark_complete(item_id, false, Some(user_msg), None, None);
                 q.get_state()
             };
-            emit_queue_state_from_state(&app, state);
+            emit_queue_state_from_state(&rt, state);
         }
     }
 
-    try_start_next(app, queue).await;
+    try_start_next(rt, queue).await;
 }
 
 fn is_retryable_category(category: &str) -> bool {
@@ -2259,7 +2257,7 @@ pub async fn prefetch_info_with_emit(
     downloader: &dyn PlatformDownloader,
     platform: &str,
     ytdlp_path: Option<&std::path::Path>,
-    app: Option<tauri::AppHandle>,
+    rt: Option<Arc<CoreRuntime>>,
 ) {
     let _timer_start = std::time::Instant::now();
     tracing::debug!("[perf] prefetch_info: started");
@@ -2287,7 +2285,7 @@ pub async fn prefetch_info_with_emit(
                 _timer_start.elapsed(),
                 info.title
             );
-            if let Some(app) = app {
+            if let Some(rt) = rt {
                 let preview = MediaPreviewEvent {
                     url: url.to_string(),
                     title: info.title.clone(),
@@ -2295,7 +2293,7 @@ pub async fn prefetch_info_with_emit(
                     thumbnail_url: info.thumbnail_url.clone(),
                     duration_seconds: info.duration_seconds,
                 };
-                let _ = app.emit("media-info-preview", preview);
+                rt.emit("media-info-preview", &preview);
             }
         }
         Ok(Err(e)) => tracing::warn!(
@@ -2310,7 +2308,7 @@ pub async fn prefetch_info_with_emit(
     }
 }
 
-pub async fn try_start_next(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex<DownloadQueue>>) {
+pub async fn try_start_next(rt: Arc<CoreRuntime>, queue: Arc<tokio::sync::Mutex<DownloadQueue>>) {
     let _timer_start = std::time::Instant::now();
     let (next_ids, stagger, state_to_emit) = {
         let mut q = queue.lock().await;
@@ -2327,12 +2325,12 @@ pub async fn try_start_next(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex
     };
 
     if let Some(state) = state_to_emit {
-        emit_queue_state_from_state(&app, state);
+        emit_queue_state_from_state(&rt, state);
     }
 
     let batch_size = next_ids.len();
     for (i, nid) in next_ids.into_iter().enumerate() {
-        let _ = app.emit(
+        rt.emit(
             "queue-item-progress",
             &QueueItemProgress {
                 id: nid,
@@ -2367,10 +2365,10 @@ pub async fn try_start_next(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
         }
-        let app_c = app.clone();
+        let rt_c = rt.clone();
         let queue_c = queue.clone();
-        tokio::spawn(async move {
-            spawn_download(app_c, queue_c, nid).await;
+        rt.spawn(async move {
+            spawn_download(rt_c, queue_c, nid).await;
         });
     }
     tracing::debug!("[perf] try_start_next took {:?}", _timer_start.elapsed());
@@ -2379,8 +2377,9 @@ pub async fn try_start_next(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex
 // Periodic tick so a future-scheduled download still starts when its time
 // arrives even if the queue is otherwise idle, and so a download with a
 // stop time is cancelled when that time passes.
-pub fn start_scheduler(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex<DownloadQueue>>) {
-    tauri::async_runtime::spawn(async move {
+pub fn start_scheduler(rt: Arc<CoreRuntime>, queue: Arc<tokio::sync::Mutex<DownloadQueue>>) {
+    let spawner = rt.clone();
+    spawner.spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         loop {
             let (has_due, stopped_any) = {
@@ -2404,7 +2403,7 @@ pub fn start_scheduler(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex<Down
                 (due, stopped)
             };
             if has_due || stopped_any {
-                try_start_next(app.clone(), queue.clone()).await;
+                try_start_next(rt.clone(), queue.clone()).await;
             }
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }

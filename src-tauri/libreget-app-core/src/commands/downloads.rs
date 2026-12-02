@@ -8,7 +8,7 @@ use libreget_core::platforms::Platform;
 
 use crate::core::queue::{self, emit_queue_state_from_state};
 use crate::core::url_parser;
-use crate::storage::config;
+use crate::runtime::CoreRuntime;
 use crate::AppState;
 
 #[derive(Clone, Serialize)]
@@ -19,7 +19,7 @@ pub struct PlatformInfo {
     pub content_type: Option<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn check_cookie_error() -> bool {
     let has_error = libreget_core::core::ytdlp::has_cookie_error();
     if has_error {
@@ -36,7 +36,7 @@ pub struct PathLimitInfo {
     pub ok: bool,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn validate_output_path(output_dir: String) -> PathLimitInfo {
     match crate::core::path_limits::validate_output_dir(&output_dir) {
         Ok(()) => PathLimitInfo {
@@ -54,7 +54,7 @@ pub fn validate_output_path(output_dir: String) -> PathLimitInfo {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn detect_platform(url: String) -> Result<PlatformInfo, String> {
     let _timer_start = std::time::Instant::now();
     match Platform::from_url(&url) {
@@ -108,7 +108,7 @@ pub async fn detect_platform(url: String) -> Result<PlatformInfo, String> {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_media_formats(url: String) -> Result<Vec<FormatInfo>, String> {
     let _timer_start = std::time::Instant::now();
     let ytdlp_path = ytdlp::ensure_ytdlp()
@@ -123,13 +123,12 @@ pub async fn get_media_formats(url: String) -> Result<Vec<FormatInfo>, String> {
     Ok(ytdlp::parse_formats(&json))
 }
 
-#[tauri::command]
-pub async fn prefetch_media_info(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+pub async fn core_prefetch_media_info(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     url: String,
 ) -> Result<(), String> {
-    let settings = config::load_settings(&app);
+    let settings = rt.load_settings();
     libreget_core::core::http_client::init_proxy(settings.proxy);
 
     let resolved = match crate::core::url_resolver::resolve_downloader(&state.registry, &url).await
@@ -142,18 +141,29 @@ pub async fn prefetch_media_info(
 
     let ytdlp_path = ytdlp::find_ytdlp_cached().await;
 
-    tokio::spawn(async move {
+    let spawner = rt.clone();
+    spawner.spawn(async move {
         queue::prefetch_info_with_emit(
             &url,
             &*downloader,
             &platform_name,
             ytdlp_path.as_deref(),
-            Some(app),
+            Some(rt),
         )
         .await;
     });
 
     Ok(())
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn prefetch_media_info(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    core_prefetch_media_info(Arc::new(CoreRuntime::from_tauri(&app)), &state, url).await
 }
 
 #[derive(Clone, Serialize)]
@@ -204,7 +214,7 @@ fn is_torrent_source(url: &str) -> bool {
                 .unwrap_or(false))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn torrent_contents(url: String) -> Result<Vec<TorrentFileEntry>, String> {
     if !is_torrent_source(&url) {
         return Err("Not a torrent source".to_string());
@@ -269,21 +279,18 @@ pub async fn torrent_contents(url: String) -> Result<Vec<TorrentFileEntry>, Stri
 }
 
 async fn export_tool_file_if_virtual(
-    app: &tauri::AppHandle,
     written_path: &std::path::Path,
     title: &str,
     raw_output_dir: &str,
 ) {
     if libreget_core::fs_paths::is_virtual_output_uri(raw_output_dir) {
         let _ = crate::providers::app_hooks()
-            .post_download_export(app, written_path, title, "tools", raw_output_dir, false)
+            .post_download_export(written_path, title, "tools", raw_output_dir, false)
             .await;
     }
 }
 
-#[tauri::command]
-pub async fn metadata_fetch(
-    app: tauri::AppHandle,
+pub async fn core_metadata_fetch(
     url: String,
     output_dir: String,
 ) -> Result<MetadataFetchResult, String> {
@@ -313,7 +320,7 @@ pub async fn metadata_fetch(
     tokio::fs::write(&info_path, info_body)
         .await
         .map_err(|e| e.to_string())?;
-    export_tool_file_if_virtual(&app, &info_path, &info_name, &output_dir).await;
+    export_tool_file_if_virtual(&info_path, &info_name, &output_dir).await;
     saved.push(info_name);
 
     if let Some(desc) = json.get("description").and_then(|v| v.as_str()) {
@@ -321,7 +328,7 @@ pub async fn metadata_fetch(
             let dname = format!("{title}.description.txt");
             let dpath = dir.join(&dname);
             if tokio::fs::write(&dpath, desc).await.is_ok() {
-                export_tool_file_if_virtual(&app, &dpath, &dname, &output_dir).await;
+                export_tool_file_if_virtual(&dpath, &dname, &output_dir).await;
                 saved.push(dname);
             }
         }
@@ -337,7 +344,7 @@ pub async fn metadata_fetch(
                         let tname = format!("{title}.jpg");
                         let tpath = dir.join(&tname);
                         if tokio::fs::write(&tpath, &bytes).await.is_ok() {
-                            export_tool_file_if_virtual(&app, &tpath, &tname, &output_dir).await;
+                            export_tool_file_if_virtual(&tpath, &tname, &output_dir).await;
                             saved.push(tname);
                         }
                     }
@@ -347,6 +354,16 @@ pub async fn metadata_fetch(
     }
 
     Ok(MetadataFetchResult { title, saved })
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn metadata_fetch(
+    _app: tauri::AppHandle,
+    url: String,
+    output_dir: String,
+) -> Result<MetadataFetchResult, String> {
+    core_metadata_fetch(url, output_dir).await
 }
 
 #[derive(Clone, Serialize)]
@@ -362,7 +379,7 @@ pub struct ThumbnailListResult {
     pub thumbnails: Vec<ThumbnailInfo>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn thumbnails_list(url: String) -> Result<ThumbnailListResult, String> {
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
@@ -414,9 +431,7 @@ pub async fn thumbnails_list(url: String) -> Result<ThumbnailListResult, String>
     Ok(ThumbnailListResult { title, thumbnails })
 }
 
-#[tauri::command]
-pub async fn thumbnail_save(
-    app: tauri::AppHandle,
+pub async fn core_thumbnail_save(
     thumb_url: String,
     output_dir: String,
     file_name: String,
@@ -447,8 +462,19 @@ pub async fn thumbnail_save(
     tokio::fs::write(&target, &bytes)
         .await
         .map_err(|e| e.to_string())?;
-    export_tool_file_if_virtual(&app, &target, &safe, &output_dir).await;
+    export_tool_file_if_virtual(&target, &safe, &output_dir).await;
     Ok(safe)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn thumbnail_save(
+    _app: tauri::AppHandle,
+    thumb_url: String,
+    output_dir: String,
+    file_name: String,
+) -> Result<String, String> {
+    core_thumbnail_save(thumb_url, output_dir, file_name).await
 }
 
 #[derive(Clone, Serialize)]
@@ -513,7 +539,7 @@ fn collect_sub_tracks(map: Option<&serde_json::Value>, auto: bool, out: &mut Vec
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn subtitles_list(url: String) -> Result<SubtitleListResult, String> {
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
@@ -553,9 +579,7 @@ fn ensure_ext(name: &str, ext: &str) -> String {
     }
 }
 
-#[tauri::command]
-pub async fn subtitles_save(
-    app: tauri::AppHandle,
+pub async fn core_subtitles_save(
     sub_url: String,
     ext: String,
     output_dir: String,
@@ -574,13 +598,23 @@ pub async fn subtitles_save(
     tokio::fs::write(&target, body)
         .await
         .map_err(|e| e.to_string())?;
-    export_tool_file_if_virtual(&app, &target, &safe, &output_dir).await;
+    export_tool_file_if_virtual(&target, &safe, &output_dir).await;
     Ok(safe)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn subtitles_merge(
-    app: tauri::AppHandle,
+pub async fn subtitles_save(
+    _app: tauri::AppHandle,
+    sub_url: String,
+    ext: String,
+    output_dir: String,
+    file_name: String,
+) -> Result<String, String> {
+    core_subtitles_save(sub_url, ext, output_dir, file_name).await
+}
+
+pub async fn core_subtitles_merge(
     primary_url: String,
     secondary_url: String,
     format: String,
@@ -607,8 +641,21 @@ pub async fn subtitles_merge(
     tokio::fs::write(&target, merged)
         .await
         .map_err(|e| e.to_string())?;
-    export_tool_file_if_virtual(&app, &target, &safe, &output_dir).await;
+    export_tool_file_if_virtual(&target, &safe, &output_dir).await;
     Ok(safe)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn subtitles_merge(
+    _app: tauri::AppHandle,
+    primary_url: String,
+    secondary_url: String,
+    format: String,
+    output_dir: String,
+    file_name: String,
+) -> Result<String, String> {
+    core_subtitles_merge(primary_url, secondary_url, format, output_dir, file_name).await
 }
 
 #[derive(Clone, Serialize)]
@@ -629,7 +676,7 @@ pub struct CommentsResult {
     pub comments: Vec<VideoComment>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn comments_fetch(
     url: String,
     max_comments: u32,
@@ -718,7 +765,7 @@ pub struct ChaptersResult {
     pub chapters: Vec<Chapter>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn chapters_fetch(url: String) -> Result<ChaptersResult, String> {
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
@@ -748,9 +795,7 @@ pub async fn chapters_fetch(url: String) -> Result<ChaptersResult, String> {
     Ok(ChaptersResult { title, chapters })
 }
 
-#[tauri::command]
-pub async fn tools_save_text(
-    app: tauri::AppHandle,
+pub async fn core_tools_save_text(
     output_dir: String,
     file_name: String,
     content: String,
@@ -767,8 +812,19 @@ pub async fn tools_save_text(
     tokio::fs::write(&target, content)
         .await
         .map_err(|e| e.to_string())?;
-    export_tool_file_if_virtual(&app, &target, &safe, &output_dir).await;
+    export_tool_file_if_virtual(&target, &safe, &output_dir).await;
     Ok(safe)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn tools_save_text(
+    _app: tauri::AppHandle,
+    output_dir: String,
+    file_name: String,
+    content: String,
+) -> Result<String, String> {
+    core_tools_save_text(output_dir, file_name, content).await
 }
 
 #[derive(Clone, Serialize)]
@@ -777,7 +833,7 @@ pub struct LiveChatResult {
     pub messages: Vec<libreget_core::core::livechat::LiveChatMessage>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn livechat_fetch(url: String) -> Result<LiveChatResult, String> {
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
@@ -853,7 +909,7 @@ async fn run_livechat_fetch(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn playlist_entries(url: String) -> Result<Vec<PlaylistEntryInfo>, String> {
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
@@ -873,10 +929,9 @@ pub async fn playlist_entries(url: String) -> Result<Vec<PlaylistEntryInfo>, Str
 }
 
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn download_from_url(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+pub async fn core_download_from_url(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     url: String,
     output_dir: String,
     download_mode: Option<String>,
@@ -919,7 +974,7 @@ pub async fn download_from_url(
     let download_queue = state.download_queue.clone();
 
     {
-        let settings = config::load_settings(&app);
+        let settings = rt.load_settings();
         libreget_core::core::http_client::init_proxy(settings.proxy.clone());
         libreget_core::core::http_fetcher::set_global_max_concurrent_segments(
             settings.advanced.max_concurrent_segments as usize,
@@ -1005,11 +1060,11 @@ pub async fn download_from_url(
         }
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state_to_emit);
+    emit_queue_state_from_state(&rt, state_to_emit);
 
     let q_clone = download_queue.clone();
-    let app_clone = app.clone();
-    tokio::spawn(async move {
+    let spawner = rt.clone();
+    spawner.spawn(async move {
         let ids_to_start = {
             let q = q_clone.lock().await;
             q.items
@@ -1029,10 +1084,10 @@ pub async fn download_from_url(
             if i > 0 && stagger > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(stagger)).await;
             }
-            let a = app_clone.clone();
+            let rt_c = rt.clone();
             let qc = q_clone.clone();
-            tokio::spawn(async move {
-                queue::spawn_download(a, qc, nid).await;
+            rt.spawn(async move {
+                queue::spawn_download(rt_c, qc, nid).await;
             });
         }
     });
@@ -1042,6 +1097,44 @@ pub async fn download_from_url(
         id: download_id,
         title,
     })
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn download_from_url(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    url: String,
+    output_dir: String,
+    download_mode: Option<String>,
+    quality: Option<String>,
+    format_id: Option<String>,
+    referer: Option<String>,
+    cookie_slug: Option<String>,
+    time_range: Option<String>,
+    playlist_items: Option<Vec<u32>>,
+    torrent_files: Option<Vec<usize>>,
+    scheduled_at: Option<u64>,
+    stop_at: Option<u64>,
+) -> Result<DownloadStarted, String> {
+    core_download_from_url(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        &state,
+        url,
+        output_dir,
+        download_mode,
+        quality,
+        format_id,
+        referer,
+        cookie_slug,
+        time_range,
+        playlist_items,
+        torrent_files,
+        scheduled_at,
+        stop_at,
+    )
+    .await
 }
 
 fn validate_custom_ytdlp_args(args: &[String]) -> Result<(), String> {
@@ -1074,10 +1167,9 @@ fn validate_custom_ytdlp_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn download_with_custom_args(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+pub async fn core_download_with_custom_args(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     url: String,
     output_dir: String,
     custom_args: Vec<String>,
@@ -1101,7 +1193,7 @@ pub async fn download_with_custom_args(
 
     let download_queue = state.download_queue.clone();
     {
-        let settings = config::load_settings(&app);
+        let settings = rt.load_settings();
         let mut q = download_queue.lock().await;
         q.max_concurrent = settings.advanced.max_concurrent_downloads.max(1);
         q.stagger_delay_ms = settings.advanced.stagger_delay_ms;
@@ -1151,11 +1243,11 @@ pub async fn download_with_custom_args(
         }
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state_to_emit);
+    emit_queue_state_from_state(&rt, state_to_emit);
 
     let q_clone = download_queue.clone();
-    let app_clone = app.clone();
-    tokio::spawn(async move {
+    let spawner = rt.clone();
+    spawner.spawn(async move {
         let ids_to_start = {
             let q = q_clone.lock().await;
             q.items
@@ -1166,10 +1258,10 @@ pub async fn download_with_custom_args(
                 .collect::<Vec<_>>()
         };
         for nid in ids_to_start {
-            let a = app_clone.clone();
+            let rt_c = rt.clone();
             let qc = q_clone.clone();
-            tokio::spawn(async move {
-                queue::spawn_download(a, qc, nid).await;
+            rt.spawn(async move {
+                queue::spawn_download(rt_c, qc, nid).await;
             });
         }
     });
@@ -1180,10 +1272,30 @@ pub async fn download_with_custom_args(
     })
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn cancel_generic_download(
+pub async fn download_with_custom_args(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    url: String,
+    output_dir: String,
+    custom_args: Vec<String>,
+    cookie_slug: Option<String>,
+) -> Result<DownloadStarted, String> {
+    core_download_with_custom_args(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        &state,
+        url,
+        output_dir,
+        custom_args,
+        cookie_slug,
+    )
+    .await
+}
+
+pub async fn core_cancel_generic_download(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
 ) -> Result<String, String> {
     let (state_to_emit, seeding_torrent_id) = {
@@ -1203,8 +1315,8 @@ pub async fn cancel_generic_download(
         }
     }
     if let Some(s) = state_to_emit {
-        emit_queue_state_from_state(&app, s);
-        queue::try_start_next(app, state.download_queue.clone()).await;
+        emit_queue_state_from_state(&rt, s);
+        queue::try_start_next(rt, state.download_queue.clone()).await;
         Ok("Download cancelled".to_string())
     } else if crate::providers::app_hooks().cancel_fallback_download(download_id) {
         Ok("Download cancelled".to_string())
@@ -1213,10 +1325,19 @@ pub async fn cancel_generic_download(
     }
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn pause_download(
+pub async fn cancel_generic_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    download_id: u64,
+) -> Result<String, String> {
+    core_cancel_generic_download(Arc::new(CoreRuntime::from_tauri(&app)), &state, download_id).await
+}
+
+pub async fn core_pause_download(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
 ) -> Result<String, String> {
     let (state_to_emit, torrent_id) = {
@@ -1240,18 +1361,27 @@ pub async fn pause_download(
         }
     }
     if let Some(s) = state_to_emit {
-        emit_queue_state_from_state(&app, s);
-        queue::try_start_next(app, state.download_queue.clone()).await;
+        emit_queue_state_from_state(&rt, s);
+        queue::try_start_next(rt, state.download_queue.clone()).await;
         Ok("Download paused".to_string())
     } else {
         Err("Download cannot be paused".to_string())
     }
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn resume_download(
+pub async fn pause_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    download_id: u64,
+) -> Result<String, String> {
+    core_pause_download(Arc::new(CoreRuntime::from_tauri(&app)), &state, download_id).await
+}
+
+pub async fn core_resume_download(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
 ) -> Result<String, String> {
     let (state_to_emit, torrent_id) = {
@@ -1275,18 +1405,27 @@ pub async fn resume_download(
         }
     }
     if let Some(s) = state_to_emit {
-        emit_queue_state_from_state(&app, s);
-        queue::try_start_next(app, state.download_queue.clone()).await;
+        emit_queue_state_from_state(&rt, s);
+        queue::try_start_next(rt, state.download_queue.clone()).await;
         Ok("Download resumed".to_string())
     } else {
         Err("Download cannot be resumed".to_string())
     }
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn retry_download(
+pub async fn resume_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    download_id: u64,
+) -> Result<String, String> {
+    core_resume_download(Arc::new(CoreRuntime::from_tauri(&app)), &state, download_id).await
+}
+
+pub async fn core_retry_download(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
 ) -> Result<String, String> {
     let state_to_emit = {
@@ -1298,12 +1437,22 @@ pub async fn retry_download(
         }
     };
     if let Some(s) = state_to_emit {
-        emit_queue_state_from_state(&app, s);
-        queue::try_start_next(app, state.download_queue.clone()).await;
+        emit_queue_state_from_state(&rt, s);
+        queue::try_start_next(rt, state.download_queue.clone()).await;
         Ok("Download re-queued".to_string())
     } else {
         Err("Download cannot be retried".to_string())
     }
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn retry_download(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    download_id: u64,
+) -> Result<String, String> {
+    core_retry_download(Arc::new(CoreRuntime::from_tauri(&app)), &state, download_id).await
 }
 
 // Deletes only the exact recorded final path (file → unlink, dir → recursive)
@@ -1338,9 +1487,8 @@ fn delete_downloaded_path(path: &str) {
     }
 }
 
-#[tauri::command]
-pub async fn failed_download_leftovers(
-    state: tauri::State<'_, AppState>,
+pub async fn core_failed_download_leftovers(
+    state: &AppState,
     download_id: u64,
 ) -> Result<Vec<libreget_core::core::leftovers::LeftoverFile>, String> {
     let q = state.download_queue.lock().await;
@@ -1374,10 +1522,18 @@ pub async fn failed_download_leftovers(
     Ok(files)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn remove_download(
-    app: tauri::AppHandle,
+pub async fn failed_download_leftovers(
     state: tauri::State<'_, AppState>,
+    download_id: u64,
+) -> Result<Vec<libreget_core::core::leftovers::LeftoverFile>, String> {
+    core_failed_download_leftovers(&state, download_id).await
+}
+
+pub async fn core_remove_download(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
     delete_file: Option<bool>,
     delete_partials: Option<bool>,
@@ -1427,27 +1583,45 @@ pub async fn remove_download(
     }
     if let Some(s) = state_to_emit {
         crate::core::download_log::clear(download_id);
-        emit_queue_state_from_state(&app, s);
-        queue::try_start_next(app, state.download_queue.clone()).await;
+        emit_queue_state_from_state(&rt, s);
+        queue::try_start_next(rt, state.download_queue.clone()).await;
         Ok("Download removed".to_string())
     } else {
         Err("Download not found".to_string())
     }
 }
 
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn remove_download(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    download_id: u64,
+    delete_file: Option<bool>,
+    delete_partials: Option<bool>,
+) -> Result<String, String> {
+    core_remove_download(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        &state,
+        download_id,
+        delete_file,
+        delete_partials,
+    )
+    .await
+}
+
 /// Último comando yt-dlp rodado para este download (argv redigido). `None`
 /// quando o item nunca chegou a rodar o yt-dlp (arquivo direto, torrent…).
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_download_command(download_id: u64) -> Option<libreget_core::core::ytdlp::CommandRecord> {
     libreget_core::core::ytdlp::get_command(download_id)
 }
 
 /// "Editar e tentar de novo": recebe o comando como texto, tokeniza como um
 /// shell faria (sem rodar shell nenhum) e re-enfileira o item com esse argv.
-#[tauri::command]
-pub async fn retry_download_with_command(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+pub async fn core_retry_download_with_command(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     download_id: u64,
     command: String,
 ) -> Result<String, String> {
@@ -1461,48 +1635,61 @@ pub async fn retry_download_with_command(
         q.retry_with_command(download_id, argv)?;
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state_to_emit);
-    queue::try_start_next(app, state.download_queue.clone()).await;
+    emit_queue_state_from_state(&rt, state_to_emit);
+    queue::try_start_next(rt, state.download_queue.clone()).await;
     Ok("Download re-queued with custom command".to_string())
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
+pub async fn retry_download_with_command(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    download_id: u64,
+    command: String,
+) -> Result<String, String> {
+    core_retry_download_with_command(
+        Arc::new(CoreRuntime::from_tauri(&app)),
+        &state,
+        download_id,
+        command,
+    )
+    .await
+}
+
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_download_log(download_id: u64) -> Vec<String> {
     crate::core::download_log::get(download_id)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_recovery_items() -> Vec<crate::core::recovery::RecoveryItem> {
     crate::core::recovery::list()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn get_download_history() -> Vec<crate::core::queue_history::HistoryEntry> {
     crate::core::queue_history::list()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn clear_download_history() {
     crate::core::queue_history::clear_all();
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn discard_recovery() {
     crate::core::recovery::clear_all();
 }
 
-#[tauri::command]
-pub async fn restore_recovery(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<u32, String> {
+pub async fn core_restore_recovery(rt: Arc<CoreRuntime>, state: &AppState) -> Result<u32, String> {
     let items = crate::core::recovery::list();
     crate::core::recovery::clear_all();
     let mut restored: u32 = 0;
     for item in items {
-        match download_from_url(
-            app.clone(),
-            state.clone(),
+        match core_download_from_url(
+            rt.clone(),
+            state,
             item.url,
             item.output_dir,
             item.download_mode,
@@ -1525,7 +1712,16 @@ pub async fn restore_recovery(
     Ok(restored)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
+pub async fn restore_recovery(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<u32, String> {
+    core_restore_recovery(Arc::new(CoreRuntime::from_tauri(&app)), &state).await
+}
+
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn parse_batch_file(path: String) -> Result<Vec<String>, String> {
     let content = std::fs::read_to_string(&path).map_err(|e| format!("Read error: {}", e))?;
     let mut urls = Vec::new();
@@ -1546,10 +1742,9 @@ pub fn parse_batch_file(path: String) -> Result<Vec<String>, String> {
     Ok(urls)
 }
 
-#[tauri::command]
-pub async fn update_max_concurrent(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+pub async fn core_update_max_concurrent(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
     max: u32,
 ) -> Result<String, String> {
     if !(1..=10).contains(&max) {
@@ -1560,16 +1755,22 @@ pub async fn update_max_concurrent(
         q.max_concurrent = max;
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state_to_emit);
-    queue::try_start_next(app, state.download_queue.clone()).await;
+    emit_queue_state_from_state(&rt, state_to_emit);
+    queue::try_start_next(rt, state.download_queue.clone()).await;
     Ok(format!("Max concurrent set to {}", max))
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn pause_all_downloads(
+pub async fn update_max_concurrent(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-) -> Result<u32, String> {
+    max: u32,
+) -> Result<String, String> {
+    core_update_max_concurrent(Arc::new(CoreRuntime::from_tauri(&app)), &state, max).await
+}
+
+pub async fn core_pause_all_downloads(rt: &CoreRuntime, state: &AppState) -> Result<u32, String> {
     let (state_to_emit, count, paused_torrents) = {
         let mut q = state.download_queue.lock().await;
         let paused = q.pause_all();
@@ -1584,14 +1785,22 @@ pub async fn pause_all_downloads(
             }
         }
     }
-    emit_queue_state_from_state(&app, state_to_emit);
+    emit_queue_state_from_state(rt, state_to_emit);
     Ok(count)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn resume_all_downloads(
+pub async fn pause_all_downloads(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+) -> Result<u32, String> {
+    core_pause_all_downloads(&CoreRuntime::from_tauri(&app), &state).await
+}
+
+pub async fn core_resume_all_downloads(
+    rt: Arc<CoreRuntime>,
+    state: &AppState,
 ) -> Result<u32, String> {
     let (state_to_emit, count, resumed_torrents) = {
         let mut q = state.download_queue.lock().await;
@@ -1607,15 +1816,21 @@ pub async fn resume_all_downloads(
             }
         }
     }
-    emit_queue_state_from_state(&app, state_to_emit);
-    queue::try_start_next(app, state.download_queue.clone()).await;
+    emit_queue_state_from_state(&rt, state_to_emit);
+    queue::try_start_next(rt, state.download_queue.clone()).await;
     Ok(count)
 }
 
-pub async fn cancel_all_downloads(
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn resume_all_downloads(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<u32, String> {
+    core_resume_all_downloads(Arc::new(CoreRuntime::from_tauri(&app)), &state).await
+}
+
+pub async fn core_cancel_all_downloads(rt: &CoreRuntime, state: &AppState) -> Result<u32, String> {
     use crate::core::queue::QueueStatus;
 
     let (state_to_emit, count, cancelled_torrents) = {
@@ -1646,14 +1861,21 @@ pub async fn cancel_all_downloads(
                 .await;
         }
     }
-    emit_queue_state_from_state(&app, state_to_emit);
+    emit_queue_state_from_state(rt, state_to_emit);
     Ok(count)
 }
 
-#[tauri::command]
-pub async fn reorder_queue(
+#[cfg(feature = "tauri-runtime")]
+pub async fn cancel_all_downloads(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+) -> Result<u32, String> {
+    core_cancel_all_downloads(&CoreRuntime::from_tauri(&app), &state).await
+}
+
+pub async fn core_reorder_queue(
+    rt: &CoreRuntime,
+    state: &AppState,
     ids: Vec<u64>,
 ) -> Result<bool, String> {
     let (changed, state_to_emit) = {
@@ -1662,27 +1884,45 @@ pub async fn reorder_queue(
         (ok, q.get_state())
     };
     if changed {
-        emit_queue_state_from_state(&app, state_to_emit);
+        emit_queue_state_from_state(rt, state_to_emit);
     }
     Ok(changed)
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub async fn clear_finished_downloads(
+pub async fn reorder_queue(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    ids: Vec<u64>,
+) -> Result<bool, String> {
+    core_reorder_queue(&CoreRuntime::from_tauri(&app), &state, ids).await
+}
+
+pub async fn core_clear_finished_downloads(
+    rt: &CoreRuntime,
+    state: &AppState,
 ) -> Result<String, String> {
     let state_to_emit = {
         let mut q = state.download_queue.lock().await;
         q.clear_finished();
         q.get_state()
     };
-    emit_queue_state_from_state(&app, state_to_emit);
+    emit_queue_state_from_state(rt, state_to_emit);
     Ok("Finished downloads cleared".to_string())
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
+pub async fn clear_finished_downloads(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    core_clear_finished_downloads(&CoreRuntime::from_tauri(&app), &state).await
+}
+
+#[cfg(feature = "desktop")]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn reveal_file(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -1808,13 +2048,18 @@ pub async fn reveal_file(path: String) -> Result<(), String> {
 }
 
 #[cfg(not(feature = "desktop"))]
+pub async fn core_reveal_file(path: String) -> Result<(), String> {
+    crate::providers::app_hooks().reveal_file(&path).await
+}
+
+#[cfg(all(not(feature = "desktop"), feature = "tauri-runtime"))]
 #[tauri::command]
-pub async fn reveal_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    crate::providers::app_hooks().reveal_file(&app, &path).await
+pub async fn reveal_file(_app: tauri::AppHandle, path: String) -> Result<(), String> {
+    core_reveal_file(path).await
 }
 
 #[cfg(feature = "desktop")]
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn open_path_default(path: String) -> Result<(), String> {
     if !std::path::Path::new(&path).exists() {
         return Err(format!("File or directory does not exist: {}", path));
@@ -1823,11 +2068,14 @@ pub async fn open_path_default(path: String) -> Result<(), String> {
 }
 
 #[cfg(not(feature = "desktop"))]
+pub async fn core_open_path_default(path: String) -> Result<(), String> {
+    crate::providers::app_hooks().open_path_default(&path).await
+}
+
+#[cfg(all(not(feature = "desktop"), feature = "tauri-runtime"))]
 #[tauri::command]
-pub async fn open_path_default(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    crate::providers::app_hooks()
-        .open_path_default(&app, &path)
-        .await
+pub async fn open_path_default(_app: tauri::AppHandle, path: String) -> Result<(), String> {
+    core_open_path_default(path).await
 }
 
 pub fn sanitize_explorer_path(path: &str) -> String {

@@ -73,7 +73,7 @@ pub fn podar(
 ///
 /// Chamada **antes** de baixar: e o unico momento em que dizer "isto nao e mais
 /// o mesmo video" ainda serve para alguma coisa.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn check_media_changed(url: String, current: MediaSnapshot) -> Option<String> {
     let mapa = load();
     let anterior = mapa.get(&url)?;
@@ -82,7 +82,7 @@ pub fn check_media_changed(url: String, current: MediaSnapshot) -> Option<String
 }
 
 /// Guarda o retrato atual desta URL.
-#[tauri::command]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub fn record_media_snapshot(url: String, snapshot: MediaSnapshot) {
     let mut mapa = load();
     mapa.insert(url, snapshot);

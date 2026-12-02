@@ -11,9 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use crate::runtime::CoreRuntime;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use tauri::{AppHandle, Emitter};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -270,7 +270,7 @@ pub fn extract_username_generic(url: &str) -> Option<String> {
 }
 
 pub async fn execute_download_workflow(
-    app: AppHandle,
+    rt: Arc<CoreRuntime>,
     url: String,
     output_dir: String,
     cookies_file: Option<String>,
@@ -286,9 +286,9 @@ pub async fn execute_download_workflow(
     let gallery_bin = match resolve_gallery_dl(&app_data_dir).await {
         Some(p) => p,
         None => {
-            let _ = app.emit(
+            rt.emit(
                 &format!("download_{}", download_id),
-                DownloadProgress {
+                &DownloadProgress {
                     message: "Provisioning download engine...".to_string(),
                     files_downloaded: 0,
                     stage: Some("Setup".to_string()),
@@ -362,9 +362,9 @@ pub async fn execute_download_workflow(
             _ => "Media",
         };
 
-        let _ = app.emit(
+        rt.emit(
             &format!("download_{}", download_id),
-            DownloadProgress {
+            &DownloadProgress {
                 message: format!("Starting {}", stage_label),
                 files_downloaded: total_files,
                 stage: Some(stage_label.to_string()),
@@ -374,7 +374,7 @@ pub async fn execute_download_workflow(
         );
 
         match run_single_stage(
-            &app,
+            &rt,
             &gallery_bin,
             yt_bin.as_deref(),
             &url,
@@ -450,7 +450,6 @@ pub async fn execute_download_workflow(
 }
 
 async fn export_virtual_stage_records(
-    app: &AppHandle,
     destination_uri: &str,
     records: &[(NamiMediaRecord, PathBuf)],
 ) {
@@ -464,7 +463,7 @@ async fn export_virtual_stage_records(
             .unwrap_or("nami_media");
         let bucket = format!("Nami_{}", sanitize_path_component(&record.platform));
         if let Some(exported) = crate::providers::app_hooks()
-            .post_download_export(app, staged_path, title, &bucket, destination_uri, true)
+            .post_download_export(staged_path, title, &bucket, destination_uri, true)
             .await
         {
             let mut updated = record.clone();
@@ -475,7 +474,7 @@ async fn export_virtual_stage_records(
 }
 
 async fn run_single_stage(
-    app: &AppHandle,
+    rt: &Arc<CoreRuntime>,
     gallery_bin: &Path,
     yt_bin: Option<&Path>,
     url: &str,
@@ -558,7 +557,7 @@ async fn run_single_stage(
     ));
 
     let (gdl_result, gdl_records) = run_process_stream(
-        app,
+        rt,
         "gallery-dl",
         gallery_bin,
         &gdl_args,
@@ -573,15 +572,15 @@ async fn run_single_stage(
 
     sync_cross_engine_archives(&final_dest);
     if virtual_export && !gdl_records.is_empty() {
-        export_virtual_stage_records(app, output_dir, &gdl_records).await;
+        export_virtual_stage_records(output_dir, &gdl_records).await;
     }
 
     // Dual-Engine Fallback for Videos
     if content_type == "videos" && gdl_result.files_count == 0 && !reg.is_cancelled() {
         if let Some(yt_executable) = yt_bin {
-            let _ = app.emit(
+            rt.emit(
                 &format!("download_{}", reg.id),
-                DownloadProgress {
+                &DownloadProgress {
                     message: "Switching to secondary video engine (yt-dlp)...".to_string(),
                     files_downloaded: base_count,
                     stage: Some(media_type_name.to_string()),
@@ -603,7 +602,7 @@ async fn run_single_stage(
             let yt_args = build_yt_dlp_args(&yt_opts);
 
             let (yt_result, yt_records) = run_process_stream(
-                app,
+                rt,
                 "yt-dlp",
                 yt_executable,
                 &yt_args,
@@ -617,7 +616,7 @@ async fn run_single_stage(
             .await?;
             sync_cross_engine_archives(&final_dest);
             if virtual_export && !yt_records.is_empty() {
-                export_virtual_stage_records(app, output_dir, &yt_records).await;
+                export_virtual_stage_records(output_dir, &yt_records).await;
             }
             return Ok(yt_result);
         }
@@ -627,7 +626,7 @@ async fn run_single_stage(
 }
 
 struct StreamTracker {
-    app: AppHandle,
+    rt: Arc<CoreRuntime>,
     download_id: String,
     numeric_queue_id: Option<u64>,
     base_count: u32,
@@ -646,10 +645,9 @@ impl StreamTracker {
         if let Some(qid) = self.numeric_queue_id {
             let should_emit = crate::core::download_log::push_line(qid, line);
             if should_emit {
-                let _ = tauri::Emitter::emit(
-                    &self.app,
+                self.rt.emit(
                     "download-log-update",
-                    serde_json::json!({ "id": qid, "line": line }),
+                    &serde_json::json!({ "id": qid, "line": line }),
                 );
             }
         }
@@ -709,9 +707,9 @@ impl StreamTracker {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or(raw_target);
-            let _ = self.app.emit(
+            self.rt.emit(
                 &format!("download_{}", self.download_id),
-                DownloadProgress {
+                &DownloadProgress {
                     message: format!("Downloaded: {}", short_name),
                     files_downloaded: self.base_count + count,
                     stage: Some(self.stage_label.clone()),
@@ -725,9 +723,9 @@ impl StreamTracker {
                 let raw_dest = line[dest_pos + "Destination:".len()..].trim();
                 self.record_downloaded_path(raw_dest, false);
             }
-            let _ = self.app.emit(
+            self.rt.emit(
                 &format!("download_{}", self.download_id),
-                DownloadProgress {
+                &DownloadProgress {
                     message: trimmed_line.to_string(),
                     files_downloaded: self.base_count + count,
                     stage: Some(self.stage_label.clone()),
@@ -755,9 +753,9 @@ impl StreamTracker {
         let lower = trimmed.to_lowercase();
         if !lower.starts_with("[debug]") && !lower.contains("sleeping") {
             let count = self.files_downloaded.load(Ordering::SeqCst);
-            let _ = self.app.emit(
+            self.rt.emit(
                 &format!("download_{}", self.download_id),
-                DownloadProgress {
+                &DownloadProgress {
                     message: trimmed.to_string(),
                     files_downloaded: self.base_count + count,
                     stage: Some(self.stage_label.clone()),
@@ -770,7 +768,7 @@ impl StreamTracker {
 }
 
 async fn run_process_stream(
-    app: &AppHandle,
+    rt: &Arc<CoreRuntime>,
     tool_name: &str,
     executable: &Path,
     args: &[String],
@@ -790,7 +788,7 @@ async fn run_process_stream(
         .ok();
 
     let tracker = Arc::new(StreamTracker {
-        app: app.clone(),
+        rt: rt.clone(),
         download_id: reg.id.clone(),
         numeric_queue_id,
         base_count,

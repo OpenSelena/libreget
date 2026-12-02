@@ -119,7 +119,7 @@ pub async fn enqueue_external_inner(
         let q = state.download_queue.lock().await;
         q.get_state()
     };
-    emit_queue_state_from_state(app, snapshot);
+    emit_queue_state_from_state(&libreget_app_core::CoreRuntime::from_tauri(app), snapshot);
 
     tracing::info!(
         "[host-queue] enqueue_external id={} platform={} kind={:?}",
@@ -175,7 +175,10 @@ pub async fn report_progress_inner(
 
     match snapshot {
         Some(state_snap) => {
-            emit_queue_state_from_state(app, state_snap);
+            emit_queue_state_from_state(
+                &libreget_app_core::CoreRuntime::from_tauri(app),
+                state_snap,
+            );
             Ok(())
         }
         None => Err(format!("queue_id {} not found", args.queue_id)),
@@ -241,7 +244,10 @@ pub async fn report_complete_inner(
 
     match snapshot {
         Some(state_snap) => {
-            emit_queue_state_from_state(app, state_snap);
+            emit_queue_state_from_state(
+                &libreget_app_core::CoreRuntime::from_tauri(app),
+                state_snap,
+            );
             tracing::info!(
                 "[host-queue] report_complete id={} success={} ",
                 args.queue_id,
