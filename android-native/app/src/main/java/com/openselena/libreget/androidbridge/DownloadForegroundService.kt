@@ -22,8 +22,10 @@ import kotlin.math.roundToInt
 class DownloadForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "libreget_active_downloads"
+        private const val RESULTS_CHANNEL_ID = "libreget_download_results"
         private const val NOTIFICATION_ID = 41001
         private const val TIMEOUT_NOTIFICATION_ID = 41002
+        private const val RESULT_NOTIFICATION_BASE_ID = 42000
         private const val EXTRA_ACTIVE_COUNT = "activeCount"
         private const val EXTRA_AVG_PERCENT = "avgPercent"
         private const val EXTRA_SPEED_BPS = "speedBps"
@@ -63,6 +65,76 @@ class DownloadForegroundService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
                     return
                 }
+            }
+        }
+
+        fun notifyTransferResult(
+            context: Context,
+            downloadId: Long,
+            title: String,
+            success: Boolean,
+            errorMessage: String? = null,
+        ) {
+            val appCtx = context.applicationContext
+            val manager = appCtx.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                manager.getNotificationChannel(RESULTS_CHANNEL_ID) == null
+            ) {
+                val channel = NotificationChannel(
+                    RESULTS_CHANNEL_ID,
+                    "Download Results",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Alerts when LibreGet downloads complete or fail."
+                }
+                manager.createNotificationChannel(channel)
+            }
+
+            val launchIntent = appCtx.packageManager
+                .getLaunchIntentForPackage(appCtx.packageName)
+                ?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+            val mutability = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val contentIntent = launchIntent?.let {
+                PendingIntent.getActivity(appCtx, (downloadId and 0x7FFF).toInt(), it, mutability)
+            }
+
+            val displayTitle = title.ifBlank { "Download" }
+            val notifTitle = if (success) "Download complete" else "Download failed"
+            val notifBody = if (success) {
+                displayTitle
+            } else {
+                errorMessage?.takeIf { it.isNotBlank() }?.let { "$displayTitle • $it" } ?: displayTitle
+            }
+            val smallIcon = if (success) {
+                android.R.drawable.stat_sys_download_done
+            } else {
+                android.R.drawable.stat_notify_error
+            }
+            val notifId = RESULT_NOTIFICATION_BASE_ID + ((downloadId and 0x7FFF).toInt())
+
+            val notification = NotificationCompat.Builder(appCtx, RESULTS_CHANNEL_ID)
+                .setSmallIcon(smallIcon)
+                .setContentTitle(notifTitle)
+                .setContentText(notifBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
+                .setAutoCancel(true)
+                .setCategory(if (success) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .apply {
+                    if (contentIntent != null) setContentIntent(contentIntent)
+                }
+                .build()
+
+            try {
+                manager.notify(notifId, notification)
+            } catch (_: SecurityException) {
+            } catch (_: Throwable) {
             }
         }
     }

@@ -3,6 +3,7 @@ package com.openselena.libreget.androidbridge
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.net.Uri
@@ -30,6 +31,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.R as MaterialR
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.color.MaterialColors
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,6 +51,8 @@ open class AuthWebViewActivity : AppCompatActivity() {
         const val EXTRA_RESULT_JSON = "resultJson"
         const val INCOGNITO_DATA_SUFFIX = "incognito_store"
         private const val CHROME_EPOCH_OFFSET_SECS = 11_644_473_600L
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 
     protected open val isIncognitoProcess: Boolean = false
@@ -85,6 +91,7 @@ open class AuthWebViewActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         prepareWebViewProcess()
+        DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
@@ -109,9 +116,33 @@ open class AuthWebViewActivity : AppCompatActivity() {
         loginHost = parsed?.host.orEmpty()
         loginPath = parsed?.path.orEmpty()
 
+        val nightMode =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val surfaceColor = MaterialColors.getColor(
+            this,
+            MaterialR.attr.colorSurface,
+            if (nightMode) Color.parseColor("#141218") else Color.parseColor("#FEF7FF"),
+        )
+        val onSurfaceColor = MaterialColors.getColor(
+            this,
+            MaterialR.attr.colorOnSurface,
+            if (nightMode) Color.parseColor("#E6E0E9") else Color.parseColor("#1D1B20"),
+        )
+        val onSurfaceVariantColor = MaterialColors.getColor(
+            this,
+            MaterialR.attr.colorOnSurfaceVariant,
+            if (nightMode) Color.parseColor("#CAC4D0") else Color.parseColor("#49454F"),
+        )
+        val primaryColor = MaterialColors.getColor(
+            this,
+            MaterialR.attr.colorPrimary,
+            if (nightMode) Color.parseColor("#D0BCFF") else Color.parseColor("#6750A4"),
+        )
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#1C1C1E"))
+            setBackgroundColor(surfaceColor)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -123,14 +154,14 @@ open class AuthWebViewActivity : AppCompatActivity() {
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1C1C1E"))
+            setBackgroundColor(surfaceColor)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
         }
 
         val closeBtn = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = "Close"
-            setTextColor(Color.WHITE)
+            setTextColor(onSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             minWidth = dp48
             setOnClickListener { finishCancelled() }
@@ -144,14 +175,14 @@ open class AuthWebViewActivity : AppCompatActivity() {
 
         val titleView = TextView(this).apply {
             text = titleText
-            setTextColor(Color.WHITE)
+            setTextColor(onSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         subtitleView = TextView(this).apply {
-            text = loginHost.ifEmpty { initialUrl }
-            setTextColor(Color.parseColor("#98989F"))
+            text = if (isIncognitoProcess) "Incognito • ${loginHost.ifEmpty { initialUrl }}" else loginHost.ifEmpty { initialUrl }
+            setTextColor(onSurfaceVariantColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -159,9 +190,26 @@ open class AuthWebViewActivity : AppCompatActivity() {
         titleStack.addView(titleView)
         titleStack.addView(subtitleView)
 
+        val defaultUa = customUa ?: WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+        var usingDesktopUa = customUa != null
+        val uaToggleBtn = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = if (usingDesktopUa) "Mobile" else "Desktop"
+            setTextColor(onSurfaceVariantColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = dp48
+            setOnClickListener {
+                usingDesktopUa = !usingDesktopUa
+                text = if (usingDesktopUa) "Mobile" else "Desktop"
+                if (::webView.isInitialized) {
+                    webView.settings.userAgentString = if (usingDesktopUa) DESKTOP_USER_AGENT else defaultUa
+                    webView.reload()
+                }
+            }
+        }
+
         val doneBtn = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = "Done"
-            setTextColor(Color.parseColor("#60A5FA"))
+            setTextColor(primaryColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             minWidth = dp48
             setOnClickListener { finishWithCurrentCookies() }
@@ -169,6 +217,7 @@ open class AuthWebViewActivity : AppCompatActivity() {
 
         toolbar.addView(closeBtn)
         toolbar.addView(titleStack)
+        toolbar.addView(uaToggleBtn)
         toolbar.addView(doneBtn)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {

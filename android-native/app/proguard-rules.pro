@@ -20,6 +20,18 @@
 
 # Keep Android runtime bridges referenced by manifests and workers
 -keep class com.openselena.libreget.androidbridge.** { *; }
+-keep class com.openselena.libreget.nativeapp.LibreGetApplication { *; }
+-keep class com.openselena.libreget.nativeapp.MainActivity { *; }
+-keep class com.openselena.libreget.nativeapp.ShareActivity { *; }
+-keepattributes RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations
+-keepclassmembers class com.openselena.libreget.nativeapp.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.openselena.libreget.nativeapp.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class com.openselena.libreget.nativeapp.**$Companion { *; }
+-keep class com.openselena.libreget.nativeapp.**$$serializer { *; }
 -keep class com.yausername.** { *; }
 -keep class io.github.junkfood02.** { *; }
 -keep class org.apache.commons.compress.** { *; }
