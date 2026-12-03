@@ -717,9 +717,9 @@ impl PluginHost for StandalonePluginHost {
         else {
             return CookieStatus::Missing;
         };
-        let Some(path) =
-            libreget_app_core::cookies::account_path_for_consumer(domain, Some(&acc.slug))
-        else {
+        let cookie_path =
+            libreget_app_core::cookies::account_path_for_consumer(domain, Some(&acc.slug));
+        let Some(path) = cookie_path else {
             return CookieStatus::Missing;
         };
         CookieStatus::Available {

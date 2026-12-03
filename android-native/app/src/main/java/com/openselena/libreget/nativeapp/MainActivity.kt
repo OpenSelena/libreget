@@ -1,5 +1,10 @@
 package com.openselena.libreget.nativeapp
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,26 +15,21 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,9 +38,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -48,24 +50,51 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openselena.libreget.androidbridge.UriContentUtils
+import com.openselena.libreget.nativeapp.ui.ActivityActions
+import com.openselena.libreget.nativeapp.ui.DownloadScreen
+import com.openselena.libreget.nativeapp.ui.MoreScreen
+import com.openselena.libreget.nativeapp.ui.MoreSection
+import com.openselena.libreget.nativeapp.ui.OnboardingSheet
+import com.openselena.libreget.nativeapp.ui.QueueScreen
+import com.openselena.libreget.nativeapp.ui.TelegramScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private enum class MainTab(val label: String) {
+    DOWNLOAD("Download"),
+    QUEUE("Queue"),
+    TELEGRAM("Telegram"),
+    MORE("More"),
+}
 
 class MainActivity : ComponentActivity() {
     private val engineHost: LibreGetEngineHost
         get() = (application as LibreGetApplication).engineHost
+
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var pendingSafCallback: ((String) -> Unit)? = null
+    private var pendingImportCallback: ((String) -> Unit)? = null
 
     private val authLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -73,34 +102,195 @@ class MainActivity : ComponentActivity() {
         engineHost.authCoordinator.completeActivityResult(result.resultCode, result.data)
     }
 
+    private val requestNotificationsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        engineHost.refreshPermissions()
+        engineHost.emitToast(
+            if (granted) "Notifications enabled" else "Notifications permission denied",
+        )
+    }
+
+    private val requestLegacyStorageLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        engineHost.refreshPermissions()
+        engineHost.emitToast(
+            if (granted) "Storage permission granted" else "Storage permission denied",
+        )
+    }
+
+    private val settingsResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        engineHost.refreshPermissions()
+    }
+
+    private val safFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        val callback = pendingSafCallback
+        pendingSafCallback = null
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            callback?.invoke(uri.toString())
+        }
+    }
+
+    private val importFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val callback = pendingImportCallback
+        pendingImportCallback = null
+        if (uri != null && callback != null) {
+            activityScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    UriContentUtils.copyUriToSandbox(this@MainActivity, uri)
+                }
+                if (imported != null) {
+                    callback(imported.path)
+                } else {
+                    engineHost.emitToast("Failed to read selected file")
+                }
+            }
+        }
+    }
+
+    private val activityActions: ActivityActions by lazy {
+        ActivityActions(
+            requestNotificationsPermission = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    val snapshot = AndroidPermissions.snapshot(this)
+                    if (!snapshot.notificationsGranted) {
+                        requestNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        settingsResultLauncher.launch(AndroidPermissions.appDetailsSettingsIntent(this))
+                    }
+                } else {
+                    engineHost.refreshPermissions()
+                }
+            },
+            requestLegacyStoragePermission = {
+                if (Build.VERSION.SDK_INT <= 28) {
+                    requestLegacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    engineHost.refreshPermissions()
+                }
+            },
+            openBatteryOptimizationSettings = {
+                settingsResultLauncher.launch(AndroidPermissions.batteryOptimizationIntent(this))
+            },
+            openAllFilesAccessSettings = {
+                settingsResultLauncher.launch(AndroidPermissions.allFilesAccessIntent(this))
+            },
+            toggleQuickDownloadAlias = { enabled ->
+                val actual = AndroidPermissions.setQuickDownloadAliasEnabled(this, enabled)
+                engineHost.refreshPermissions()
+                engineHost.emitToast(
+                    if (actual) "Quick Download added to share sheet" else "Quick Download removed from share sheet",
+                )
+            },
+            pickSafFolder = { onPicked ->
+                pendingSafCallback = onPicked
+                safFolderLauncher.launch(null)
+            },
+            pickImportFile = { mimeTypes, onPicked ->
+                pendingImportCallback = onPicked
+                importFileLauncher.launch(mimeTypes)
+            },
+            readClipboard = {
+                runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.primaryClip
+                        ?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)
+                        ?.coerceToText(this)
+                        ?.toString()
+                        ?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+            },
+            copyToClipboard = { text ->
+                runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("LibreGet", text))
+                }
+            },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
         engineHost.authCoordinator.attachLauncher { intent ->
             authLauncher.launch(intent)
         }
+        handleIncomingIntent(intent)
 
         setContent {
-            LibreGetTheme {
-                val state by engineHost.uiState.collectAsStateWithLifecycle()
-                EngineDiagnosticsScreen(
+            val state by engineHost.uiState.collectAsStateWithLifecycle()
+            val themeMode = state.settings?.appearance?.theme ?: "system"
+            LibreGetTheme(themeMode = themeMode) {
+                LibreGetMainApp(
                     state = state,
-                    onRefresh = { engineHost.refreshDiagnostics() },
-                    onDetectUrl = { url -> engineHost.detectUrl(url) },
+                    engineHost = engineHost,
+                    actions = activityActions,
                 )
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        engineHost.isAppInForeground = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        engineHost.refreshPermissions()
+    }
+
+    override fun onStop() {
+        engineHost.isAppInForeground = false
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onDestroy() {
         engineHost.authCoordinator.detachLauncher()
+        pendingSafCallback = null
+        pendingImportCallback = null
+        activityScope.cancel()
         super.onDestroy()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val payload = ShareIntentBridge.parseIntent(intent) ?: return
+        engineHost.submitIncomingUrl(payload.primaryUrl, openConfigurator = true)
     }
 }
 
 @Composable
-private fun LibreGetTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+private fun LibreGetTheme(
+    themeMode: String,
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> systemDark
+    }
     val colorScheme = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val ctx = LocalContext.current
@@ -112,14 +302,35 @@ private fun LibreGetTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EngineDiagnosticsScreen(
+private fun LibreGetMainApp(
     state: EngineUiState,
-    onRefresh: () -> Unit,
-    onDetectUrl: (String) -> Unit,
+    engineHost: LibreGetEngineHost,
+    actions: ActivityActions,
 ) {
-    var urlInput by rememberSaveable { mutableStateOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ") }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.DOWNLOAD) }
+    var moreSection by rememberSaveable { mutableStateOf(MoreSection.SETTINGS) }
+
+    LaunchedEffect(Unit) {
+        engineHost.toastFlow.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(state.incomingRequest?.seq) {
+        if (state.incomingRequest != null) {
+            selectedTab = MainTab.DOWNLOAD
+        }
+    }
+
+    val activeDownloadCount = remember(state.queueItems) {
+        state.queueItems.count {
+            it.status == QueueStatusDto.Active || it.status == QueueStatusDto.Queued
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -131,383 +342,183 @@ private fun EngineDiagnosticsScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        val subtitle = when {
+                            activeDownloadCount > 0 -> "$activeDownloadCount active download(s)"
+                            state.initializing -> "Starting Rust engine..."
+                            state.initError != null -> "Engine error"
+                            else -> {
+                                val ver = state.runtimeStatus?.version?.takeIf { it.isNotBlank() }
+                                if (ver != null) "v$ver • Native Android" else "Native Android core"
+                            }
+                        }
                         Text(
-                            text = when {
-                                state.ready -> "Native Rust core ready"
-                                state.initializing -> "Starting Rust engine..."
-                                else -> "Engine unavailable"
-                            },
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh, enabled = !state.initializing) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh engine status",
-                        )
+                    if (state.initError != null || state.initializing) {
+                        IconButton(onClick = { engineHost.refreshDiagnostics() }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Reload engine")
+                        }
                     }
                 },
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            NavigationBar {
+                MainTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        icon = {
+                            if (tab == MainTab.QUEUE && activeDownloadCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text(activeDownloadCount.toString())
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.List, contentDescription = tab.label)
+                                }
+                            } else {
+                                val vector = when (tab) {
+                                    MainTab.DOWNLOAD -> Icons.Rounded.Download
+                                    MainTab.QUEUE -> Icons.AutoMirrored.Rounded.List
+                                    MainTab.TELEGRAM -> Icons.AutoMirrored.Rounded.Send
+                                    MainTab.MORE -> Icons.Rounded.Tune
+                                }
+                                Icon(vector, contentDescription = tab.label)
+                            }
+                        },
+                        label = {
+                            Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                    )
+                }
+            }
+        },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(innerPadding),
         ) {
-            state.initError?.let { errorText ->
-                ErrorBannerCard(title = "Engine startup error", detail = errorText)
-            }
-
-            EngineOverviewCard(state = state)
-
-            UrlDetectorCard(
-                urlInput = urlInput,
-                onUrlChange = { urlInput = it },
-                detecting = state.detecting,
-                detectEnabled = state.ready && !state.detecting,
-                detectError = state.detectError,
-                detection = state.lastDetection,
-                onDetect = { onDetectUrl(urlInput) },
-            )
-
-            RuntimeCapabilitiesCard(
-                capabilities = state.runtimeStatus?.capabilities,
-                dependencies = state.dependencies,
-            )
-
-            val platforms = state.runtimeStatus?.registeredPlatforms.orEmpty()
-            if (platforms.isNotEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                ) {
+            when {
+                state.initializing && state.settings == null -> {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Registered Extractors (${platforms.size})",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = "Initializing native Rust core...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    }
+                }
+                state.initError != null && !state.ready -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            for (name in platforms) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                ) {
-                                    Text(
-                                        text = name,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = "Engine failed to start",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = state.initError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Button(onClick = { engineHost.refreshDiagnostics() }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry")
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if (state.recentEvents.isNotEmpty()) {
-                RecentEventsCard(events = state.recentEvents)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EngineOverviewCard(state: EngineUiState) {
-    val status = state.runtimeStatus
-    val settings = state.settings
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.initializing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (state.ready) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = if (state.ready) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Core Engine",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-
-            if (status != null) {
-                KeyValueLine("FFI Version", status.version)
-                KeyValueLine("Target Platform", status.platform)
-                KeyValueLine("Custom Paths", if (status.pathsInitialized) "Active" else "Pending")
-            }
-            if (settings != null) {
-                KeyValueLine("Settings Schema", "v${settings.schemaVersion}")
-                KeyValueLine(
-                    "Default Output",
-                    settings.download.defaultOutputDir.ifBlank { "media://downloads" },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UrlDetectorCard(
-    urlInput: String,
-    onUrlChange: (String) -> Unit,
-    detecting: Boolean,
-    detectEnabled: Boolean,
-    detectError: String?,
-    detection: PlatformDetectionDto?,
-    onDetect: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "URL Probe",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = onUrlChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Media URL") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Search,
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (detectEnabled) onDetect()
-                    },
-                ),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Button(onClick = onDetect, enabled = detectEnabled) {
-                    if (detecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                else -> {
+                    when (selectedTab) {
+                        MainTab.DOWNLOAD -> DownloadScreen(
+                            state = state,
+                            engineHost = engineHost,
+                            actions = actions,
+                            onOpenQueueTab = { selectedTab = MainTab.QUEUE },
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Detect Platform")
-                }
-            }
-
-            detectError?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            detection?.let { hit ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        KeyValueLine("Platform", hit.platform)
-                        KeyValueLine("Supported", hit.supported.toString())
-                        hit.contentId?.let { KeyValueLine("Content ID", it) }
-                        hit.contentType?.let { KeyValueLine("Content Type", it) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RuntimeCapabilitiesCard(
-    capabilities: NativeProcessCapabilitiesDto?,
-    dependencies: List<DependencyStatusDto>,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Bundled Tools",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (capabilities != null) {
-                val badges = listOf(
-                    "yt-dlp" to capabilities.ytdlpReady,
-                    "FFmpeg" to capabilities.ffmpegReady,
-                    "FFprobe" to capabilities.ffprobeReady,
-                    "QuickJS" to capabilities.quickjsReady,
-                    "gallery-dl" to capabilities.gallerydlReady,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for ((label, ready) in badges) {
-                        AssistChip(
-                            onClick = {},
-                            enabled = false,
-                            label = {
-                                Text(if (ready) "$label ready" else "$label pending")
+                        MainTab.QUEUE -> QueueScreen(
+                            state = state,
+                            engineHost = engineHost,
+                            actions = actions,
+                            onJumpToDownload = { selectedTab = MainTab.DOWNLOAD },
+                            onJumpToCookies = {
+                                moreSection = MoreSection.COOKIES
+                                selectedTab = MainTab.MORE
                             },
                         )
+                        MainTab.TELEGRAM -> TelegramScreen(
+                            state = state,
+                            engineHost = engineHost,
+                        )
+                        MainTab.MORE -> MoreScreen(
+                            state = state,
+                            engineHost = engineHost,
+                            actions = actions,
+                            selectedSection = moreSection,
+                            onSelectSection = { moreSection = it },
+                        )
                     }
                 }
             }
-            for (dep in dependencies) {
-                val versionLabel = dep.version?.let { "$it (${dep.source})" }
-                    ?: if (dep.installed) dep.source else "missing"
-                KeyValueLine(dep.name, versionLabel)
-            }
         }
     }
-}
 
-@Composable
-private fun RecentEventsCard(events: List<EngineEventRecord>) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Engine Events (${events.size})",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            for (ev in events.take(6)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = ev.eventName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = ev.payloadJson,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+    val activeSettings = state.settings
+    if (activeSettings != null && !activeSettings.onboardingCompleted) {
+        OnboardingSheet(
+            settings = activeSettings,
+            permissions = state.permissions,
+            actions = actions,
+            onSelectOutputDir = { uri ->
+                scope.launch {
+                    engineHost.updateSettingsPatch(
+                        JSONObject().put("download", JSONObject().put("default_output_dir", uri)),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ErrorBannerCard(title: String, detail: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
-    }
-}
-
-@Composable
-private fun KeyValueLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            },
+            onComplete = { engineHost.completeOnboarding() },
         )
-        Spacer(modifier = Modifier.width(12.dp))
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
