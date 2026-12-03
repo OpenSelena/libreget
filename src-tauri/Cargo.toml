@@ -80,7 +80,7 @@ libreget-plugin-sdk = { path = "libreget-plugin-sdk" }
 libreget-plugin-convert = { path = "plugins/convert" }
 libreget-plugin-telegram = { path = "plugins/telegram" }
 libreget-plugin-courses = { path = "plugins/courses" }
-libloading = "0.8"
+libloading = "0.9"
 which = "8"
 librqbit = "8.1.1"
 keepawake = "0.5"

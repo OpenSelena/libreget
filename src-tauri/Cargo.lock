@@ -3987,7 +3987,7 @@ dependencies = [
  "hmac",
  "keepawake",
  "keyring",
- "libloading 0.8.9",
+ "libloading 0.9.0",
  "libreget-core",
  "libreget-plugin-convert",
  "libreget-plugin-courses",
@@ -4085,7 +4085,7 @@ dependencies = [
  "htmd",
  "image",
  "kamadak-exif",
- "libloading 0.8.9",
+ "libloading 0.9.0",
  "lofty",
  "lopdf",
  "m3u8-rs",
@@ -5573,7 +5573,6 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
 
 [[package]]
 name = "pbkdf2"
