@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use libreget_app_core::commands::{dependencies, downloads, nami, settings};
+use libreget_app_core::commands::{
+    bilibili_auth, dependencies, diagnostics, downloads, nami, rules, settings, yt_templates,
+};
 use libreget_app_core::cookies::commands as cookie_commands;
 use libreget_app_core::core::queue::{
     emit_queue_state_from_state, set_queue_observer, start_scheduler, DownloadQueue, QueueItemInfo,
@@ -20,6 +22,8 @@ use libreget_core::core::registry::PlatformRegistry;
 use libreget_core::fs_paths::{
     has_custom_paths, is_virtual_output_uri, set_app_paths, AndroidPaths, ANDROID_MEDIA_DEFAULT_URI,
 };
+use libreget_plugin_sdk::{CookieStatus, LibregetPlugin, PluginHost, ProxyConfig};
+use libreget_plugin_telegram::TelegramPlugin;
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
@@ -586,6 +590,171 @@ struct EnqueueDownloadRequest {
     stop_at: Option<u64>,
 }
 
+struct StandalonePluginHost {
+    rt: Arc<CoreRuntime>,
+    bridge: Arc<dyn NativeProcessBridge>,
+}
+
+impl PluginHost for StandalonePluginHost {
+    fn emit_event(&self, name: &str, payload: serde_json::Value) -> anyhow::Result<()> {
+        self.rt.emit_value(name, payload);
+        Ok(())
+    }
+
+    fn show_toast(&self, toast_type: &str, message: &str) -> anyhow::Result<()> {
+        self.rt.emit_value(
+            "plugin-toast",
+            serde_json::json!({
+                "type": toast_type,
+                "message": message,
+            }),
+        );
+        Ok(())
+    }
+
+    fn plugin_data_dir(&self, plugin_id: &str) -> PathBuf {
+        let dir = libreget_core::core::paths::app_data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("plugins")
+            .join(plugin_id)
+            .join("data");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn plugin_frontend_dir(&self, _plugin_id: &str) -> PathBuf {
+        libreget_core::core::paths::app_data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("plugins-ui")
+    }
+
+    fn get_settings(&self, plugin_id: &str) -> serde_json::Value {
+        let path = self.plugin_data_dir(plugin_id).join("settings.json");
+        libreget_app_core::core::state_file::load_or_quarantine(
+            &path,
+            &format!("plugin {} settings", plugin_id),
+        )
+        .unwrap_or_else(|| serde_json::Value::Object(Default::default()))
+    }
+
+    fn save_settings(&self, plugin_id: &str, settings: serde_json::Value) -> anyhow::Result<()> {
+        let dir = self.plugin_data_dir(plugin_id);
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("settings.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
+        Ok(())
+    }
+
+    fn proxy_config(&self) -> Option<ProxyConfig> {
+        let proxy = libreget_core::core::http_client::get_proxy_snapshot();
+        if !proxy.enabled || proxy.host.trim().is_empty() {
+            return None;
+        }
+        Some(ProxyConfig {
+            proxy_type: proxy.proxy_type,
+            host: proxy.host,
+            port: proxy.port,
+            username: if proxy.username.is_empty() {
+                None
+            } else {
+                Some(proxy.username)
+            },
+            password: if proxy.password.is_empty() {
+                None
+            } else {
+                Some(proxy.password)
+            },
+        })
+    }
+
+    fn tool_path(&self, tool: &str) -> Option<PathBuf> {
+        if self.bridge.is_available(tool.to_string()).unwrap_or(false) {
+            Some(PathBuf::from(tool))
+        } else {
+            None
+        }
+    }
+
+    fn default_output_dir(&self) -> PathBuf {
+        let configured = self
+            .rt
+            .load_settings()
+            .download
+            .default_output_dir
+            .to_string_lossy()
+            .trim()
+            .to_string();
+        if configured.is_empty() {
+            PathBuf::from(ANDROID_MEDIA_DEFAULT_URI)
+        } else {
+            PathBuf::from(configured)
+        }
+    }
+
+    fn external_data_cache(&self, plugin_id: &str, namespace: &str) -> anyhow::Result<PathBuf> {
+        let base = libreget_core::core::paths::app_cache_dir()
+            .ok_or_else(|| anyhow::anyhow!("app_cache_dir unavailable"))?;
+        let dir = base.join("external-cache").join(plugin_id).join(namespace);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn get_cookie_file(&self, domain: &str, account: Option<&str>) -> Option<PathBuf> {
+        libreget_app_core::cookies::account_path_for_consumer(domain, account)
+    }
+
+    fn cookie_status(&self, domain: &str) -> CookieStatus {
+        let root = libreget_app_core::cookies::root_domain_of(domain);
+        let reg = libreget_app_core::cookies::load_registry();
+        let Some(bucket) = reg.buckets.get(&root) else {
+            return CookieStatus::Missing;
+        };
+        let Some(acc) = bucket
+            .accounts
+            .iter()
+            .find(|a| a.slug == "_default")
+            .or_else(|| bucket.accounts.first())
+        else {
+            return CookieStatus::Missing;
+        };
+        let Some(path) =
+            libreget_app_core::cookies::account_path_for_consumer(domain, Some(&acc.slug))
+        else {
+            return CookieStatus::Missing;
+        };
+        CookieStatus::Available {
+            path,
+            last_modified_secs: acc.captured_at_ms / 1000,
+            cookie_count: acc.cookie_count,
+        }
+    }
+
+    fn emit_download_log(&self, download_id: u64, line: &str) {
+        libreget_core::core::log_hook::emit_log(download_id, line);
+    }
+
+    fn export_output<'a>(
+        &'a self,
+        file_path: &'a Path,
+        title: &'a str,
+        platform: &'a str,
+        destination_uri: &'a str,
+        organize_by_platform: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<PathBuf>> + Send + 'a>> {
+        Box::pin(async move {
+            libreget_app_core::providers::app_hooks()
+                .post_download_export(
+                    file_path,
+                    title,
+                    platform,
+                    destination_uri,
+                    organize_by_platform,
+                )
+                .await
+        })
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RuntimeStatusSnapshot {
@@ -602,6 +771,7 @@ pub struct LibreGetEngine {
     core_rt: Arc<CoreRuntime>,
     state: Arc<AppState>,
     process_bridge: Arc<dyn NativeProcessBridge>,
+    telegram: Arc<TelegramPlugin>,
 }
 
 impl LibreGetEngine {
@@ -634,6 +804,25 @@ impl LibreGetEngine {
         } else {
             configured
         }
+    }
+
+    async fn update_ytdlp_channel(&self, channel: String) -> Result<String, FfiError> {
+        let bridge = Arc::clone(&self.process_bridge);
+        self.on_tokio(async move {
+            let handle = tokio::task::spawn_blocking(move || bridge.update_ytdlp(Some(channel)));
+            let res = handle
+                .await
+                .map_err(|e| format!("Update task panicked: {}", e))?
+                .map_err(|e| e.to_string())?;
+            libreget_core::core::ytdlp::reset_ytdlp_cache();
+            libreget_core::core::dependencies::clear_version_cache();
+            if res.status == "ERROR" {
+                let fallback = "yt-dlp update failed".to_string();
+                return Err(res.error.unwrap_or(fallback));
+            }
+            Ok(res.version.unwrap_or(res.status))
+        })
+        .await
     }
 }
 
@@ -773,11 +962,20 @@ impl LibreGetEngine {
             });
         }
 
+        let mut telegram_plugin = TelegramPlugin::new();
+        let plugin_host: Arc<dyn PluginHost> = Arc::new(StandalonePluginHost {
+            rt: Arc::clone(&core_rt),
+            bridge: Arc::clone(&process_bridge),
+        });
+        telegram_plugin.initialize(plugin_host).map_err(ffi_err)?;
+        let telegram = Arc::new(telegram_plugin);
+
         Ok(Self {
             tokio_rt,
             core_rt,
             state,
             process_bridge,
+            telegram,
         })
     }
 
@@ -1277,13 +1475,323 @@ impl LibreGetEngine {
         to_json(&res)
     }
 
+    pub async fn invoke_telegram(
+        &self,
+        command: String,
+        args_json: String,
+    ) -> Result<String, FfiError> {
+        let args: serde_json::Value = if args_json.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&args_json).map_err(ffi_err)?
+        };
+        let plugin = Arc::clone(&self.telegram);
+        let res = self
+            .on_tokio(async move { plugin.handle_command(command, args).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub fn get_recovery_items(&self) -> Result<String, FfiError> {
+        to_json(&downloads::get_recovery_items())
+    }
+
+    pub async fn restore_recovery(&self) -> Result<u32, FfiError> {
+        let rt = Arc::clone(&self.core_rt);
+        let state = Arc::clone(&self.state);
+        self.on_tokio(async move { downloads::core_restore_recovery(rt, &state).await })
+            .await
+    }
+
+    pub fn discard_recovery(&self) {
+        downloads::discard_recovery();
+    }
+
+    pub async fn failed_download_leftovers(&self, id: u64) -> Result<String, FfiError> {
+        let state = Arc::clone(&self.state);
+        let files = self
+            .on_tokio(async move { downloads::core_failed_download_leftovers(&state, id).await })
+            .await?;
+        to_json(&files)
+    }
+
+    pub async fn update_max_concurrent(&self, max: u32) -> Result<String, FfiError> {
+        let rt = Arc::clone(&self.core_rt);
+        let state = Arc::clone(&self.state);
+        self.on_tokio(async move { downloads::core_update_max_concurrent(rt, &state, max).await })
+            .await
+    }
+
+    pub fn diagnose_error(&self, stderr: String) -> Result<Option<String>, FfiError> {
+        match diagnostics::diagnose_download_error(stderr) {
+            Some(diag) => to_json(&diag).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn metadata_fetch(
+        &self,
+        url: String,
+        output_dir: Option<String>,
+    ) -> Result<String, FfiError> {
+        let target_dir = self.resolve_output_dir(output_dir);
+        let res = self
+            .on_tokio(async move { downloads::core_metadata_fetch(url, target_dir).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub fn parse_batch_file(&self, path: String) -> Result<Vec<String>, FfiError> {
+        downloads::parse_batch_file(path).map_err(ffi_err)
+    }
+
+    pub fn validate_output_path(&self, output_dir: String) -> Result<String, FfiError> {
+        to_json(&downloads::validate_output_path(output_dir))
+    }
+
+    pub async fn reveal_file(&self, path: String) -> Result<(), FfiError> {
+        self.on_tokio(async move {
+            let hooks = libreget_app_core::providers::app_hooks();
+            hooks.reveal_file(&path).await
+        })
+        .await
+    }
+
+    pub async fn open_path_default(&self, path: String) -> Result<(), FfiError> {
+        self.on_tokio(async move {
+            let hooks = libreget_app_core::providers::app_hooks();
+            hooks.open_path_default(&path).await
+        })
+        .await
+    }
+
+    pub fn list_rules(&self) -> Result<String, FfiError> {
+        to_json(&rules::list_rules())
+    }
+
+    pub fn save_rules(&self, rules_json: String) -> Result<(), FfiError> {
+        let parsed: Vec<libreget_app_core::core::rules::Rule> =
+            serde_json::from_str(&rules_json).map_err(ffi_err)?;
+        rules::save_rules(parsed).map_err(ffi_err)
+    }
+
+    pub fn preview_rule_match(
+        &self,
+        url: String,
+        platform: Option<String>,
+    ) -> Result<Option<String>, FfiError> {
+        match rules::preview_rule_match(url, platform) {
+            Some(rule) => to_json(&rule).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub fn yt_templates_list(&self) -> Result<String, FfiError> {
+        let list = yt_templates::yt_templates_list().map_err(ffi_err)?;
+        to_json(&list)
+    }
+
+    pub fn yt_templates_save(
+        &self,
+        id: Option<String>,
+        name: String,
+        args: Vec<String>,
+    ) -> Result<String, FfiError> {
+        let req = yt_templates::SaveRequest { id, name, args };
+        let saved = yt_templates::yt_templates_save(req).map_err(ffi_err)?;
+        to_json(&saved)
+    }
+
+    pub fn yt_templates_delete(&self, id: String) -> Result<(), FfiError> {
+        let req = yt_templates::DeleteRequest { id };
+        yt_templates::yt_templates_delete(req).map_err(ffi_err)
+    }
+
+    pub async fn read_cookie_account(
+        &self,
+        domain: String,
+        slug: Option<String>,
+    ) -> Result<String, FfiError> {
+        let entries = self
+            .on_tokio(async move {
+                let req = cookie_commands::ReadAsJsonRequest { domain, slug };
+                cookie_commands::cookies_read_as_json(req).await
+            })
+            .await?;
+        to_json(&entries)
+    }
+
+    pub async fn rename_cookie_account(
+        &self,
+        domain: String,
+        slug: Option<String>,
+        new_alias: String,
+    ) -> Result<(), FfiError> {
+        self.on_tokio(async move {
+            let req = cookie_commands::RenameRequest {
+                domain,
+                slug,
+                new_alias,
+            };
+            cookie_commands::cookies_rename(req).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn set_cookie_bucket_enabled(
+        &self,
+        domain: String,
+        enabled: bool,
+    ) -> Result<(), FfiError> {
+        self.on_tokio(async move {
+            let req = cookie_commands::SetBucketEnabledRequest { domain, enabled };
+            cookie_commands::cookies_set_bucket_enabled(req).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub fn check_cookie_error(&self) -> bool {
+        downloads::check_cookie_error()
+    }
+
+    pub async fn check_ytdlp_available(&self) -> Result<bool, FfiError> {
+        self.on_tokio(async move { dependencies::check_ytdlp_available().await })
+            .await
+    }
+
+    pub async fn install_dependency(
+        &self,
+        name: String,
+        variant: Option<String>,
+        force: Option<bool>,
+    ) -> Result<String, FfiError> {
+        let ch_opt = variant
+            .as_deref()
+            .filter(|v| matches!(*v, "stable" | "nightly"))
+            .filter(|_| name == "yt-dlp" && force.unwrap_or(false))
+            .map(str::to_string);
+        if let Some(ch) = ch_opt {
+            return self.update_ytdlp_channel(ch).await;
+        }
+        self.on_tokio(async move { dependencies::install_dependency(name, variant, force).await })
+            .await
+    }
+
+    pub fn dependency_variants(&self, name: String) -> Result<String, FfiError> {
+        let variants = dependencies::dependency_variants(name).map_err(ffi_err)?;
+        to_json(&variants)
+    }
+
+    pub async fn bilibili_webview_login(&self) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::core_bilibili_webview_login().await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_qr_generate(
+        &self,
+        user_agent: Option<String>,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_qr_generate(user_agent).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_qr_poll(
+        &self,
+        qrcode_key: String,
+        user_agent: Option<String>,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_qr_poll(qrcode_key, user_agent).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_captcha_challenge(
+        &self,
+        user_agent: Option<String>,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_captcha_challenge(user_agent).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_sms_send(
+        &self,
+        input_json: String,
+        user_agent: Option<String>,
+    ) -> Result<String, FfiError> {
+        let input: libreget_core::platforms::bilibili::auth::sms::SmsSendInput =
+            serde_json::from_str(&input_json).map_err(ffi_err)?;
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_sms_send(input, user_agent).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_sms_verify(
+        &self,
+        input_json: String,
+        user_agent: Option<String>,
+    ) -> Result<String, FfiError> {
+        let input: libreget_core::platforms::bilibili::auth::sms::SmsVerifyInput =
+            serde_json::from_str(&input_json).map_err(ffi_err)?;
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_sms_verify(input, user_agent).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_account_status(&self, slug: Option<String>) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_account_status(slug).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_preview_info(
+        &self,
+        url: String,
+        slug: Option<String>,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_preview_info(url, slug).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_import_watch_later(
+        &self,
+        slug: Option<String>,
+    ) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_import_watch_later(slug).await })
+            .await?;
+        to_json(&res)
+    }
+
+    pub async fn bilibili_import_history(&self, slug: Option<String>) -> Result<String, FfiError> {
+        let res = self
+            .on_tokio(async move { bilibili_auth::bilibili_import_history(slug).await })
+            .await?;
+        to_json(&res)
+    }
+
     pub fn refresh_tool_caches(&self) {
         libreget_core::core::ytdlp::reset_ytdlp_cache();
         libreget_core::core::ytdlp::reset_ffmpeg_location_cache();
         libreget_core::core::ffmpeg::reset_ffmpeg_available_cache();
+        libreget_core::core::dependencies::clear_version_cache();
     }
 
     pub fn shutdown(&self) {
+        self.telegram.shutdown();
         let state = Arc::clone(&self.state);
         self.tokio_rt.block_on(async move {
             let session = {
