@@ -136,16 +136,20 @@ fun NamiScreen(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        val allFilterLabel = str(R.string.nami_filter_all)
+        val range7dLabel = str(R.string.nami_range_7d)
+        val range30dLabel = str(R.string.nami_range_30d)
+        val range1yLabel = str(R.string.nami_range_1y)
         Text(str(R.string.nami_date_range), style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink3)
         Segmented(
           options = dateRangeOptions,
           selected = sinceFilter,
           label = { raw ->
             when (raw) {
-              "7d" -> str(R.string.nami_range_7d)
-              "30d" -> str(R.string.nami_range_30d)
-              "365d" -> str(R.string.nami_range_1y)
-              else -> str(R.string.nami_filter_all)
+              "7d" -> range7dLabel
+              "30d" -> range30dLabel
+              "365d" -> range1yLabel
+              else -> allFilterLabel
             }
           },
           onSelect = { sinceFilter = it },
@@ -155,7 +159,7 @@ fun NamiScreen(
         Segmented(
           options = itemLimitOptions,
           selected = limitFilter,
-          label = { n -> if (n == 0) str(R.string.nami_filter_all) else n.toString() },
+          label = { n -> if (n == 0) allFilterLabel else n.toString() },
           onSelect = { limitFilter = it },
           enabled = !demo && !busy,
         )
