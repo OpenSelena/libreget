@@ -350,6 +350,16 @@
   <string name="nami_add_hint">Επικολλήστε σύνδεσμο ή @όνομα</string>
   <string name="nami_add_placeholder">@όνομα ή https://...</string>
   <string name="nami_save_btn">Αποθήκευση</string>
+  <string name="nami_options_header">Επιλογές</string>
+  <string name="nami_date_range">Χρονικό εύρος</string>
+  <string name="nami_range_7d">7η</string>
+  <string name="nami_range_30d">30η</string>
+  <string name="nami_range_1y">1χ</string>
+  <string name="nami_limit_label">Όριο</string>
+  <string name="nami_resume_label">Συνέχιση σημείου ελέγχου</string>
+  <string name="nami_resume_sub">Συνέχιση διακομμένων λήψεων από την τελευταία σελίδα</string>
+  <string name="nami_metadata_label">Αποθήκευση μεταδεδομένων JSON</string>
+  <string name="nami_metadata_sub">Εγγραφή αρχείου .json με λεζάντες και ετικέτες</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Σύνδεση στο Telegram</string>
   <string name="tg_auth_footer">Εγγενής πελάτης MTProto στο LibreGet</string>

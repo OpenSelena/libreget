@@ -350,6 +350,16 @@
   <string name="nami_add_hint">Вставьте ссылку на профиль или @ник</string>
   <string name="nami_add_placeholder">@ник или https://...</string>
   <string name="nami_save_btn">Сохранить</string>
+  <string name="nami_options_header">Параметры</string>
+  <string name="nami_date_range">Период</string>
+  <string name="nami_range_7d">7д</string>
+  <string name="nami_range_30d">30д</string>
+  <string name="nami_range_1y">1г</string>
+  <string name="nami_limit_label">Лимит</string>
+  <string name="nami_resume_label">Продолжить с контрольной точки</string>
+  <string name="nami_resume_sub">Возобновлять прерванные загрузки с последней страницы</string>
+  <string name="nami_metadata_label">Сохранять метаданные JSON</string>
+  <string name="nami_metadata_sub">Создавать файл .json с описаниями и хештегами</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Вход в Telegram</string>
   <string name="tg_auth_footer">Нативный клиент MTProto внутри LibreGet</string>

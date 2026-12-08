@@ -350,6 +350,16 @@
   <string name="nami_add_hint">لینک پروفایل یا @نام را وارد کنید</string>
   <string name="nami_add_placeholder">@نام یا https://...</string>
   <string name="nami_save_btn">ذخیره</string>
+  <string name="nami_options_header">گزینه‌ها</string>
+  <string name="nami_date_range">بازه زمانی</string>
+  <string name="nami_range_7d">۷ روز</string>
+  <string name="nami_range_30d">۳۰ روز</string>
+  <string name="nami_range_1y">۱ سال</string>
+  <string name="nami_limit_label">محدودیت تعداد</string>
+  <string name="nami_resume_label">ادامه از نقطه ذخیره</string>
+  <string name="nami_resume_sub">ادامه دانلودهای متوقف‌شده از آخرین صفحه</string>
+  <string name="nami_metadata_label">ذخیره متادیتای JSON</string>
+  <string name="nami_metadata_sub">ذخیره فایل .json شامل کپشن‌ها و هشتگ‌ها</string>
   <string name="tg_title">تلگرام</string>
   <string name="tg_auth_header">ورود به تلگرام</string>
   <string name="tg_auth_footer">کلاینت بومی MTProto در LibreGet</string>

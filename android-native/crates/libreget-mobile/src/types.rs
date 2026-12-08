@@ -728,6 +728,27 @@ impl From<libreget_mobile_core::yt_search::SearchHit> for MobileSearchHit {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct NamiFilterOptions {
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub limit: Option<u32>,
+    pub resume: bool,
+    pub write_metadata: bool,
+}
+
+impl From<NamiFilterOptions> for libreget_mobile_core::nami::NamiRunOptions {
+    fn from(o: NamiFilterOptions) -> Self {
+        Self {
+            since: o.since,
+            until: o.until,
+            limit: o.limit,
+            resume: o.resume,
+            write_metadata: o.write_metadata,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct NamiDownloadResult {
     pub success: bool,
     pub message: String,

@@ -350,6 +350,16 @@
   <string name="nami_add_hint">URLまたは@ユーザー名を入力</string>
   <string name="nami_add_placeholder">@ユーザー名 または https://...</string>
   <string name="nami_save_btn">保存</string>
+  <string name="nami_options_header">オプション</string>
+  <string name="nami_date_range">期間</string>
+  <string name="nami_range_7d">7日</string>
+  <string name="nami_range_30d">30日</string>
+  <string name="nami_range_1y">1年</string>
+  <string name="nami_limit_label">取得上限</string>
+  <string name="nami_resume_label">チェックポイントから再開</string>
+  <string name="nami_resume_sub">中断したダウンロードを前回のページから再開します</string>
+  <string name="nami_metadata_label">JSON メタデータを保存</string>
+  <string name="nami_metadata_sub">キャプションやハッシュタグを .json に保存します</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Telegramにログイン</string>
   <string name="tg_auth_footer">内蔵ネイティブMTProtoクライアント</string>

@@ -39,6 +39,7 @@ base64 = "0.22"
 rand = "0.9"
 futures-util = "0.3"
 tokio-util = "0.7"
+libreget-nami = { path = "../../../crates/libreget-nami" }
 # 读系统的首选语言（界面跟随系统时用哪种语言），MIT OR Apache-2.0
 sys-locale = "0.3"
 time = { version = "0.3", features = ["formatting", "parsing", "local-offset", "macros"] }
@@ -70,6 +71,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 winreg = "0.55"
 
+tempfile = "3"
 [dev-dependencies]
 tempfile = "3"
 # 测试里起本机假服务器（subtitle.rs 的翻译接口、engine/direct.rs 的 Range 续传）

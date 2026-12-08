@@ -1,6 +1,6 @@
 use crate::{
-    CancelToken, MobileCore, MobileError, NamiCreatorProbe, NamiDownloadResult, NamiProfile,
-    NamiProgress, NamiPullAllSummary,
+    CancelToken, MobileCore, MobileError, NamiCreatorProbe, NamiDownloadResult, NamiFilterOptions,
+    NamiProfile, NamiProgress, NamiPullAllSummary,
 };
 use libreget_mobile_core::nami;
 use std::sync::Arc;
@@ -72,6 +72,37 @@ impl MobileCore {
         early_exit_threshold: Option<u32>,
         cancel: Arc<CancelToken>,
     ) -> Result<NamiDownloadResult, MobileError> {
+        self.nami_run_with_options(
+            download_id,
+            url,
+            platform,
+            content_type,
+            skip_replies,
+            early_exit_threshold,
+            NamiFilterOptions {
+                since: None,
+                until: None,
+                limit: None,
+                resume: true,
+                write_metadata: false,
+            },
+            cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn nami_run_with_options(
+        &self,
+        download_id: String,
+        url: String,
+        platform: Option<String>,
+        content_type: String,
+        skip_replies: bool,
+        early_exit_threshold: Option<u32>,
+        options: NamiFilterOptions,
+        cancel: Arc<CancelToken>,
+    ) -> Result<NamiDownloadResult, MobileError> {
         let core = self.core.clone();
         let store = self.login_store.clone();
         let listener = self
@@ -95,9 +126,10 @@ impl MobileCore {
                 }
             })
         };
+        let run_opts: nami::NamiRunOptions = options.into();
         let token = cancel.token.clone();
         let mut task = crate::AbortOnDrop(self.rt.spawn(async move {
-            nami::run_download(
+            nami::run_download_with_options(
                 &core,
                 Some(store.as_ref()),
                 &download_id,
@@ -106,6 +138,7 @@ impl MobileCore {
                 &content_type,
                 skip_replies,
                 early_exit_threshold,
+                &run_opts,
                 token,
                 on_progress,
                 on_file,
@@ -122,6 +155,28 @@ impl MobileCore {
         &self,
         platform: Option<String>,
         early_exit_threshold: u32,
+        cancel: Arc<CancelToken>,
+    ) -> Result<NamiPullAllSummary, MobileError> {
+        self.nami_pull_all_with_options(
+            platform,
+            early_exit_threshold,
+            NamiFilterOptions {
+                since: None,
+                until: None,
+                limit: None,
+                resume: true,
+                write_metadata: false,
+            },
+            cancel,
+        )
+        .await
+    }
+
+    pub async fn nami_pull_all_with_options(
+        &self,
+        platform: Option<String>,
+        early_exit_threshold: u32,
+        options: NamiFilterOptions,
         cancel: Arc<CancelToken>,
     ) -> Result<NamiPullAllSummary, MobileError> {
         let core = self.core.clone();
@@ -147,13 +202,15 @@ impl MobileCore {
                 }
             })
         };
+        let run_opts: nami::NamiRunOptions = options.into();
         let token = cancel.token.clone();
         let mut task = crate::AbortOnDrop(self.rt.spawn(async move {
-            nami::pull_all(
+            nami::pull_all_with_options(
                 &core,
                 Some(store.as_ref()),
                 platform.as_deref(),
                 early_exit_threshold,
+                &run_opts,
                 token,
                 on_progress,
                 on_file,

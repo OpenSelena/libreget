@@ -43,6 +43,7 @@ import uniffi.libreget_mobile.MobileJobState
 import uniffi.libreget_mobile.MobileProbe
 import uniffi.libreget_mobile.MobileSettings
 import uniffi.libreget_mobile.NamiCreatorProbe
+import uniffi.libreget_mobile.NamiFilterOptions
 import uniffi.libreget_mobile.NamiListener
 import uniffi.libreget_mobile.NamiProfile
 import uniffi.libreget_mobile.NamiProgress
@@ -625,6 +626,11 @@ object LibreGetRuntime {
     contentType: String,
     skipReplies: Boolean = true,
     earlyExitThreshold: UInt? = null,
+    since: String? = null,
+    until: String? = null,
+    limit: UInt? = null,
+    resume: Boolean = true,
+    writeMetadata: Boolean = false,
   ) {
     if (_namiBusy.value) return
     val c = core ?: return
@@ -633,15 +639,23 @@ object LibreGetRuntime {
     _namiBusy.value = true
     _namiProgress.value = null
     _namiStatus.value = "Starting..."
+    val opts = NamiFilterOptions(
+      since = since?.takeIf { it.isNotBlank() },
+      until = until?.takeIf { it.isNotBlank() },
+      limit = limit,
+      resume = resume,
+      writeMetadata = writeMetadata,
+    )
     scope.launch(Dispatchers.IO) {
       val result = runCatching {
-        c.namiRun(
+        c.namiRunWithOptions(
           downloadId = "nami-${System.currentTimeMillis()}",
           url = url,
           platform = platform,
           contentType = contentType,
           skipReplies = skipReplies,
           earlyExitThreshold = earlyExitThreshold,
+          options = opts,
           cancel = token,
         )
       }
@@ -656,7 +670,15 @@ object LibreGetRuntime {
     }
   }
 
-  fun pullAllNami(platform: String? = null, earlyExitThreshold: UInt = 5u) {
+  fun pullAllNami(
+    platform: String? = null,
+    earlyExitThreshold: UInt = 5u,
+    since: String? = null,
+    until: String? = null,
+    limit: UInt? = null,
+    resume: Boolean = true,
+    writeMetadata: Boolean = false,
+  ) {
     if (_namiBusy.value) return
     val c = core ?: return
     val token = CancelToken()
@@ -664,9 +686,16 @@ object LibreGetRuntime {
     _namiBusy.value = true
     _namiProgress.value = null
     _namiStatus.value = "Pulling saved creators..."
+    val opts = NamiFilterOptions(
+      since = since?.takeIf { it.isNotBlank() },
+      until = until?.takeIf { it.isNotBlank() },
+      limit = limit,
+      resume = resume,
+      writeMetadata = writeMetadata,
+    )
     scope.launch(Dispatchers.IO) {
       val result = runCatching {
-        c.namiPullAll(platform, earlyExitThreshold, token)
+        c.namiPullAllWithOptions(platform, earlyExitThreshold, opts, token)
       }
       _namiBusy.value = false
       _namiProgress.value = null

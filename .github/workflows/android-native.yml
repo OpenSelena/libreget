@@ -34,13 +34,17 @@ jobs:
           workspaces: ./android-native
           key: android-native-rust-gate
 
-      - name: Rust format check (android-native)
+      - name: Rust format check (libreget-nami & android-native)
         working-directory: android-native
-        run: cargo fmt --all -- --check
+        run: |
+          cargo fmt --manifest-path ../crates/libreget-nami/Cargo.toml -- --check
+          cargo fmt --all -- --check
 
-      - name: Workspace host unit tests (android-native)
+      - name: Workspace host unit tests (libreget-nami & android-native)
         working-directory: android-native
-        run: cargo test --workspace --lib
+        run: |
+          cargo test --manifest-path ../crates/libreget-nami/Cargo.toml --lib
+          cargo test --workspace --lib
 
   android-build:
     name: Android Engine, Rust UniFFI & Release APKs

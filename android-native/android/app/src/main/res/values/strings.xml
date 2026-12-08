@@ -353,6 +353,16 @@
   <string name="nami_add_hint">Paste a profile link or enter an @username</string>
   <string name="nami_add_placeholder">@username or https://...</string>
   <string name="nami_save_btn">Save</string>
+  <string name="nami_options_header">Options</string>
+  <string name="nami_date_range">Date range</string>
+  <string name="nami_range_7d">7d</string>
+  <string name="nami_range_30d">30d</string>
+  <string name="nami_range_1y">1y</string>
+  <string name="nami_limit_label">Item limit</string>
+  <string name="nami_resume_label">Resume checkpoint</string>
+  <string name="nami_resume_sub">Continue interrupted downloads from the last page</string>
+  <string name="nami_metadata_label">Save JSON metadata</string>
+  <string name="nami_metadata_sub">Write .json sidecar with captions and hashtags</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Sign in to Telegram</string>
   <string name="tg_auth_footer">MTProto client runs natively inside LibreGet. Downloaded media saves straight to your library and gallery</string>

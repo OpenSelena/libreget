@@ -350,6 +350,16 @@
   <string name="nami_add_hint">Profil-Link oder @Name eingeben</string>
   <string name="nami_add_placeholder">@Name oder https://...</string>
   <string name="nami_save_btn">Speichern</string>
+  <string name="nami_options_header">Optionen</string>
+  <string name="nami_date_range">Zeitraum</string>
+  <string name="nami_range_7d">7 T.</string>
+  <string name="nami_range_30d">30 T.</string>
+  <string name="nami_range_1y">1 J.</string>
+  <string name="nami_limit_label">Limit</string>
+  <string name="nami_resume_label">Checkpoint fortsetzen</string>
+  <string name="nami_resume_sub">Unterbrochene Downloads ab letzter Seite fortsetzen</string>
+  <string name="nami_metadata_label">JSON-Metadaten speichern</string>
+  <string name="nami_metadata_sub">.json-Begleitdatei mit Texten und Hashtags schreiben</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Bei Telegram anmelden</string>
   <string name="tg_auth_footer">Nativer MTProto-Client in LibreGet</string>

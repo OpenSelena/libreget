@@ -352,6 +352,16 @@
   <string name="nami_add_hint">Cole o link do perfil ou digite o @usuário</string>
   <string name="nami_add_placeholder">@usuario ou https://...</string>
   <string name="nami_save_btn">Salvar</string>
+  <string name="nami_options_header">Opções</string>
+  <string name="nami_date_range">Intervalo de datas</string>
+  <string name="nami_range_7d">7d</string>
+  <string name="nami_range_30d">30d</string>
+  <string name="nami_range_1y">1a</string>
+  <string name="nami_limit_label">Limite</string>
+  <string name="nami_resume_label">Retomar ponto de controlo</string>
+  <string name="nami_resume_sub">Continuar transferências interrompidas a partir da última página</string>
+  <string name="nami_metadata_label">Guardar metadados JSON</string>
+  <string name="nami_metadata_sub">Escrever ficheiro .json com legendas e hashtags</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Entrar no Telegram</string>
   <string name="tg_auth_footer">Cliente MTProto nativo. A mídia baixada vai direto para a biblioteca e galeria</string>

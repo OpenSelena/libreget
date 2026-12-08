@@ -350,6 +350,16 @@
   <string name="nami_add_hint">貼上個人檔案連結或輸入 @使用者名稱</string>
   <string name="nami_add_placeholder">@使用者名稱 或 https://...</string>
   <string name="nami_save_btn">儲存</string>
+  <string name="nami_options_header">選項</string>
+  <string name="nami_date_range">時間範圍</string>
+  <string name="nami_range_7d">7天</string>
+  <string name="nami_range_30d">30天</string>
+  <string name="nami_range_1y">1年</string>
+  <string name="nami_limit_label">數量上限</string>
+  <string name="nami_resume_label">從斷點繼續</string>
+  <string name="nami_resume_sub">從上次分頁位置繼續未完成的擷取</string>
+  <string name="nami_metadata_label">儲存 JSON 中繼資料</string>
+  <string name="nami_metadata_sub">將貼文內容與標籤寫入 .json 附屬檔案</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">登入 Telegram</string>
   <string name="tg_auth_footer">原生 MTProto 用戶端在 LibreGet 內部運作。下載的媒體將直接儲存到你的素材庫與相簿</string>

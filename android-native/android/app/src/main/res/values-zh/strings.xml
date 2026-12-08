@@ -410,6 +410,16 @@
   <string name="nami_add_hint">粘贴主页链接或输入 @用户名</string>
   <string name="nami_add_placeholder">@用户名 或 https://...</string>
   <string name="nami_save_btn">保存</string>
+  <string name="nami_options_header">选项</string>
+  <string name="nami_date_range">时间范围</string>
+  <string name="nami_range_7d">7天</string>
+  <string name="nami_range_30d">30天</string>
+  <string name="nami_range_1y">1年</string>
+  <string name="nami_limit_label">数量上限</string>
+  <string name="nami_resume_label">从断点继续</string>
+  <string name="nami_resume_sub">从上次分页位置继续未完成的抓取</string>
+  <string name="nami_metadata_label">保存 JSON 元数据</string>
+  <string name="nami_metadata_sub">将文案与标签信息写入同名 .json 文件</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">登录 Telegram</string>
   <string name="tg_auth_footer">MTProto 原生客户端，下载的媒体直接进入素材库和系统相册</string>

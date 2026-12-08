@@ -2073,6 +2073,7 @@ dependencies = [
  "directories",
  "futures-util",
  "hex",
+ "libreget-nami",
  "once_cell",
  "pgp",
  "rand 0.9.5",
@@ -2139,6 +2140,23 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
+]
+
+[[package]]
+name = "libreget-nami"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hex",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
  "url",
 ]
 

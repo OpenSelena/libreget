@@ -350,6 +350,16 @@
   <string name="nami_add_hint">Collez un lien ou @nom</string>
   <string name="nami_add_placeholder">@nom ou https://...</string>
   <string name="nami_save_btn">Enregistrer</string>
+  <string name="nami_options_header">Options</string>
+  <string name="nami_date_range">Période</string>
+  <string name="nami_range_7d">7j</string>
+  <string name="nami_range_30d">30j</string>
+  <string name="nami_range_1y">1an</string>
+  <string name="nami_limit_label">Limite</string>
+  <string name="nami_resume_label">Reprendre le point de contrôle</string>
+  <string name="nami_resume_sub">Reprendre les téléchargements à la dernière page</string>
+  <string name="nami_metadata_label">Enregistrer les métadonnées JSON</string>
+  <string name="nami_metadata_sub">Écrire un fichier .json avec légendes et hashtags</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">Connexion Telegram</string>
   <string name="tg_auth_footer">Client MTProto natif intégré à LibreGet. Enregistrement direct dans la galerie</string>

@@ -350,6 +350,16 @@
   <string name="nami_add_hint">ວາງລິ້ງ ຫຼື ໃສ່ @ຊື່ຜູ້ໃຊ້</string>
   <string name="nami_add_placeholder">@ຊື່ ຫຼື https://...</string>
   <string name="nami_save_btn">ບັນທຶກ</string>
+  <string name="nami_options_header">ຕົວເລືອກ</string>
+  <string name="nami_date_range">ຊ່ວງເວລາ</string>
+  <string name="nami_range_7d">7ມື້</string>
+  <string name="nami_range_30d">30ມື້</string>
+  <string name="nami_range_1y">1ປີ</string>
+  <string name="nami_limit_label">ຈຳກັດຈຳນວນ</string>
+  <string name="nami_resume_label">ດຳເນີນຕໍ່ຈາກຈຸດບັນທຶກ</string>
+  <string name="nami_resume_sub">ສືບຕໍ່ການດາວໂຫຼດທີ່ຖືກຢຸດຈາກໜ້າສຸດທ້າຍ</string>
+  <string name="nami_metadata_label">ບັນທຶກເມຕາເດຕາ JSON</string>
+  <string name="nami_metadata_sub">ບັນທຶກໄຟລ໌ .json ພ້ອມຄຳອະທິບາຍ ແລະ ແຮດແທັກ</string>
   <string name="tg_title">Telegram</string>
   <string name="tg_auth_header">ເຂົ້າສູ່ລະບົບ Telegram</string>
   <string name="tg_auth_footer">MTProto ພາຍໃນ LibreGet</string>

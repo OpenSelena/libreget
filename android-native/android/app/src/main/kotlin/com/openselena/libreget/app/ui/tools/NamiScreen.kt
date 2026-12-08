@@ -33,6 +33,7 @@ import com.openselena.libreget.glass.controls.LinkButton
 import com.openselena.libreget.glass.controls.PlainIconButton
 import com.openselena.libreget.glass.controls.PrimaryButton
 import com.openselena.libreget.glass.controls.ProgressBar
+import com.openselena.libreget.glass.controls.RadioDot
 import com.openselena.libreget.glass.controls.SecondaryButton
 import com.openselena.libreget.glass.controls.Segmented
 import com.openselena.libreget.glass.icons.Sym
@@ -47,6 +48,8 @@ import kotlinx.coroutines.launch
 import uniffi.libreget_mobile.NamiProfile
 
 private val platformFilterOptions = listOf("all", "instagram", "tiktok", "facebook", "x")
+private val dateRangeOptions = listOf("", "7d", "30d", "365d")
+private val itemLimitOptions = listOf(0, 25, 50, 100)
 
 @Composable
 fun NamiScreen(
@@ -62,6 +65,10 @@ fun NamiScreen(
   val status by LibreGetRuntime.namiStatus.collectAsState()
 
   var selectedFilter by rememberSaveable { mutableStateOf("all") }
+  var sinceFilter by rememberSaveable { mutableStateOf("") }
+  var limitFilter by rememberSaveable { mutableStateOf(0) }
+  var resumeCheckpoint by rememberSaveable { mutableStateOf(true) }
+  var writeMetadata by rememberSaveable { mutableStateOf(false) }
   var showAddDialog by rememberSaveable { mutableStateOf(false) }
   var addPlatform by rememberSaveable { mutableStateOf("auto") }
   var addInput by rememberSaveable { mutableStateOf("") }
@@ -109,13 +116,64 @@ fun NamiScreen(
             enabled = !demo && !busy && filteredProfiles.isNotEmpty(),
             onClick = {
               val plat = selectedFilter.takeIf { it != "all" }
-              LibreGetRuntime.pullAllNami(platform = plat)
+              LibreGetRuntime.pullAllNami(
+                platform = plat,
+                since = sinceFilter.takeIf { it.isNotEmpty() },
+                limit = limitFilter.takeIf { it > 0 }?.toUInt(),
+                resume = resumeCheckpoint,
+                writeMetadata = writeMetadata,
+              )
             },
             modifier = Modifier.weight(1f),
           )
         }
         LinkButton(str(R.string.nami_open_accounts), onClick = onAccounts)
       }
+    }
+
+    GroupedSection(header = str(R.string.nami_options_header)) {
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(str(R.string.nami_date_range), style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink3)
+        Segmented(
+          options = dateRangeOptions,
+          selected = sinceFilter,
+          label = { raw ->
+            when (raw) {
+              "7d" -> str(R.string.nami_range_7d)
+              "30d" -> str(R.string.nami_range_30d)
+              "365d" -> str(R.string.nami_range_1y)
+              else -> str(R.string.nami_filter_all)
+            }
+          },
+          onSelect = { sinceFilter = it },
+          enabled = !demo && !busy,
+        )
+        Text(str(R.string.nami_limit_label), style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink3)
+        Segmented(
+          options = itemLimitOptions,
+          selected = limitFilter,
+          label = { n -> if (n == 0) str(R.string.nami_filter_all) else n.toString() },
+          onSelect = { limitFilter = it },
+          enabled = !demo && !busy,
+        )
+      }
+      GroupedDivider()
+      GroupedRow(
+        title = str(R.string.nami_resume_label),
+        subtitle = str(R.string.nami_resume_sub),
+        trailing = { RadioDot(resumeCheckpoint) },
+        onClick = { if (!demo && !busy) resumeCheckpoint = !resumeCheckpoint },
+      )
+      GroupedDivider()
+      GroupedRow(
+        title = str(R.string.nami_metadata_label),
+        subtitle = str(R.string.nami_metadata_sub),
+        trailing = { RadioDot(writeMetadata) },
+        onClick = { if (!demo && !busy) writeMetadata = !writeMetadata },
+      )
     }
 
     if (busy || !status.isNullOrBlank()) {
@@ -181,6 +239,10 @@ fun NamiScreen(
                 url = profile.url,
                 platform = profile.platform,
                 contentType = type,
+                since = sinceFilter.takeIf { it.isNotEmpty() },
+                limit = limitFilter.takeIf { it > 0 }?.toUInt(),
+                resume = resumeCheckpoint,
+                writeMetadata = writeMetadata,
               )
             },
             onDelete = { confirmDelete = profile },
