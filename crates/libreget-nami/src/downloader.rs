@@ -200,24 +200,27 @@ pub async fn run_tier1(
         Arc::new(move |ev| hooks.on_progress(ev))
     };
 
-    let ctx = ExtractContext::new(
-        &req.profile,
-        req.sub_dir,
-        req.cookie_path.as_deref(),
-        req.since,
-        req.until,
-        req.limit,
-        initial_cursors,
-        req.checkpoint_dir.clone(),
-        req.resume,
-        req.skip_replies,
-        req.skip_sleep,
-        cancel,
-        tx,
-        progress_cb,
-    );
-
-    let extractor_fut = run_extractor(client, &ctx);
+    let extractor_fut = async move {
+        let ctx = ExtractContext::new(
+            &req.profile,
+            req.sub_dir,
+            req.cookie_path.as_deref(),
+            req.since,
+            req.until,
+            req.limit,
+            initial_cursors,
+            req.checkpoint_dir.clone(),
+            req.resume,
+            req.skip_replies,
+            req.skip_sleep,
+            cancel,
+            tx,
+            progress_cb,
+        );
+        let res = run_extractor(client, &ctx).await;
+        drop(ctx);
+        res
+    };
     let consumer_fut = async {
         let mut downloaded = 0u32;
         let mut skipped = 0u32;
@@ -227,10 +230,15 @@ pub async fn run_tier1(
         let mut errors: Vec<String> = Vec::new();
         let mut archive_dirty = false;
 
-        while let Some(item) = rx.recv().await {
-            if cancel.is_cancelled() {
+        loop {
+            let item = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                next = rx.recv() => next,
+            };
+            let Some(item) = item else {
                 break;
-            }
+            };
             if let Some(lim) = req.limit {
                 if downloaded >= lim {
                     break;
