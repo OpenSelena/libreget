@@ -498,8 +498,16 @@ impl MobileCore {
                     Ok(Event::Library) => listener.on_library(),
                     Ok(Event::Notice { key, title, text }) => listener.on_notice(key, title, text),
                     Ok(_) => {}
-                    Err(RecvError::Lagged(_)) => listener.on_resync(),
-                    Err(RecvError::Closed) => break,
+                    Err(RecvError::Lagged(missed)) => {
+                        tracing::warn!(
+                            "Mobile listener lagged by {missed} events; triggering resync"
+                        );
+                        listener.on_resync();
+                    }
+                    Err(RecvError::Closed) => {
+                        tracing::warn!("Mobile listener event stream closed");
+                        break;
+                    }
                 }
             }
         });

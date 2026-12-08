@@ -1,5 +1,6 @@
 package com.openselena.libreget.app.ui.share
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,8 +108,9 @@ fun ShareSheet(sheet: Sheet.Share?, mac: Computer?, demo: Boolean, onDismiss: ()
         try {
           probe = LibreGetRuntime.probe(url, token)
         } catch (_: MobileException.Failed) {
-          // 读不到也让人能点下载（交给核心，任务卡上按错误码说清楚）
-        } catch (_: Exception) {
+          // Proceed with direct enqueue so core surfaces exact failure on the job card.
+        } catch (e: Exception) {
+          Log.w("LibreGetShare", "Pre-probe skipped for $url", e)
         }
         probeDone = true
       }
@@ -168,22 +170,27 @@ fun ShareSheet(sheet: Sheet.Share?, mac: Computer?, demo: Boolean, onDismiss: ()
           if (demo || url == null) { onDismiss(); return@PrimaryButton }
           val o = addOptions(url, fmt, probe?.kind?.let { it == "page" })
           if (mac != null && toMac) {
-            // 发到电脑：在线就发，连不上进「等电脑上线」（RemoteHub.send）
             scope.launch {
               try {
                 RemoteRuntime.send(mac.id, SendOptions(url = url, quality = o.quality, format = o.format, audioOnly = o.audioOnly, preset = null, title = probe?.title))
                 onDone()
               } catch (e: MobileException.Failed) {
                 error = e.detail.message
+              } catch (e: Exception) {
+                error = e.message ?: "Failed sending to computer"
               }
             }
             return@PrimaryButton
           }
-          try {
-            LibreGetRuntime.add(o)
-            onDone()
-          } catch (e: MobileException.Failed) {
-            error = e.detail.message
+          scope.launch {
+            try {
+              LibreGetRuntime.addAsync(o)
+              onDone()
+            } catch (e: MobileException.Failed) {
+              error = e.detail.message
+            } catch (e: Exception) {
+              error = e.message ?: "Failed starting download"
+            }
           }
         },
         enabled = m != ShareMode.Reading,

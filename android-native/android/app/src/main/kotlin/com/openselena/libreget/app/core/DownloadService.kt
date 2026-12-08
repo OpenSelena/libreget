@@ -28,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import uniffi.libreget_mobile.MobileJob
 import uniffi.libreget_mobile.MobileJobState
@@ -78,11 +79,11 @@ class DownloadService : Service() {
     false
   }
 
-  /** 跟着任务刷新通知：最快一秒一次（核心 250 毫秒推一次进度，通知不用这么勤） */
+  /** Keep foreground service alive during active jobs and pending MediaStore exports. */
   private suspend fun watch() {
-    LibreGetRuntime.jobs.collectLatest { m ->
+    combine(LibreGetRuntime.jobs, MediaSaver.activeExports) { m, exports -> m to exports }.collectLatest { (m, exports) ->
       val list = m.values.toList()
-      val active = list.any { it.state == MobileJobState.RUNNING || it.state == MobileJobState.QUEUED }
+      val active = list.any { it.state == MobileJobState.RUNNING || it.state == MobileJobState.QUEUED } || exports > 0
       val paused = list.count { it.state == MobileJobState.PAUSED }
       val nm = NotificationManagerCompat.from(this)
       when {
@@ -90,7 +91,7 @@ class DownloadService : Service() {
           if (!foreground) goForeground(build(list)) else notify(nm, build(list))
         }
         paused > 0 -> {
-          // 全部暂停：放掉前台身份，通知留着，能划掉，点「继续」再开回来
+          // All paused: detach foreground while keeping resume notification.
           if (foreground) { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH); foreground = false }
           notify(nm, buildPaused(paused))
           stopSelf()
@@ -200,21 +201,27 @@ class DownloadService : Service() {
 
     /** 回到前台时：还有任务在跑就再开一次（被额度停掉以后，回到前台额度恢复） */
     fun startIfActive(c: Context) {
-      val active = LibreGetRuntime.jobs.value.values.any { it.state == MobileJobState.RUNNING || it.state == MobileJobState.QUEUED }
+      val active = LibreGetRuntime.jobs.value.values.any { it.state == MobileJobState.RUNNING || it.state == MobileJobState.QUEUED } ||
+        MediaSaver.activeExports.value > 0
       if (active) start(c)
       NotificationManagerCompat.from(c).cancel(QUOTA_ID)
     }
 
-    /** 「今天的后台下载时间用完了」 */
+    /** Background download quota reached notice. */
     fun quotaNotice(c: Context) {
       ensureChannel(c)
-      if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+      val title = c.getString(R.string.notify_quota_title)
+      val text = c.getString(R.string.notify_quota_text)
+      if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        LibreGetRuntime.postNotice(title, text)
+        return
+      }
       val open = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
       val n = NotificationCompat.Builder(c, CHANNEL)
         .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle(c.getString(R.string.notify_quota_title))
-        .setContentText(c.getString(R.string.notify_quota_text))
-        .setStyle(NotificationCompat.BigTextStyle().bigText(c.getString(R.string.notify_quota_text)))
+        .setContentTitle(title)
+        .setContentText(text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setContentIntent(open)
         .setAutoCancel(true)
         .build()

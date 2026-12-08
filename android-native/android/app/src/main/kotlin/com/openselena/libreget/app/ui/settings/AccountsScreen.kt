@@ -46,7 +46,8 @@ fun AccountsScreen(onBack: () -> Unit, demo: Boolean = false) {
   val clipboard = LocalClipboard.current
   val scope = rememberCoroutineScope()
   val accounts by LibreGetRuntime.accounts.collectAsState()
-  val sites = if (demo) emptyList() else LibreGetRuntime.loginSites()
+  val liveSites by LibreGetRuntime.loginSitesFlow.collectAsState()
+  val sites = if (demo) emptyList() else liveSites
 
   var incognito by rememberSaveable { mutableStateOf(false) }
   var showCustomUrl by rememberSaveable { mutableStateOf(false) }
@@ -200,7 +201,10 @@ fun AccountsScreen(onBack: () -> Unit, demo: Boolean = false) {
       DialogAction(str(R.string.accounts_sign_out), DialogAction.Role.Destructive) {
         val acc = activeAcc ?: return@DialogAction
         selectedAccount = null
-        scope.launch { LibreGetRuntime.removeAccount(acc.siteKey) }
+        scope.launch {
+          LibreGetRuntime.removeAccount(acc.siteKey)
+            .onFailure { statusMessage = it.message ?: Str.get(R.string.tg_err_generic) }
+        }
       },
       DialogAction(str(R.string.job_cancel), DialogAction.Role.Cancel) { selectedAccount = null },
     ),

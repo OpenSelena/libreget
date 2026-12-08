@@ -234,7 +234,7 @@ fun ComposerCard(
   onSubmit: (url: String, macId: String?, FmtChoice) -> Unit = { _, _, _ -> },
   onStop: () -> Unit = {},
   onPrefetch: (String) -> Unit = {},
-  searchOnline: (suspend (String, CancelToken) -> List<OnlineHit>)? = null,
+  searchOnline: (suspend (String, Int, CancelToken) -> List<OnlineHit>)? = null,
   onPickOnline: (OnlineHit) -> Unit = {},
 ) {
   // 去向：哪台电脑（id），空 = 这台手机。默认最近用过的那台（macs 按最近用过排）
@@ -251,6 +251,7 @@ fun ComposerCard(
   val reading = mode == ComposerMode.Reading
   val plat = platOf(value.text)
   var searchTrigger by remember { mutableIntStateOf(0) }
+  var searchLimit by remember(value.text.trim()) { mutableIntStateOf(15) }
   val searchEnabled = !inSheet && !reading && (searchOnline != null || demo)
   val onlineState = rememberOnlineSearch(
     query = value.text,
@@ -258,6 +259,7 @@ fun ComposerCard(
     demo = demo,
     searchFn = searchOnline,
     triggerSeq = searchTrigger,
+    maxResults = searchLimit,
   )
   val isKeywordSearch = searchEnabled && isOnlineSearchQuery(value.text)
   val submitOrSearch: () -> Unit = {
@@ -459,7 +461,13 @@ fun ComposerCard(
     when (val st = onlineState) {
       OnlineSearchState.Idle -> {}
       OnlineSearchState.Loading -> OnlineStatusCard(str(R.string.search_online_loading))
-      is OnlineSearchState.Results -> OnlineResultsCard(st.hits, onPick = onPickOnline)
+      is OnlineSearchState.Results -> OnlineResultsCard(
+        st.hits,
+        onPick = onPickOnline,
+        canLoadMore = st.canLoadMore,
+        loadingMore = st.loadingMore,
+        onLoadMore = { searchLimit = if (searchLimit < 30) 30 else 50 },
+      )
       OnlineSearchState.Empty -> OnlineStatusCard(str(R.string.search_online_empty))
       is OnlineSearchState.Error -> OnlineStatusCard(st.message, isError = true)
     }

@@ -31,28 +31,26 @@ fun ScrollEdgeEffect(edge: ScrollEdge, height: Dp, color: Color, modifier: Modif
   val tier = LocalGlassTierOverride.current ?: GlassTier.current
   val top = edge == ScrollEdge.Top
   if (tier == GlassTier.Full && backdrop != null) {
-    // 两层的叠法：(模糊半径, 这一层清晰到哪儿（占高度的比例）, 叠多少底色)
-    for ((radius, reach, tint) in listOf(Triple(4.dp, 1f, 0.88f), Triple(14.dp, 0.6f, 0.70f))) {
-      Box(
-        modifier
-          .fillMaxWidth()
-          .height(height)
-          .drawPlainBackdrop(
-            backdrop = backdrop,
-            shape = { RectangleShape },
-            effects = {
-              blur(radius.toPx())
-              runtimeShaderEffect("LibreGetScrollEdge", EdgeShader, "content") {
-                setFloatUniform("size", size.width, size.height)
-                setFloatUniform("top", if (top) 1f else 0f)
-                setFloatUniform("reach", reach)
-                setFloatUniform("tintAmount", tint)
-                setColorUniform("tint", color)
-              }
-            },
-          ),
-      )
-    }
+    // Single-pass gradient blur edge avoids running 2 offscreen blurs per edge per frame.
+    Box(
+      modifier
+        .fillMaxWidth()
+        .height(height)
+        .drawPlainBackdrop(
+          backdrop = backdrop,
+          shape = { RectangleShape },
+          effects = {
+            blur(8.dp.toPx())
+            runtimeShaderEffect("LibreGetScrollEdge", EdgeShader, "content") {
+              setFloatUniform("size", size.width, size.height)
+              setFloatUniform("top", if (top) 1f else 0f)
+              setFloatUniform("reach", 0.85f)
+              setFloatUniform("tintAmount", 0.82f)
+              setColorUniform("tint", color)
+            }
+          },
+        ),
+    )
   } else {
     val stops = if (top) listOf(color.copy(alpha = 0.92f), color.copy(alpha = 0.6f), color.copy(alpha = 0f)) else listOf(color.copy(alpha = 0f), color.copy(alpha = 0.6f), color.copy(alpha = 0.92f))
     Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(stops)))

@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
 
-pub const MAX_RESULTS: u32 = 25;
+pub const MAX_RESULTS: u32 = 50;
 
 #[derive(Debug, Clone, Default)]
 pub struct SearchOptions {
@@ -51,16 +51,20 @@ pub async fn search(tools: &Toolbox, opts: &SearchOptions) -> anyhow::Result<Vec
     ]);
     cmd.arg(format!("{prefix}{n}:{query}"));
 
-    let out = tokio::time::timeout(Duration::from_secs(20), crate::tools::output(&mut cmd))
-        .await
-        .map_err(|_| {
-            anyhow::Error::new(Failure::new(
-                ErrorCode::Network,
-                tr!("读取视频信息太久了，网络可能不稳定"),
-                format!("search timed out: {query}"),
-            ))
-        })?
-        .map_err(|e| anyhow::anyhow!("Failed to run yt-dlp search: {e}"))?;
+    let timeout_secs = if n > 20 { 30 } else { 20 };
+    let out = tokio::time::timeout(
+        Duration::from_secs(timeout_secs),
+        crate::tools::output(&mut cmd),
+    )
+    .await
+    .map_err(|_| {
+        anyhow::Error::new(Failure::new(
+            ErrorCode::Network,
+            tr!("读取视频信息太久了，网络可能不稳定"),
+            format!("search timed out: {query}"),
+        ))
+    })?
+    .map_err(|e| anyhow::anyhow!("Failed to run yt-dlp search: {e}"))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);

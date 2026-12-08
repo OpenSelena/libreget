@@ -228,8 +228,11 @@ object RemoteRuntime {
 
   // ------------------------------------------------------------------ 操作
 
-  /** 发到电脑：在线就发，连不上进「等电脑上线」。返回给人看的一句话（失败时）；成功返回 null */
-  suspend fun send(device: String, o: SendOptions): SendResult = hub!!.send(device, o)
+  /** Send download to computer: forwards immediately if online or queues while offline. */
+  suspend fun send(device: String, o: SendOptions): SendResult {
+    val h = hub ?: throw IllegalStateException("Remote pairing service is not ready yet")
+    return h.send(device, o)
+  }
 
   /** 存到手机：下到 App 自己的目录（重开后还在，能续传），下完 [MediaSaver.saveRemote] 存进系统 */
   fun saveToPhone(device: String, assetId: Long, fileName: String): SaveProgress? {

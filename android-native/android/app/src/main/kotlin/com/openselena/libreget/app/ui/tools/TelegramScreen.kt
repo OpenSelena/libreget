@@ -155,8 +155,9 @@ fun TelegramScreen(
   fun refreshAccounts() {
     if (demo) return
     scope.launch {
-      val raw = LibreGetRuntime.telegramCall("telegram_accounts_list").getOrNull() ?: return@launch
-      savedAccounts = parseAccounts(raw)
+      LibreGetRuntime.telegramCall("telegram_accounts_list")
+        .onSuccess { raw -> savedAccounts = parseAccounts(raw) }
+        .onFailure { authError = formatTelegramError(it) }
     }
   }
 
@@ -228,7 +229,15 @@ fun TelegramScreen(
     }
     while (authenticatedPhone == null && !awaiting2fa && authMethod == 1) {
       delay(2000)
-      val poll = LibreGetRuntime.telegramCall("telegram_qr_poll").getOrNull()?.let(::parseJsonString).orEmpty()
+      val res = LibreGetRuntime.telegramCall("telegram_qr_poll")
+      val poll = res.getOrNull()?.let(::parseJsonString).orEmpty()
+      if (res.isFailure) {
+        res.exceptionOrNull()?.let { err ->
+          val msg = formatTelegramError(err)
+          if (msg.isNotBlank()) authError = msg
+        }
+        continue
+      }
       when {
         poll.startsWith("success:") -> {
           authenticatedPhone = poll.removePrefix("success:").ifBlank { "Telegram" }
@@ -275,9 +284,12 @@ fun TelegramScreen(
             onClick = {
               scope.launch {
                 LibreGetRuntime.telegramCall("telegram_logout")
-                authenticatedPhone = null
-                chats = emptyList()
-                selectedChat = null
+                  .onSuccess {
+                    authenticatedPhone = null
+                    chats = emptyList()
+                    selectedChat = null
+                  }
+                  .onFailure { authError = formatTelegramError(it) }
               }
             },
           )
@@ -479,8 +491,11 @@ fun TelegramScreen(
                           LibreGetRuntime.telegramCall(
                             "telegram_accounts_remove",
                             JSONObject().put("account_id", acc.id).put("accountId", acc.id),
-                          )
-                          refreshAccounts()
+                          ).onSuccess {
+                            refreshAccounts()
+                          }.onFailure {
+                            authError = formatTelegramError(it)
+                          }
                         }
                       },
                     )
@@ -754,7 +769,8 @@ fun TelegramScreen(
         showSaveAccount = false
         scope.launch {
           LibreGetRuntime.telegramCall("telegram_accounts_save_current", JSONObject().put("label", label))
-          refreshAccounts()
+            .onSuccess { refreshAccounts() }
+            .onFailure { authError = formatTelegramError(it) }
         }
       },
     ),
@@ -794,7 +810,9 @@ private fun TransferBanner(transfer: LibreGetRuntime.TelegramTransferState) {
                 LibreGetRuntime.telegramCall(
                   "telegram_cancel_batch",
                   JSONObject().put("batch_id", id),
-                )
+                ).onFailure { err ->
+                  LibreGetRuntime.postNotice("Telegram", formatTelegramError(err))
+                }
               }
             },
           )

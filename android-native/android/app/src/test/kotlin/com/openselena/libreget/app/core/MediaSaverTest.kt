@@ -117,4 +117,24 @@ class MediaSaverTest {
       ),
     )
   }
+
+  @Test
+  fun mediaStoreMimeOf_avoidsWildcardsAndResolvesVideoAudioContainers() {
+    assertEquals("video/x-matroska", MediaSaver.mediaStoreMimeOf("clip.mkv", "video"))
+    assertEquals("video/webm", MediaSaver.mediaStoreMimeOf("clip.webm", "video"))
+    assertEquals("audio/ogg", MediaSaver.mediaStoreMimeOf("track.opus", "audio"))
+    assertEquals("audio/flac", MediaSaver.mediaStoreMimeOf("track.flac", "audio"))
+    assertEquals("video/mp4", MediaSaver.mediaStoreMimeOf("noext", "video"))
+    assertEquals("audio/mpeg", MediaSaver.mediaStoreMimeOf("noext", "audio"))
+    assertEquals("image/jpeg", MediaSaver.mediaStoreMimeOf("noext", "image"))
+  }
+
+  @Test
+  fun safeMediaDisplayName_stripsIllegalCharsPreservingUnicode() {
+    assertEquals(
+      "KATSEYE (캣츠아이) _Animal_ Official MV.mp4",
+      MediaSaver.safeMediaDisplayName("KATSEYE (캣츠아이) \"Animal\" Official MV.mp4"),
+    )
+    assertEquals("download", MediaSaver.safeMediaDisplayName("...   \"\"  "))
+  }
 }

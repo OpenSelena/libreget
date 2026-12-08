@@ -138,7 +138,7 @@ fun JobDetailSheet(item: DownloadItem?, macName: String?, onDismiss: () -> Unit)
           ) { v0 ->
             val v = if (v0.group() == view.group()) view else v0
             Column(Modifier.fillMaxWidth().then(if (reduced) Modifier else swapBlur()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-              if (v == JobView.Pick) PickBar(shown) else ActionRow(shown, v)
+              if (v == JobView.Pick) PickBar(shown) else ActionRow(shown, v, onDismiss)
               when (v) {
                 JobView.Pick -> PickSection(shown)
                 JobView.Choose -> EntriesSection(shown)
@@ -208,7 +208,7 @@ private fun DetailHead(item: DownloadItem, macName: String?, withThumb: Boolean)
 
 /** 一排操作（iOS 02-running：白色胶囊，不铺满宽） */
 @Composable
-private fun ActionRow(item: DownloadItem, view: JobView) {
+private fun ActionRow(item: DownloadItem, view: JobView, onDismiss: () -> Unit) {
   val j = item.job
   val actions = LocalJobActions.current
   val assets = LocalAssetActions.current
@@ -216,21 +216,37 @@ private fun ActionRow(item: DownloadItem, view: JobView) {
     when {
       j.recording -> {
         SecondaryButton(str(R.string.job_stop_record), onClick = { actions.act(item, JobOp.Stop) }, sf = Sym.stop)
-        SecondaryButton(str(R.string.ctx_cancel_record), onClick = { actions.act(item, JobOp.Cancel) }, sf = Sym.xmark)
+        SecondaryButton(str(R.string.ctx_cancel_record), onClick = { actions.act(item, JobOp.Cancel); onDismiss() }, sf = Sym.xmark)
       }
       j.state == JobState.Done -> {
         val id = j.assetId
-        if (id != null && item.where == Where.Phone) SecondaryButton(str(R.string.asset_play), onClick = { assets.open(com.openselena.libreget.app.model.Asset(id = id, kind = if (j.audio) "audio" else "video", title = j.title, src = "", fmt = "")) }, sf = Sym.playFill)
-        SecondaryButton(str(R.string.job_remove), onClick = { actions.act(item, JobOp.Remove) }, sf = Sym.xmark)
+        if (id != null && item.where == Where.Phone) {
+          SecondaryButton(
+            str(R.string.asset_play),
+            onClick = {
+              assets.open(
+                com.openselena.libreget.app.model.Asset(
+                  id = id,
+                  kind = if (j.audio) "audio" else "video",
+                  title = j.title,
+                  src = j.path.orEmpty(),
+                  fmt = "",
+                ),
+              )
+            },
+            sf = Sym.playFill,
+          )
+        }
+        SecondaryButton(str(R.string.job_remove), onClick = { actions.act(item, JobOp.Remove); onDismiss() }, sf = Sym.xmark)
       }
       view == JobView.Login || view == JobView.Verify || view == JobView.Fail -> {
         SecondaryButton(str(R.string.job_retry), onClick = { actions.act(item, JobOp.Retry) }, sf = Sym.arrowClockwise)
-        SecondaryButton(str(R.string.job_remove), onClick = { actions.act(item, JobOp.Remove) }, sf = Sym.xmark)
+        SecondaryButton(str(R.string.job_remove), onClick = { actions.act(item, JobOp.Remove); onDismiss() }, sf = Sym.xmark)
       }
       else -> {
         if (j.state == JobState.Pause) SecondaryButton(str(R.string.job_resume), onClick = { actions.act(item, JobOp.Resume) }, sf = Sym.playFill)
         else SecondaryButton(str(R.string.job_pause), onClick = { actions.act(item, JobOp.Pause) }, sf = Sym.pauseFill)
-        SecondaryButton(str(R.string.ctx_cancel_download), onClick = { actions.act(item, JobOp.Cancel) }, sf = Sym.xmark)
+        SecondaryButton(str(R.string.ctx_cancel_download), onClick = { actions.act(item, JobOp.Cancel); onDismiss() }, sf = Sym.xmark)
       }
     }
   }

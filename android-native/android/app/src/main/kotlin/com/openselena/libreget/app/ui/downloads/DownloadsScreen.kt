@@ -89,7 +89,7 @@ fun HomeScreen(
   onSubmit: (url: String, macId: String?, FmtChoice) -> Unit = { _, _, _ -> },
   onTry: (url: String) -> Unit = {},
   onPrefetch: (String) -> Unit = {},
-  searchOnline: (suspend (String, CancelToken) -> List<OnlineHit>)? = null,
+  searchOnline: (suspend (String, Int, CancelToken) -> List<OnlineHit>)? = null,
   onPickOnline: (OnlineHit) -> Unit = { onTry(it.url) },
 ) {
   GlassScaffold(navigation = navigation, trailing = trailing, topEdgeEffect = false) { padding ->
@@ -244,7 +244,7 @@ private fun EmptyDownloads(
   onSubmit: (String, String?, FmtChoice) -> Unit,
   onTry: (String) -> Unit,
   onPrefetch: (String) -> Unit = {},
-  searchOnline: (suspend (String, CancelToken) -> List<OnlineHit>)? = null,
+  searchOnline: (suspend (String, Int, CancelToken) -> List<OnlineHit>)? = null,
   onPickOnline: (OnlineHit) -> Unit = {},
 ) {
   Box(

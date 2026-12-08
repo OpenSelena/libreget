@@ -59,7 +59,11 @@ data class OnlineHit(
 sealed interface OnlineSearchState {
   data object Idle : OnlineSearchState
   data object Loading : OnlineSearchState
-  data class Results(val hits: List<OnlineHit>) : OnlineSearchState
+  data class Results(
+    val hits: List<OnlineHit>,
+    val loadingMore: Boolean = false,
+    val canLoadMore: Boolean = false,
+  ) : OnlineSearchState
   data object Empty : OnlineSearchState
   data class Error(val message: String) : OnlineSearchState
 }
@@ -76,32 +80,38 @@ fun rememberOnlineSearch(
   query: String,
   enabled: Boolean,
   demo: Boolean = false,
-  searchFn: (suspend (query: String, cancel: CancelToken) -> List<OnlineHit>)? = null,
+  searchFn: (suspend (query: String, maxResults: Int, cancel: CancelToken) -> List<OnlineHit>)? = null,
   debounceMs: Long = 550L,
   triggerSeq: Int = 0,
+  maxResults: Int = 15,
 ): OnlineSearchState {
   var state by remember { mutableStateOf<OnlineSearchState>(OnlineSearchState.Idle) }
   var handledSeq by remember { mutableIntStateOf(0) }
+  var lastQuery by remember { mutableStateOf("") }
   val q = query.trim()
 
-  LaunchedEffect(enabled, q, triggerSeq, demo, searchFn) {
+  LaunchedEffect(enabled, q, triggerSeq, maxResults, demo, searchFn) {
     val immediate = triggerSeq != handledSeq
     handledSeq = triggerSeq
     if (!enabled || !isOnlineSearchQuery(q) || (!demo && searchFn == null)) {
       state = OnlineSearchState.Idle
+      lastQuery = q
       return@LaunchedEffect
     }
-    state = OnlineSearchState.Loading
-    if (!immediate) delay(debounceMs)
+    val existing = (state as? OnlineSearchState.Results)?.takeIf { lastQuery == q }
+    state = existing?.copy(loadingMore = true) ?: OnlineSearchState.Loading
+    lastQuery = q
+    if (!immediate && existing == null) delay(debounceMs)
     val token = CancelToken()
     try {
       val hits = if (demo) {
         demoOnlineHits(q)
       } else {
         val fn = searchFn ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) { fn(q, token) }
+        withContext(Dispatchers.IO) { fn(q, maxResults, token) }
       }
-      state = if (hits.isEmpty()) OnlineSearchState.Empty else OnlineSearchState.Results(hits)
+      val canLoadMore = !demo && hits.size >= maxResults && maxResults < 50
+      state = if (hits.isEmpty()) OnlineSearchState.Empty else OnlineSearchState.Results(hits, loadingMore = false, canLoadMore = canLoadMore)
     } catch (c: CancellationException) {
       token.cancel()
       throw c
@@ -128,11 +138,35 @@ private fun demoOnlineHits(query: String): List<OnlineHit> {
 }
 
 @Composable
-fun OnlineResultsCard(hits: List<OnlineHit>, onPick: (OnlineHit) -> Unit, modifier: Modifier = Modifier) {
+fun OnlineResultsCard(
+  hits: List<OnlineHit>,
+  onPick: (OnlineHit) -> Unit,
+  modifier: Modifier = Modifier,
+  canLoadMore: Boolean = false,
+  loadingMore: Boolean = false,
+  onLoadMore: (() -> Unit)? = null,
+) {
   Column(modifier.fillMaxWidth().cardShadow().clip(RoundedCornerShape(Radius.lg)).background(Palette.card)) {
     hits.forEachIndexed { i, hit ->
       if (i > 0) Box(Modifier.padding(start = 88.dp).fillMaxWidth().height(0.5.dp).background(Palette.line2))
       OnlineHitRow(hit) { onPick(hit) }
+    }
+    if (canLoadMore && onLoadMore != null) {
+      Box(Modifier.fillMaxWidth().height(0.5.dp).background(Palette.line2))
+      Row(
+        Modifier
+          .fillMaxWidth()
+          .clickable(enabled = !loadingMore, role = Role.Button, onClick = onLoadMore)
+          .padding(vertical = 13.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          if (loadingMore) Str.get(R.string.search_online_loading) else Str.get(R.string.search_load_more),
+          style = LibreGetType.subheadline.weight(FontWeight.Medium),
+          color = if (loadingMore) Palette.ink3 else Palette.accentInk,
+        )
+      }
     }
   }
 }

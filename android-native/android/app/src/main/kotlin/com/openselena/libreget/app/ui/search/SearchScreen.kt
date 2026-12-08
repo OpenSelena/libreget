@@ -94,7 +94,7 @@ fun SearchScreen(
   demo: Boolean = false,
   /** 真数据：手机素材库按词查（核心搜标题、简介、标签、来源）；演示数据时为空，就在 phone 里筛 */
   searchPhone: (suspend (String) -> List<Asset>)? = null,
-  searchOnline: (suspend (String, CancelToken) -> List<OnlineHit>)? = null,
+  searchOnline: (suspend (String, Int, CancelToken) -> List<OnlineHit>)? = null,
   onOpenJob: (DownloadItem) -> Unit,
   onOpenAsset: (Asset, remote: Boolean) -> Unit,
   onPickOnline: (OnlineHit) -> Unit = {},
@@ -103,6 +103,7 @@ fun SearchScreen(
   var searchTrigger by remember { mutableIntStateOf(0) }
   val keyboard = LocalSoftwareKeyboardController.current
   val q = query.trim()
+  var onlineLimit by rememberSaveable(q) { mutableIntStateOf(15) }
   fun hit(vararg s: String) = s.any { it.contains(q, ignoreCase = true) }
   // 按词查手机素材库：打字停 200 毫秒再查（跟着打字变的东西不动画，MOTION 1.4）
   var found by remember { mutableStateOf<List<Asset>>(emptyList()) }
@@ -117,6 +118,7 @@ fun SearchScreen(
     demo = demo,
     searchFn = searchOnline,
     triggerSeq = searchTrigger,
+    maxResults = onlineLimit,
   )
   val phoneName = str(R.string.device_phone)
   val jobHits = if (q.isEmpty()) emptyList() else items.filter { hit(it.job.title, siteLabel(it.job), it.job.src) }.map { item ->
@@ -168,7 +170,13 @@ fun SearchScreen(
             item(key = "online") {
               when (val st = onlineState) {
                 OnlineSearchState.Loading -> OnlineStatusCard(str(R.string.search_online_loading))
-                is OnlineSearchState.Results -> OnlineResultsCard(st.hits, onPick = onPickOnline)
+                is OnlineSearchState.Results -> OnlineResultsCard(
+                  st.hits,
+                  onPick = onPickOnline,
+                  canLoadMore = st.canLoadMore,
+                  loadingMore = st.loadingMore,
+                  onLoadMore = { onlineLimit = if (onlineLimit < 30) 30 else 50 },
+                )
                 OnlineSearchState.Empty -> OnlineStatusCard(str(R.string.search_online_empty))
                 is OnlineSearchState.Error -> OnlineStatusCard(st.message, isError = true)
                 OnlineSearchState.Idle -> {}

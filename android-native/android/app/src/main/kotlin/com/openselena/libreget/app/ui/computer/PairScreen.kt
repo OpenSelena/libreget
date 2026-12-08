@@ -5,6 +5,7 @@ import com.openselena.libreget.app.ui.parts.str
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,7 +98,14 @@ fun ScanScreen(onBack: () -> Unit, onCode: () -> Unit, demo: Boolean = true, onS
   val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
   LaunchedEffect(demo) { if (!demo && !granted) ask.launch(Manifest.permission.CAMERA) }
   val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null) onScanned(decodeQrFromImage(context, uri) ?: "")
+    if (uri != null) {
+      val decoded = decodeQrFromImage(context, uri)
+      if (decoded != null) {
+        onScanned(decoded)
+      } else {
+        Toast.makeText(context, "No QR code found in image", Toast.LENGTH_SHORT).show()
+      }
+    }
   }
   Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
     if (!demo && granted && !busy) QrCameraPreview(onText = onScanned, modifier = Modifier.fillMaxSize())

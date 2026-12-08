@@ -287,7 +287,10 @@ fun NamiScreen(
       DialogAction(str(R.string.ctx_delete), DialogAction.Role.Destructive) {
         val target = delTarget ?: return@DialogAction
         confirmDelete = null
-        scope.launch { LibreGetRuntime.deleteNamiProfile(target.platform, target.url) }
+        scope.launch {
+          LibreGetRuntime.deleteNamiProfile(target.platform, target.url)
+            .onFailure { errorMsg = it.message ?: "Failed removing profile" }
+        }
       },
     ),
   )

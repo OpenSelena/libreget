@@ -49,6 +49,7 @@ import uniffi.libreget_mobile.NamiProfile
 import uniffi.libreget_mobile.NamiProgress
 import uniffi.libreget_mobile.Platform
 import uniffi.libreget_mobile.TelegramListener
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -146,16 +147,26 @@ object LibreGetRuntime {
   private val _loginRequests = MutableSharedFlow<LoginLaunchRequest>(extraBufferCapacity = 4)
   val loginRequests: SharedFlow<LoginLaunchRequest> = _loginRequests.asSharedFlow()
 
-  /** 只提示一次的事（标题、说法），界面拿去弹一下就清掉 */
+  /** One-shot notice shown in app alert dialog. */
   private val _notice = MutableStateFlow<Pair<String, String>?>(null)
   val notice: StateFlow<Pair<String, String>?> = _notice.asStateFlow()
   fun clearNotice() { _notice.value = null }
+  fun postNotice(title: String, text: String) { _notice.value = title to text }
 
   val ready: Boolean get() = core != null
 
   private val _ready = MutableStateFlow(false)
-  /** 引擎准备好、核心建好了（第一次打开要解压引擎，约一两秒） */
+  /** Engine extracted and core initialized. */
   val readyFlow: StateFlow<Boolean> = _ready.asStateFlow()
+
+  private val _startupSettled = MutableStateFlow(false)
+  val startupSettledFlow: StateFlow<Boolean> = _startupSettled.asStateFlow()
+
+  private val _engineInfo = MutableStateFlow<LibreGetEngine.Info?>(null)
+  val engineInfo: StateFlow<LibreGetEngine.Info?> = _engineInfo.asStateFlow()
+
+  private val _loginSites = MutableStateFlow<List<LoginSiteInfo>>(emptyList())
+  val loginSitesFlow: StateFlow<List<LoginSiteInfo>> = _loginSites.asStateFlow()
 
   /** 引擎的版本（设置 › 关于） */
   var engine: LibreGetEngine.Info? = null
@@ -173,6 +184,7 @@ object LibreGetRuntime {
     try {
       // 引擎：第一次打开（或 App 更新换了引擎）解压数据、设好子进程要的环境变量。失败也接着建核心：直链、M3U8 不靠它
       engine = runCatching { LibreGetEngine.prepare(app) }.onFailure { Log.e(TAG, "引擎准备失败", it) }.getOrNull()
+      _engineInfo.value = engine
       // 证书校验要在建 MobileCore 之前初始化（HTTP 客户端是建 Core 时建的）：系统证书校验，认用户装的证书。
       // 2026-11-24 用 0.1.1 时 Let's Encrypt 这类只给 CRL 的证书都被判成吊销（Android 禁明文，取不到 CRL），关了一阵；
       // 0.2.0 的 aar 自带网络安全配置，只给 CA 的 CRL 域名放开明文，取不到时按「不知道」放行（work/mobile/M2b.md 9.1）。
@@ -193,6 +205,7 @@ object LibreGetRuntime {
       _settings.value = c.settings()
       _jobs.value = c.jobs().associateBy { it.id }
       _accounts.value = c.loginAccounts()
+      _loginSites.value = runCatching { c.loginSites() }.getOrDefault(emptyList())
       _namiProfiles.value = runCatching { c.namiProfiles(null) }.getOrDefault(emptyList())
       c.setListener(Listener)
       c.namiSetListener(NamiHandler)
@@ -215,6 +228,8 @@ object LibreGetRuntime {
     } catch (e: Throwable) {
       initError = e.message ?: e.toString()
       Log.e(TAG, "核心启动失败", e)
+    } finally {
+      _startupSettled.value = true
     }
   }
 
@@ -337,7 +352,7 @@ object LibreGetRuntime {
 
   // ------------------------------------------------------------------ 任务
 
-  /** 加任务。失败（链接不对、组件缺失……）抛 [MobileException.Failed]，带错误码 */
+  /** Add download job; throws [MobileException.Failed] with error code on validation failure. */
   fun add(o: AddOptions): MobileJob {
     val c = core ?: throw notReady()
     val j = c.add(o)
@@ -345,14 +360,28 @@ object LibreGetRuntime {
     return j
   }
 
+  suspend fun addAsync(o: AddOptions): MobileJob = withContext(Dispatchers.IO) { add(o) }
+
   fun act(id: ULong, a: MobileAction) {
     val c = core ?: return
-    try {
-      c.action(id, a)
-    } catch (e: MobileException) {
-      Log.w(TAG, "任务操作失败 $id $a", e)
+    scope.launch(Dispatchers.IO) {
+      runCatching { c.action(id, a) }
+        .onSuccess {
+          if (a == MobileAction.CANCEL || a == MobileAction.REMOVE) {
+            _jobs.update { it - id }
+          }
+        }
+        .onFailure { e ->
+          Log.w(TAG, "Job action failed $id $a", e)
+          runCatching { c.jobs().associateBy { it.id } }
+            .onSuccess { synced -> _jobs.value = synced }
+          val stillExists = _jobs.value.containsKey(id)
+          if (stillExists || (a != MobileAction.CANCEL && a != MobileAction.REMOVE)) {
+            val msg = (e as? MobileException.Failed)?.detail?.message ?: e.message ?: "Action failed"
+            postNotice("Action failed", msg)
+          }
+        }
     }
-    // 取消、移除时核心会发 onRemoved；这里不抢先改，等事件
   }
 
   fun setVariant(id: ULong, index: Int) {
@@ -384,7 +413,7 @@ object LibreGetRuntime {
     return c.probe(url, token)
   }
 
-  suspend fun searchOnline(query: String, platform: String = "youtube", maxResults: Int = 6, cancel: CancelToken): List<OnlineHit> = withContext(Dispatchers.IO) {
+  suspend fun searchOnline(query: String, platform: String = "youtube", maxResults: Int = 20, cancel: CancelToken): List<OnlineHit> = withContext(Dispatchers.IO) {
     val c = core ?: throw notReady()
     c.searchVideos(query, platform, maxResults.toUInt(), cancel).map { h ->
       OnlineHit(
@@ -477,6 +506,14 @@ object LibreGetRuntime {
     pruned
   }
 
+  suspend fun exportAssetNow(id: Long): Boolean = withContext(Dispatchers.IO) {
+    val c = core ?: return@withContext false
+    MediaSaver.save(c, id, null)
+    val ok = MediaSaver.saved(id)
+    if (ok) _libraryVersion.update { it + 1 }
+    ok
+  }
+
   suspend fun asset(id: Long): MobileAsset? = withContext(Dispatchers.IO) { runCatching { core?.asset(id) }.getOrNull() }
 
   /** 删素材：素材库里去掉、核心那份文件删掉、MediaStore 里那份也删掉 */
@@ -562,13 +599,20 @@ object LibreGetRuntime {
     )
   }
 
-  suspend fun saveWebViewCookies(siteKey: String, cookiesJson: String, userAgent: String, verify: Boolean): Int =
+  suspend fun saveWebViewCookies(siteKey: String, cookiesJson: String, userAgent: String, verify: Boolean): Result<Int> =
     withContext(Dispatchers.IO) {
-      val c = core ?: return@withContext 0
-      val retried = c.loginSaveCookies(siteKey, cookiesJson, userAgent, verify).toInt()
-      refreshAccounts()
-      if (retried > 0 && ::app.isInitialized) DownloadService.startIfActive(app)
-      retried
+      runCatching {
+        val arr = JSONArray(cookiesJson)
+        if (arr.length() == 0) error("No readable session cookies captured. Sign in completely or paste cookies.")
+        val c = core ?: throw notReady()
+        val retried = c.loginSaveCookies(siteKey, cookiesJson, userAgent, verify).toInt()
+        refreshAccounts()
+        if (retried > 0 && ::app.isInitialized) DownloadService.startIfActive(app)
+        retried
+      }.onFailure { err ->
+        Log.w(TAG, "Failed saving WebView cookies for $siteKey", err)
+        postNotice("Sign-in incomplete", err.message ?: "No readable cookies captured.")
+      }
     }
 
   suspend fun importCookies(siteKeyOrUrl: String, rawText: String): Result<LoginAccountInfo> =
@@ -582,9 +626,12 @@ object LibreGetRuntime {
       }
     }
 
-  suspend fun removeAccount(siteKey: String) = withContext(Dispatchers.IO) {
-    core?.loginRemove(siteKey)
-    refreshAccounts()
+  suspend fun removeAccount(siteKey: String): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+      val c = core ?: throw notReady()
+      c.loginRemove(siteKey)
+      refreshAccounts()
+    }
   }
 
   suspend fun cookiesJson(siteKey: String): String = withContext(Dispatchers.IO) {
@@ -613,9 +660,10 @@ object LibreGetRuntime {
       }
     }
 
-  suspend fun deleteNamiProfile(platform: String, url: String) = withContext(Dispatchers.IO) {
+  suspend fun deleteNamiProfile(platform: String, url: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-      core?.namiDeleteProfile(platform, url)
+      val c = core ?: throw notReady()
+      c.namiDeleteProfile(platform, url)
       refreshNamiProfiles()
     }
   }

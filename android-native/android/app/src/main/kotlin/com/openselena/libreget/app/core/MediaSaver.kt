@@ -22,6 +22,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,6 +34,7 @@ import uniffi.libreget_mobile.MobileAsset
 import uniffi.libreget_mobile.MobileCore
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.Collections
 import kotlin.math.max
 
 /**
@@ -48,7 +53,13 @@ object MediaSaver {
 
   internal enum class VerifyOutcome { Present, Missing, Unreadable }
 
-  private const val ORPHAN_GRACE_MS = 15_000L
+  private const val ORPHAN_GRACE_MS = 120_000L
+
+  private val _activeExports = MutableStateFlow(0)
+  val activeExports: StateFlow<Int> = _activeExports.asStateFlow()
+  private val activeAssetIds = Collections.synchronizedSet(HashSet<Long>())
+
+  fun isExportingAsset(id: Long): Boolean = id in activeAssetIds
 
   fun init(context: Context) {
     app = context.applicationContext
@@ -81,15 +92,21 @@ object MediaSaver {
       prefs.edit { remove(KEY_CUSTOM_TREE); remove(KEY_CUSTOM_LABEL) }
       return null
     }
-    runCatching {
+    val persistGranted = runCatching {
       ctx.contentResolver.takePersistableUriPermission(
         uri,
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
       )
+    }.onFailure {
+      Log.w(TAG, "Failed taking persistable SAF permission for $uri", it)
+    }.isSuccess
+    if (!persistGranted) {
+      LibreGetRuntime.postNotice("Folder access failed", "Could not persist permission for the selected folder. Keeping previous save location.")
+      return customFolderLabel()
     }
     val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
     val label = treeFolderLabel(docId)
-    prefs.edit {
+    prefs.edit(commit = true) {
       putString(KEY_CUSTOM_TREE, uri.toString())
       putString(KEY_CUSTOM_LABEL, label)
     }
@@ -117,13 +134,68 @@ object MediaSaver {
     val f = prefs.getString("file:${a.id}", null)?.let(::File)
       ?: File(a.path).takeIf { it.isFile }
       ?: return null
-    if (!f.isFile) return null
+    return uriForFile(f)
+  }
+
+  fun uriForFile(path: String): Uri? =
+    path.takeIf { it.isNotBlank() }?.let(::File)?.let(::uriForFile)
+
+  private fun uriForFile(f: File): Uri? {
+    if (!f.isFile || !::app.isInitialized) return null
     return runCatching { FileProvider.getUriForFile(app, "${app.packageName}.files", f) }.getOrNull()
   }
 
-  fun mimeOf(name: String, kind: String): String =
-    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+  fun mimeOf(name: String, kind: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return explicitMimeForExt(ext)
+      ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
       ?: fallbackMimeForKind(kind)
+  }
+
+  internal fun mediaStoreMimeOf(name: String, kind: String): String {
+    val resolved = mimeOf(name, kind)
+    if (!resolved.endsWith("/*")) return resolved
+    return when (kind) {
+      "audio" -> "audio/mpeg"
+      "image" -> "image/jpeg"
+      "video" -> "video/mp4"
+      else -> "application/octet-stream"
+    }
+  }
+
+  private fun explicitMimeForExt(ext: String): String? = when (ext) {
+    "mp4", "m4v" -> "video/mp4"
+    "mkv" -> "video/x-matroska"
+    "webm" -> "video/webm"
+    "mov" -> "video/quicktime"
+    "flv" -> "video/x-flv"
+    "ts" -> "video/mp2t"
+    "m4a", "aac" -> "audio/mp4"
+    "mp3" -> "audio/mpeg"
+    "opus", "ogg", "oga" -> "audio/ogg"
+    "flac" -> "audio/flac"
+    "wav" -> "audio/wav"
+    "jpg", "jpeg" -> "image/jpeg"
+    "png" -> "image/png"
+    "webp" -> "image/webp"
+    "heic" -> "image/heic"
+    "avif" -> "image/avif"
+    else -> null
+  }
+
+  internal fun safeMediaDisplayName(rawName: String): String {
+    val cleaned = buildString(rawName.length) {
+      for (ch in rawName) {
+        append(
+          when {
+            ch in "/\\:*?\"<>|" || ch.code < 32 -> '_'
+            else -> ch
+          },
+        )
+      }
+    }.trim { it == '.' || it.isWhitespace() }
+    return cleaned.ifEmpty { "download" }
+  }
 
   internal fun treeFolderLabel(docId: String): String =
     docId.substringAfter(':', docId).trim('/').ifEmpty { "Custom folder" }
@@ -138,57 +210,81 @@ object MediaSaver {
   fun saved(id: Long): Boolean = prefs.contains("uri:$id") || prefs.contains("file:$id")
 
   suspend fun save(core: MobileCore, id: Long, jobThumb: String?, remoteKey: String? = null) = withContext(Dispatchers.IO) {
-    lock.withLock {
-      if (saved(id)) return@withLock
-      val a = runCatching { core.asset(id) }.getOrNull() ?: return@withLock
-      val src = File(a.path)
-      if (!src.isFile) return@withLock
-      makeThumb(a, src)
-      val place = placeFor(a.kind)
-      try {
-        val outcome = exportFile(src, src.name, a.title, a.kind, place) ?: return@withLock
-        prefs.edit {
-          if (outcome.uri != null) putString("uri:$id", outcome.uri.toString())
-          if (outcome.filePath != null) putString("file:$id", outcome.filePath)
-          if (outcome.customLabel != null) putString("custom_label:$id", outcome.customLabel)
-          putString("place:$id", place.name)
-          if (remoteKey != null) {
-            val remoteVal = outcome.uri?.toString() ?: outcome.filePath?.let { Uri.fromFile(File(it)).toString() }
-            if (remoteVal != null) putString(remoteKey, remoteVal)
+    activeAssetIds.add(id)
+    _activeExports.update { it + 1 }
+    try {
+      lock.withLock {
+        if (saved(id)) return@withLock
+        val a = runCatching { core.asset(id) }.getOrNull() ?: return@withLock
+        val src = File(a.path)
+        if (!src.isFile) return@withLock
+        makeThumb(a, src)
+        val place = placeFor(a.kind)
+        try {
+          val outcome = exportFile(src, src.name, a.title, a.kind, place)
+          if (outcome == null) {
+            LibreGetRuntime.postNotice("Save to library failed", "Could not export ${a.title} to device storage.")
+            return@withLock
           }
+          prefs.edit(commit = true) {
+            if (outcome.uri != null) putString("uri:$id", outcome.uri.toString())
+            if (outcome.filePath != null) putString("file:$id", outcome.filePath)
+            if (outcome.customLabel != null) putString("custom_label:$id", outcome.customLabel)
+            putString("place:$id", place.name)
+            if (remoteKey != null) {
+              val remoteVal = outcome.uri?.toString() ?: outcome.filePath?.let { Uri.fromFile(File(it)).toString() }
+              if (remoteVal != null) putString(remoteKey, remoteVal)
+            }
+          }
+          val readable = outcome.filePath != null || (outcome.uri != null && verifyUri(outcome.uri) != VerifyOutcome.Missing)
+          if (readable) {
+            src.delete()
+          }
+          Log.i(TAG, "Saved to ${outcome.customLabel ?: place}: ${a.title}")
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed exporting ${a.path}", e)
+          LibreGetRuntime.postNotice("Save to device failed", e.message ?: "Failed saving ${a.title} to device storage.")
         }
-        src.delete()
-        Log.i(TAG, "Saved to ${outcome.customLabel ?: place}: ${a.title}")
-      } catch (e: Exception) {
-        Log.e(TAG, "Failed exporting ${a.path}", e)
       }
+    } finally {
+      activeAssetIds.remove(id)
+      _activeExports.update { (it - 1).coerceAtLeast(0) }
     }
   }
 
   suspend fun saveRemote(p: uniffi.libreget_mobile.SaveProgress) = withContext(Dispatchers.IO) {
-    lock.withLock {
-      val key = "remote:${p.device}:${p.assetId}"
-      if (prefs.contains(key)) return@withLock
-      val src = File(p.path)
-      if (!src.isFile) return@withLock
-      val name = src.name.substringAfter('-', src.name)
-      val mime = mimeOf(name, "")
-      val kind = when {
-        mime.startsWith("audio/") -> "audio"
-        mime.startsWith("image/") -> "image"
-        mime.startsWith("video/") -> "video"
-        else -> "file"
+    _activeExports.update { it + 1 }
+    try {
+      lock.withLock {
+        val key = "remote:${p.device}:${p.assetId}"
+        if (prefs.contains(key)) return@withLock
+        val src = File(p.path)
+        if (!src.isFile) return@withLock
+        val name = src.name.substringAfter('-', src.name)
+        val mime = mimeOf(name, "")
+        val kind = when {
+          mime.startsWith("audio/") -> "audio"
+          mime.startsWith("image/") -> "image"
+          mime.startsWith("video/") -> "video"
+          else -> "file"
+        }
+        val place = placeFor(kind)
+        try {
+          val outcome = exportFile(src, name, name.substringBeforeLast('.'), kind, place) ?: return@withLock
+          val remoteVal = outcome.uri?.toString() ?: outcome.filePath?.let { Uri.fromFile(File(it)).toString() }
+          if (remoteVal != null) prefs.edit(commit = true) { putString(key, remoteVal) }
+          val readable = outcome.filePath != null || (outcome.uri != null && verifyUri(outcome.uri) != VerifyOutcome.Missing)
+          if (readable) {
+            src.delete()
+          }
+          Log.i(TAG, "Saved remote asset to ${outcome.customLabel ?: place}: $name")
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed exporting remote asset ${p.path}", e)
+          LibreGetRuntime.postNotice("Save from computer failed", e.message ?: "Failed saving $name.")
+        }
       }
-      val place = placeFor(kind)
-      try {
-        val outcome = exportFile(src, name, name.substringBeforeLast('.'), kind, place) ?: return@withLock
-        val remoteVal = outcome.uri?.toString() ?: outcome.filePath?.let { Uri.fromFile(File(it)).toString() }
-        if (remoteVal != null) prefs.edit { putString(key, remoteVal) }
-        src.delete()
-        Log.i(TAG, "Saved remote asset to ${outcome.customLabel ?: place}: $name")
-      } catch (e: Exception) {
-        Log.e(TAG, "Failed exporting remote asset ${p.path}", e)
-      }
+    } finally {
+      _activeExports.update { (it - 1).coerceAtLeast(0) }
     }
   }
 
@@ -212,7 +308,7 @@ object MediaSaver {
 
   private fun clearLocalMeta(id: Long) {
     File(thumbs, "$id.jpg").delete()
-    prefs.edit { remove("uri:$id"); remove("file:$id"); remove("place:$id"); remove("custom_label:$id") }
+    prefs.edit(commit = true) { remove("uri:$id"); remove("file:$id"); remove("place:$id"); remove("custom_label:$id") }
   }
 
   suspend fun catchUp(core: MobileCore): Int = withContext(Dispatchers.IO) {
@@ -314,9 +410,15 @@ object MediaSaver {
   }
 
   suspend fun pruneIfMissing(core: MobileCore, asset: MobileAsset): Boolean = withContext(Dispatchers.IO) {
-    if (!::app.isInitialized || !::prefs.isInitialized) return@withContext false
+    if (!::app.isInitialized || !::prefs.isInitialized || isExportingAsset(asset.id)) return@withContext false
+    if (!saved(asset.id) && asset.path.isNotBlank() && File(asset.path).isFile) {
+      save(core, asset.id, asset.thumb)
+      return@withContext false
+    }
     if (checkAssetOutcome(asset) != VerifyOutcome.Missing) return@withContext false
     lock.withLock {
+      if (isExportingAsset(asset.id)) return@withContext false
+      if (!saved(asset.id) && asset.path.isNotBlank() && File(asset.path).isFile) return@withContext false
       if (checkAssetOutcome(asset) != VerifyOutcome.Missing) return@withContext false
       clearLocalMeta(asset.id)
       runCatching { core.deleteAsset(asset.id, false) }
@@ -358,25 +460,32 @@ object MediaSaver {
   private data class ExportOutcome(val uri: Uri?, val filePath: String?, val customLabel: String?)
 
   private fun exportFile(src: File, displayName: String, title: String, kind: String, place: Place): ExportOutcome? {
+    val safeName = safeMediaDisplayName(displayName)
     customFolderUri()?.let { tree ->
       val label = customFolderLabel()
-      val safUri = runCatching { insertSaf(src, displayName, kind, tree) }
-        .onFailure { Log.w(TAG, "SAF export failed, falling back to default storage", it) }
+      val safUri = runCatching { insertSaf(src, safeName, kind, tree) }
+        .onFailure {
+          Log.w(TAG, "SAF export failed, falling back to default storage", it)
+          LibreGetRuntime.postNotice(
+            "Custom folder unavailable",
+            "Could not write to ${label ?: "custom folder"}. Saved $title to default media folder.",
+          )
+        }
         .getOrNull()
       if (safUri != null) return ExportOutcome(uri = safUri, filePath = null, customLabel = label)
     }
     if (Build.VERSION.SDK_INT >= 29) {
-      val uri = insertMediaStore(src, displayName, title, kind, place) ?: return null
+      val uri = insertMediaStore(src, safeName, title, kind, place) ?: return null
       return ExportOutcome(uri = uri, filePath = null, customLabel = null)
     }
-    val dst = writeLegacyFile(src, displayName, place)
+    val dst = writeLegacyFile(src, safeName, place)
     return ExportOutcome(uri = null, filePath = dst.path, customLabel = null)
   }
 
   private fun insertSaf(src: File, displayName: String, kind: String, treeUri: Uri): Uri? {
     val resolver = app.contentResolver
     val parentDoc = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-    val mime = mimeOf(displayName, kind)
+    val mime = mediaStoreMimeOf(displayName, kind)
     val docUri = DocumentsContract.createDocument(resolver, parentDoc, mime, displayName) ?: return null
     try {
       resolver.openOutputStream(docUri)?.use { out ->
@@ -401,7 +510,7 @@ object MediaSaver {
     val rel = envDir(place) + "/LibreGet"
     val values = ContentValues().apply {
       put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-      put(MediaStore.MediaColumns.MIME_TYPE, mimeOf(displayName, kind))
+      put(MediaStore.MediaColumns.MIME_TYPE, mediaStoreMimeOf(displayName, kind))
       put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
       put(MediaStore.MediaColumns.TITLE, title)
       put(MediaStore.MediaColumns.IS_PENDING, 1)

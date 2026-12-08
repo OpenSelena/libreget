@@ -4,14 +4,19 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.openselena.libreget.app.BuildConfig
 import com.openselena.libreget.app.R
 import com.openselena.libreget.app.core.LibreGetRuntime
 import com.openselena.libreget.app.core.RemoteRuntime
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.libreget_mobile.MobileException
 import uniffi.libreget_mobile.SendOptions
 import com.openselena.libreget.app.core.MediaSaver
 import com.openselena.libreget.app.model.DownloadItem
@@ -19,6 +24,7 @@ import com.openselena.libreget.app.model.Where
 import com.openselena.libreget.app.ui.downloads.FmtChoice
 import com.openselena.libreget.app.ui.downloads.platOf
 import uniffi.libreget_mobile.AddOptions
+import com.openselena.libreget.app.model.JobState
 import uniffi.libreget_mobile.MobileAction
 
 // 页面上的按钮要做的事。页面只管画，点了以后调这里（CompositionLocal 往下传，不用一层层传回调）。
@@ -116,24 +122,33 @@ class AppJobActions(
     }
   }
 
-  /** 长按菜单「在电脑上下 / 在手机上下」：在另一边加上，这边的取消 */
+  /** Move download between phone and paired computer without blocking main thread. */
   override fun moveTo(item: DownloadItem) {
     val j = item.job
     val pid = item.pendingId
-    if (pid != null) { RemoteRuntime.hub?.moveToPhone(listOf(pid.toULong())); return }
+    if (pid != null) {
+      remote { it.moveToPhone(listOf(pid.toULong())) }
+      return
+    }
     if (item.where == Where.Phone) {
       val dev = computer() ?: return onOpenComputers()
       remote { hub ->
         hub.send(dev, SendOptions(url = j.url, quality = null, format = null, audioOnly = j.audio, preset = null, title = if (j.untitled) null else j.title))
-        LibreGetRuntime.act(j.id.toULong(), if (j.state == com.openselena.libreget.app.model.JobState.Failed) MobileAction.REMOVE else MobileAction.CANCEL)
+        LibreGetRuntime.act(j.id.toULong(), if (j.state == JobState.Failed) MobileAction.REMOVE else MobileAction.CANCEL)
       }
     } else {
       val dev = item.device ?: return
-      try {
-        LibreGetRuntime.add(AddOptions(url = j.url, quality = null, format = null, audioOnly = j.audio, pageUrl = null, pageTitle = null))
-        remote { it.remoteAction(dev, j.id.toULong(), if (j.state == com.openselena.libreget.app.model.JobState.Failed) MobileAction.REMOVE else MobileAction.CANCEL) }
-      } catch (e: Exception) {
-        Log.w("LibreGet", "改到手机上下失败", e)
+      scope.launch {
+        try {
+          LibreGetRuntime.addAsync(AddOptions(url = j.url, quality = null, format = null, audioOnly = j.audio, pageUrl = null, pageTitle = null))
+          remote { it.remoteAction(dev, j.id.toULong(), if (j.state == JobState.Failed) MobileAction.REMOVE else MobileAction.CANCEL) }
+        } catch (e: MobileException.Failed) {
+          Log.w("LibreGet", "Move to phone failed", e)
+          LibreGetRuntime.postNotice("Couldn't move to phone", e.detail.message)
+        } catch (e: Exception) {
+          Log.w("LibreGet", "Move to phone failed", e)
+          LibreGetRuntime.postNotice("Couldn't move to phone", e.message ?: "Failed adding download on phone")
+        }
       }
     }
   }
@@ -173,30 +188,78 @@ fun addOptions(url: String, fmt: FmtChoice, isPage: Boolean?, pageTitle: String?
   )
 }
 
-/** 素材的打开、分享（手机上的素材存在 MediaStore 里，见 MediaSaver） */
+/** Open or share saved media with fallback recovery and user-visible error feedback. */
 object AssetOps {
-  private suspend fun intentFor(context: Context, id: Long, action: String): Intent? {
-    val a = LibreGetRuntime.asset(id) ?: return null
-    val uri = MediaSaver.uriFor(a) ?: run {
-      LibreGetRuntime.pruneIfMissingAsset(id)
-      return null
+  private suspend fun toast(context: Context, text: String) {
+    withContext(Dispatchers.Main) {
+      Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
-    val mime = MediaSaver.mimeOf(a.path, a.kind)
-    return Intent(action).apply {
-      if (action == Intent.ACTION_SEND) { type = mime; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_TITLE, a.title) }
-      else setDataAndType(uri, mime)
+  }
+
+  private fun buildIntent(action: String, uri: Uri, mime: String, title: String): Intent =
+    Intent(action).apply {
+      if (action == Intent.ACTION_SEND) {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, title)
+      } else {
+        setDataAndType(uri, mime)
+      }
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+
+  private suspend fun intentFor(context: Context, id: Long, action: String, fallbackPath: String? = null): Intent? {
+    val a = LibreGetRuntime.asset(id)
+    if (a != null) {
+      var uri = MediaSaver.uriFor(a)
+      if (uri == null && LibreGetRuntime.exportAssetNow(id)) {
+        LibreGetRuntime.asset(id)?.let { updated -> uri = MediaSaver.uriFor(updated) }
+      }
+      if (uri != null) {
+        val mime = MediaSaver.mediaStoreMimeOf(a.path, a.kind)
+        return buildIntent(action, uri!!, mime, a.title)
+      }
+    }
+    val localPath = fallbackPath?.takeIf { it.isNotBlank() }
+    val localUri = localPath?.let { MediaSaver.uriForFile(it) }
+    if (localPath != null && localUri != null) {
+      val kind = a?.kind ?: "video"
+      val mime = MediaSaver.mediaStoreMimeOf(localPath, kind)
+      return buildIntent(action, localUri, mime, a?.title ?: java.io.File(localPath).nameWithoutExtension)
+    }
+    return null
   }
 
-  suspend fun open(context: Context, id: Long) {
-    val i = intentFor(context, id, Intent.ACTION_VIEW) ?: return
-    runCatching { context.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Log.w("LibreGet", "打不开", it) }
+  suspend fun open(context: Context, id: Long, fallbackPath: String? = null) {
+    val i = intentFor(context, id, Intent.ACTION_VIEW, fallbackPath)
+    if (i == null) {
+      toast(context, context.getString(R.string.asset_missing_toast))
+      return
+    }
+    withContext(Dispatchers.Main) {
+      runCatching {
+        context.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }.onFailure {
+        Log.w("LibreGet", "Failed opening asset $id", it)
+        Toast.makeText(context, context.getString(R.string.asset_open_failed_toast), Toast.LENGTH_SHORT).show()
+      }
+    }
   }
 
-  suspend fun share(context: Context, id: Long) {
-    val i = intentFor(context, id, Intent.ACTION_SEND) ?: return
-    runCatching { context.startActivity(Intent.createChooser(i, context.getString(R.string.ctx_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+  suspend fun share(context: Context, id: Long, fallbackPath: String? = null) {
+    val i = intentFor(context, id, Intent.ACTION_SEND, fallbackPath)
+    if (i == null) {
+      toast(context, context.getString(R.string.asset_missing_toast))
+      return
+    }
+    withContext(Dispatchers.Main) {
+      runCatching {
+        context.startActivity(Intent.createChooser(i, context.getString(R.string.ctx_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }.onFailure {
+        Log.w("LibreGet", "Failed sharing asset $id", it)
+        Toast.makeText(context, context.getString(R.string.asset_open_failed_toast), Toast.LENGTH_SHORT).show()
+      }
+    }
   }
 }
 

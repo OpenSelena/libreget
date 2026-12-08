@@ -219,11 +219,13 @@ fun GlassSheet(
       // 第 20 条：甩下去关掉时带上松手的速度，不先减速再加速（按按钮关时是 0）
       var exitVelocity by remember { mutableFloatStateOf(0f) }
       var entered by remember { mutableStateOf(false) }
+      var restingDetent by remember(detents, initialDetent) { mutableStateOf(initialDetent) }
       LaunchedEffect(presence.visible, fitContent, fitPx) {
         if (presence.visible) {
           if (fitContent && fitPx == 0) return@LaunchedEffect
           if (!entered) {
             entered = true
+            restingDetent = initialDetent
             top.animateTo(topOf(initialDetent), openSpec)
           } else if (fitContent) {
             // Avoid restarting the open spring if URL wrapping changes fitPx while IME is visible.
@@ -251,6 +253,8 @@ fun GlassSheet(
           velocity > 1500f -> candidates.filter { it > current }.minOrNull()
           else -> candidates.minByOrNull { abs(it - current) }
         }
+        val pickedDetent = target?.let { t -> detents.minByOrNull { abs(topOf(it) - t) } }
+        if (pickedDetent != null) restingDetent = pickedDetent
         if (target == null) { exitVelocity = velocity.coerceAtLeast(0f); dismiss() } else animScope.launch { top.animateTo(target, spec, velocity) }
       }
 
@@ -325,19 +329,26 @@ fun GlassSheet(
       val ime = WindowInsets.ime.getBottom(density).toFloat()
       val shownTop = if (ime > 0f) (top.value - ime).coerceAtLeast(largeTop) else top.value
       val shownBottom = h - ime
+      val restTop = topOf(restingDetent)
+      val maxDetentTop = detents.maxOfOrNull { topOf(it) } ?: restTop
+      val layoutTop = when {
+        ime > 0f -> shownTop
+        !presence.visible || top.isRunning -> minOf(shownTop, restTop)
+        else -> minOf(shownTop, maxDetentTop)
+      }
       val sheetHeight = with(density) {
         if (fitContent) {
-          // 跟着内容走的那一档：高度就是内容的高，不跟着拖动变（进出场只是整块上下移），键盘弹起时浮在键盘上面
+          // Fit content wraps measured card height and only translates when keyboard opens.
           (if (fitPx > 0) fitPx.toFloat() else h * 0.3f).toDp()
         } else {
-          (shownBottom - shownTop - (if (ime > 0f) 0f else bottomGap.toPx())).coerceAtLeast(0f).toDp()
+          (shownBottom - layoutTop - (if (ime > 0f) 0f else bottomGap.toPx())).coerceAtLeast(0f).toDp()
         }
       }
       val surface = rememberLayerBackdrop()
       val inner = rememberLayerBackdrop()
       val panelLook = GlassStyle.panel(dark)
       val paper = Palette.paper
-      // 全高时的底色 / 不透明底：标题栏下的滚动边缘也渐隐成这个颜色
+      // Full-height opaque fill color used by backdrop surface and top edge fade.
       val fill: () -> Color = { background ?: contentBackground ?: paper.copy(alpha = expansion) }
       Box(
         Modifier
@@ -346,8 +357,7 @@ fun GlassSheet(
           .padding(horizontal = inset)
           .then(if (regular) Modifier.width(minOf(maxWidth - SheetMetrics.regularSide * 2, SheetMetrics.regularMaxWidth)) else Modifier.fillMaxWidth())
           .height(sheetHeight)
-          // 全高时变成不透明的纸色（画在玻璃表面里，标题栏的玻璃按钮取样时也是纸色）
-          .glassSurface(panelLook, tier, shape, Color.Unspecified, root, null, exportedBackdrop = surface, overlay = fill)
+          .glassSurface(panelLook, tier, shape, Color.Unspecified, root, null, exportedBackdrop = surface, overlay = fill, lens = false)
           .nestedScroll(nested)
           .clickable(interactionSource = null, indication = null) {},
       ) {

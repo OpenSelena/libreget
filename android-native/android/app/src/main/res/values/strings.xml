@@ -476,4 +476,7 @@
   <string name="theme_dark">Dark</string>
   <string name="set_language">Language</string>
   <string name="lang_system">System default</string>
+  <string name="asset_missing_toast">Saved file is missing or moved</string>
+  <string name="asset_open_failed_toast">No app found to open this file</string>
+  <string name="search_load_more">Load more results</string>
 </resources>

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -25,6 +26,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -381,7 +383,8 @@ open class AuthWebViewActivity : ComponentActivity() {
           }
         }
       }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+      Log.w("LibreGetAuth", "Failed reading WebView SQLite cookies", t)
     } finally {
       tempDir.deleteRecursively()
     }
@@ -436,7 +439,12 @@ open class AuthWebViewActivity : ComponentActivity() {
 
   private fun finishWithCurrentCookies() {
     val currentUrl = if (::webView.isInitialized) webView.url ?: initialUrl else initialUrl
-    finishWithPayload(collectCookies(currentUrl), currentUrl)
+    val cookies = collectCookies(currentUrl)
+    if (cookies.isEmpty()) {
+      Toast.makeText(this, "No session cookies captured yet. Finish signing in or tap Close.", Toast.LENGTH_SHORT).show()
+      return
+    }
+    finishWithPayload(cookies, currentUrl)
   }
 
   private fun finishWithPayload(cookies: List<CollectedCookie>, finalUrl: String) {

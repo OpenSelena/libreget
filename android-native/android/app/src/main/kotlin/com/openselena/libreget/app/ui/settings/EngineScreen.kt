@@ -38,7 +38,7 @@ fun EngineScreen(onBack: () -> Unit, demo: Boolean = false) {
   val updating by LibreGetRuntime.engineUpdating.collectAsState()
   val lastUpdate by LibreGetRuntime.engineUpdate.collectAsState()
   val settings by LibreGetRuntime.settings.collectAsState()
-  val bundledInfo = LibreGetRuntime.engine
+  val bundledInfo by LibreGetRuntime.engineInfo.collectAsState()
 
   LaunchedEffect(demo) {
     if (!demo) LibreGetRuntime.refreshEngineStatus()

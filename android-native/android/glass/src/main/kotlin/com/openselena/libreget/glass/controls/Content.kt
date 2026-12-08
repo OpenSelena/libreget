@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -93,15 +94,19 @@ fun Modifier.cardShadow(radius: Dp = Radius.lg): Modifier {
   val dark = isDark
   val borderColor = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
   val shadowAlpha = if (dark) 0.28f else 0.04f
+  val density = LocalDensity.current
+  val shadowColorArgb = Color.Black.copy(alpha = shadowAlpha).toArgb()
+  val shadowPaint = remember(shadowColorArgb, density) {
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.TRANSPARENT
+      setShadowLayer(with(density) { 2.dp.toPx() }, 0f, with(density) { 1.dp.toPx() }, shadowColorArgb)
+    }
+  }
   return drawBehind {
     val r = radius.toPx()
     if (Build.VERSION.SDK_INT >= 28) {
       drawIntoCanvas { c ->
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-          color = android.graphics.Color.TRANSPARENT
-          setShadowLayer(2.dp.toPx(), 0f, 1.dp.toPx(), Color.Black.copy(alpha = shadowAlpha).toArgb())
-        }
-        c.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, r, r, paint)
+        c.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, r, r, shadowPaint)
       }
     }
     val w = 0.5.dp.toPx()

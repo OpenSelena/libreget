@@ -535,7 +535,9 @@ pub fn update_profile_last_pulled(data_dir: &Path, platform: &str, profile_url: 
     }
     if changed {
         if let Ok(content) = serde_json::to_string_pretty(&map) {
-            let _ = atomic_write(&path, &content);
+            if let Err(e) = atomic_write(&path, &content) {
+                tracing::warn!("Failed saving Nami profile update {}: {e}", path.display());
+            }
         }
     }
 }
@@ -902,8 +904,12 @@ pub fn sync_cross_engine_archives(dest_dir: &Path, platform: &str) {
     if !ids.is_empty() {
         let yt_out = existing_lines.join("\n") + "\n";
         let txt_out: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        let _ = std::fs::write(&ytdlp_path, &yt_out);
-        let _ = std::fs::write(&text_path, &txt_out);
+        if let Err(e) = std::fs::write(&ytdlp_path, &yt_out) {
+            tracing::warn!("Failed updating Nami archive {}: {e}", ytdlp_path.display());
+        }
+        if let Err(e) = std::fs::write(&text_path, &txt_out) {
+            tracing::warn!("Failed updating Nami index {}: {e}", text_path.display());
+        }
     }
 }
 
@@ -998,7 +1004,13 @@ fn prepare_cookie_file(
     if cookies.is_empty() {
         return None;
     }
-    CookieFile::write(&login::auth_dir(&core.paths), &cookies).ok()
+    match CookieFile::write(&login::auth_dir(&core.paths), &cookies) {
+        Ok(file) => Some(file),
+        Err(e) => {
+            tracing::warn!("Failed writing Nami cookie file for {platform}: {e}");
+            None
+        }
+    }
 }
 
 struct AndroidTier1Hooks {

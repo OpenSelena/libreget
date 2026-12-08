@@ -88,10 +88,27 @@ impl MobilePluginHost {
                         .to_string_lossy()
                         .to_string()
                 };
-                if let Ok((asset_id, thumb)) = import_telegram_file(&core, &file, &item_title).await
-                {
-                    if let Some(l) = &listener {
-                        l.on_file_imported(asset_id, thumb);
+                match import_telegram_file(&core, &file, &item_title).await {
+                    Ok((asset_id, thumb)) => {
+                        if let Some(l) = &listener {
+                            l.on_file_imported(asset_id, thumb);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Telegram library import failed for {}: {e}",
+                            file.display()
+                        );
+                        if let Some(l) = &listener {
+                            l.on_event(
+                                "telegram-toast".to_string(),
+                                json!({
+                                    "type": "error",
+                                    "message": format!("Import failed: {e}")
+                                })
+                                .to_string(),
+                            );
+                        }
                     }
                 }
             }
@@ -214,7 +231,9 @@ impl PluginHost for MobilePluginHost {
 
     fn plugin_data_dir(&self, plugin_id: &str) -> PathBuf {
         let dir = self.core.paths.data.join("plugins").join(plugin_id);
-        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("Failed creating plugin data dir {}: {e}", dir.display());
+        }
         dir
     }
 
@@ -285,7 +304,9 @@ impl PluginHost for MobilePluginHost {
 
     fn default_output_dir(&self) -> PathBuf {
         let dir = self.core.paths.movies.join("Telegram");
-        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("Failed creating Telegram output dir {}: {e}", dir.display());
+        }
         dir
     }
 
@@ -309,7 +330,9 @@ pub(crate) fn init_telegram(
     libreget_mobile_telegram::set_data_dir(core.paths.data.clone());
     let host = MobilePluginHost::new(core.clone(), rt.clone());
     let mut plugin = TelegramPlugin::new();
-    let _ = plugin.initialize(host.clone());
+    if let Err(e) = plugin.initialize(host.clone()) {
+        tracing::error!("Telegram plugin initialization failed: {e}");
+    }
     (Arc::new(plugin), host)
 }
 

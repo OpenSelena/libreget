@@ -83,6 +83,9 @@ import com.openselena.libreget.app.ui.tools.TelegramScreen
 import com.openselena.libreget.glass.icons.Sym
 import com.openselena.libreget.glass.nav.GlassTab
 import com.openselena.libreget.glass.nav.GlassTabScaffold
+import com.openselena.libreget.glass.R as GlassR
+import com.openselena.libreget.glass.overlay.DialogAction
+import com.openselena.libreget.glass.overlay.GlassAlert
 import com.openselena.libreget.glass.overlay.OverlayHost
 import com.openselena.libreget.glass.theme.LibreGetTheme
 import kotlinx.coroutines.CoroutineScope
@@ -259,6 +262,8 @@ private class AppState(scene: Scene, val demo: Boolean) {
           stacks.getValue(Tab.Downloads).clear()
         } catch (e: MobileException.Failed) {
           sheet = Sheet.Composer(url, error = e.detail.message)
+        } catch (e: Exception) {
+          sheet = Sheet.Composer(url, error = e.message ?: "Failed sending to computer")
         }
       }
       return
@@ -273,6 +278,8 @@ private class AppState(scene: Scene, val demo: Boolean) {
         stacks.getValue(Tab.Downloads).clear()
       } catch (e: MobileException.Failed) {
         sheet = Sheet.Composer(url, error = e.detail.message)
+      } catch (e: Exception) {
+        sheet = Sheet.Composer(url, error = e.message ?: "Failed starting download")
       }
     }
   }
@@ -332,13 +339,13 @@ private fun Shell(s: AppState) {
   }
   val assetActions = remember(s) {
     if (s.demo) NoAssetActions else object : AssetActions {
-      override fun open(a: Asset) { scope.launch { AssetOps.open(context, a.id) } }
-      override fun share(a: Asset) { scope.launch { AssetOps.share(context, a.id) } }
-      override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a.id) } }
+      override fun open(a: Asset) { scope.launch { AssetOps.open(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
+      override fun share(a: Asset) { scope.launch { AssetOps.share(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
+      override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
       override fun delete(a: Asset) {
         scope.launch {
           LibreGetRuntime.deleteAsset(a.id)
-          // 在这条的详情页里删的：退回去
+          // Return to Library grid when deleted from detail screen.
           val st = s.stacks.getValue(s.tab)
           if ((st.lastOrNull() as? Screen.AssetDetail)?.asset?.id == a.id) st.removeLastOrNull()
         }
@@ -346,14 +353,15 @@ private fun Shell(s: AppState) {
       override fun transfer(a: Asset, remote: Boolean) {
         val m = (if (remote) s.macs.firstOrNull { it.id == a.device } else null) ?: s.realMac ?: run { s.sheet = Sheet.Computers; return }
         if (remote) {
-          // 文件名：标题本来就带扩展名（直链的标题是文件名）就不再加
           val ext = "." + a.fmt.lowercase()
           RemoteRuntime.saveToPhone(m.id, a.id, a.fileName.ifEmpty { if (a.title.lowercase().endsWith(ext)) a.title else a.title + ext })
-        }
-        else scope.launch {
-          // 手机上的素材发到电脑：发的是它的下载链接（电脑自己下一份），不传文件
+        } else scope.launch {
           val url = a.url.ifEmpty { return@launch }
-          runCatching { RemoteRuntime.send(m.id, uniffi.libreget_mobile.SendOptions(url = if (url.startsWith("http")) url else "https://$url", quality = null, format = null, audioOnly = a.kind == "audio", preset = null, title = a.title)) }
+          runCatching {
+            RemoteRuntime.send(m.id, uniffi.libreget_mobile.SendOptions(url = if (url.startsWith("http")) url else "https://$url", quality = null, format = null, audioOnly = a.kind == "audio", preset = null, title = a.title))
+          }.onFailure { err ->
+            LibreGetRuntime.postNotice("Couldn't send to computer", err.message ?: "Failed sending link")
+          }
         }
       }
       override fun cancelSave(a: Asset) {
@@ -368,9 +376,10 @@ private fun Shell(s: AppState) {
       selectedIndex = s.tab.ordinal,
       onSelect = { i ->
         val t = Tab.entries[i]
-        // 再点一下当前标签：退回这个标签的根页
+        // Tapping current tab pops back to root.
         if (t == s.tab) s.stacks.getValue(t).clear() else s.tab = t
       },
+      minimizeOnScroll = top == null,
       barVisible = barVisible,
       iconOnly = true,
       // 往下滚收起时，搜索在最右单独一个圆（iOS 的搜索标签就是这样）
@@ -510,15 +519,24 @@ private fun Shell(s: AppState) {
       val updateState by AppReleaseManager.update.collectAsState()
       val updateVisible by AppReleaseManager.promptVisible.collectAsState()
       val announcement by AppReleaseManager.announcement.collectAsState()
+      val ready by LibreGetRuntime.startupSettledFlow.collectAsState()
+      val runtimeNotice by LibreGetRuntime.notice.collectAsState()
       UpdateSheet(
         visible = updateVisible,
         state = updateState,
         onDismiss = { AppReleaseManager.dismissPrompt() },
       )
       AnnouncementSheet(
-        visible = announcement != null && !updateVisible,
+        visible = ready && announcement != null && !updateVisible,
         item = announcement,
         onDismiss = { AppReleaseManager.dismissAnnouncement(context, announcement?.id) },
+      )
+      GlassAlert(
+        isPresented = runtimeNotice != null && !updateVisible && announcement == null,
+        onDismiss = { LibreGetRuntime.clearNotice() },
+        title = runtimeNotice?.first.orEmpty(),
+        message = runtimeNotice?.second,
+        buttons = listOf(DialogAction(str(GlassR.string.glass_ok)) { LibreGetRuntime.clearNotice() }),
       )
     }
     if (BuildConfig.ENABLE_REMOTE_PAIRING || s.demo) {
@@ -614,7 +632,7 @@ private fun TabRoot(s: AppState, allPaused: Boolean) {
       onSubmit = { url, dest, fmt -> s.submit(url, dest, fmt, scope) },
       onTry = { url -> s.sheet = Sheet.Composer(url) },
       onPrefetch = { url -> if (!s.demo) LibreGetRuntime.prefetch(url) },
-      searchOnline = if (s.demo) null else ({ q, tok -> LibreGetRuntime.searchOnline(q, cancel = tok) }),
+      searchOnline = if (s.demo) null else ({ q, limit, tok -> LibreGetRuntime.searchOnline(q, maxResults = limit, cancel = tok) }),
       onPickOnline = { hit -> s.sheet = Sheet.Composer(hit.url) },
     )
     Tab.Downloads -> DownloadsScreen(
@@ -650,7 +668,7 @@ private fun TabRoot(s: AppState, allPaused: Boolean) {
       macAssets = s.macSections.flatMap { it.assets },
       demo = s.demo,
       searchPhone = if (s.demo) null else ({ q -> LibreGetRuntime.library(null, q, 50, 0).items.map { it.toAsset() } }),
-      searchOnline = if (s.demo) null else ({ q, tok -> LibreGetRuntime.searchOnline(q, cancel = tok) }),
+      searchOnline = if (s.demo) null else ({ q, limit, tok -> LibreGetRuntime.searchOnline(q, maxResults = limit, cancel = tok) }),
       onOpenJob = { s.sheet = Sheet.JobDetail(it) },
       onOpenAsset = { a, remote -> s.push(Screen.AssetDetail(a, remote, device = a.device)) },
       onPickOnline = { hit -> s.sheet = Sheet.Composer(hit.url) },

@@ -10,7 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import com.openselena.libreget.app.ui.parts.str
 import androidx.compose.foundation.background
+import android.content.Intent
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -24,6 +26,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -249,14 +252,39 @@ private fun RowScope.ActionTile(label: String, sf: String, danger: Boolean = fal
 @Composable
 private fun RemoteActions(asset: Asset, saving: Float?, saved: Boolean, modifier: Modifier = Modifier) {
   val act = LocalAssetActions.current
+  val context = LocalContext.current
+  val shareUrl = asset.url.trim().let { raw ->
+    when {
+      raw.isEmpty() -> ""
+      raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
+      else -> "https://$raw"
+    }
+  }
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     when {
-      // 存到手机：从电脑下载（RemoteHub.saveToPhone，断点续传），下完存进相册 / 音乐
-      saved -> SecondaryButton(str(R.string.asset_saved_phone), onClick = {}, sf = Sym.checkmarkCircle, modifier = Modifier.fillMaxWidth())
+      saved -> SecondaryButton(str(R.string.asset_saved_phone), onClick = { act.open(asset) }, sf = Sym.checkmarkCircle, modifier = Modifier.fillMaxWidth())
       saving == null -> PrimaryButton(str(R.string.ctx_save_phone), onClick = { act.transfer(asset, true) }, sf = Sym.squareAndArrowDown, modifier = Modifier.fillMaxWidth())
       else -> SavingProgress(saving, onCancel = { act.cancelSave(asset) })
     }
-    SecondaryButton(str(R.string.asset_share_link), onClick = {}, sf = Sym.link, modifier = Modifier.fillMaxWidth())
+    if (shareUrl.isNotEmpty()) {
+      SecondaryButton(
+        str(R.string.asset_share_link),
+        onClick = {
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, asset.title)
+            putExtra(Intent.EXTRA_TEXT, shareUrl)
+          }
+          runCatching {
+            context.startActivity(Intent.createChooser(intent, context.getString(R.string.asset_share_link)))
+          }.onFailure {
+            Toast.makeText(context, context.getString(R.string.asset_open_failed_toast), Toast.LENGTH_SHORT).show()
+          }
+        },
+        sf = Sym.link,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
   }
 }
 
@@ -333,14 +361,6 @@ private fun Tags(tags: List<String>) {
         Box(Modifier.clip(CircleShape).background(Palette.select).padding(horizontal = 12.dp, vertical = 6.dp)) {
           Text(t, style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink2)
         }
-      }
-      Row(
-        Modifier.clip(CircleShape).padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Icon(Sym.plus, size = 14.dp, tint = Palette.ink3)
-        Text(str(R.string.asset_tags), style = LibreGetType.footnote, color = Palette.ink3)
       }
     }
   }
