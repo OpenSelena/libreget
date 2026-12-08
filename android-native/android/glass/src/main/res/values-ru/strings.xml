@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">Назад</string>
+  <string name="glass_close">Закрыть</string>
+  <string name="glass_cancel">Отмена</string>
+  <string name="glass_done">Готово</string>
+  <string name="glass_ok">ОК</string>
+  <string name="glass_resize">Изменить размер</string>
+  <string name="glass_tab_badge">%1$s, %2$d непрочитанных</string>
+</resources>

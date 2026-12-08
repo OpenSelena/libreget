@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">ກັບຄືນ</string>
+  <string name="glass_close">ປິດ</string>
+  <string name="glass_cancel">ຍົກເລີກ</string>
+  <string name="glass_done">ສຳເລັດ</string>
+  <string name="glass_ok">ຕົກລົງ</string>
+  <string name="glass_resize">ປັບຂະໜາດ</string>
+  <string name="glass_tab_badge">%1$s, %2$d ຍັງບໍ່ໄດ້ອ່ານ</string>
+</resources>

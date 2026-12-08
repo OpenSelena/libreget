@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">返回</string>
+  <string name="glass_close">關閉</string>
+  <string name="glass_cancel">取消</string>
+  <string name="glass_done">完成</string>
+  <string name="glass_ok">好</string>
+  <string name="glass_resize">調整大小</string>
+  <string name="glass_tab_badge">%1$s，%2$d 則未讀</string>
+</resources>

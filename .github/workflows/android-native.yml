@@ -1,0 +1,302 @@
+name: Android Native CI
+
+on:
+  push:
+    branches: [feat/android-native, dev]
+  pull_request:
+    branches: [feat/android-native, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: android-native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-gate:
+    name: Rust Gate (Format & Workspace Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust 1.97.0
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+
+      - name: Rust cache (android-native)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ./android-native
+          key: android-native-rust-gate
+
+      - name: Rust format check (libreget-nami & android-native)
+        working-directory: android-native
+        run: |
+          cargo fmt --manifest-path ../crates/libreget-nami/Cargo.toml -- --check
+          cargo fmt --all -- --check
+
+      - name: Workspace host unit tests (libreget-nami & android-native)
+        working-directory: android-native
+        run: |
+          cargo test --manifest-path ../crates/libreget-nami/Cargo.toml --lib
+          cargo test --workspace --lib
+
+  android-build:
+    name: Android Engine, Rust UniFFI & Release APKs
+    needs: rust-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native engine build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            nasm \
+            meson \
+            pkg-config \
+            zip \
+            unzip \
+            rsync \
+            curl \
+            gnupg \
+            python3-venv \
+            cmake \
+            autoconf \
+            automake \
+            libtool
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK & NDK 28.2.13676358
+        shell: bash
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;28.2.13676358"
+          NDK_DIR="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ ! -d "$NDK_DIR" ]; then
+            echo "Android NDK 28.2.13676358 not found under $ANDROID_HOME/ndk"
+            exit 1
+          fi
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install Rust 1.97.0 (host & Android targets)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master
+        with:
+          toolchain: 1.97.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Rust cache (android-native)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ./android-native
+          key: android-native-build
+
+      - name: Cache cargo-ndk binary
+        id: cargo-ndk-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-1
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Cache Android native engine artifacts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            android-native/target/android-engine/dl
+            android-native/target/android-engine/build
+            android-native/target/android-engine/stage
+          key: android-engine-${{ runner.os }}-${{ hashFiles('android-native/scripts/android-engine/**') }}
+
+      - name: Build Android :engine (Python, QuickJS, gallery-dl, yt-dlp, FFmpeg)
+        working-directory: android-native
+        run: bash scripts/android-engine/build.sh
+
+      - name: Build Rust UniFFI libraries & Kotlin bindings
+        working-directory: android-native
+        env:
+          RUST_BACKTRACE: "1"
+        run: bash scripts/build-rust-android.sh
+
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.event_name != 'push' }}
+
+      - name: Run unit tests, Debug APKs & :engine androidTest APK
+        working-directory: android-native/android
+        run: |
+          chmod +x gradlew
+          bash ../../.github/gradle/run-gradle.sh ./gradlew testDebugUnitTest assembleDebug :engine:assembleDebugAndroidTest --no-daemon
+
+      - name: Build & verify signed Release APKs
+        working-directory: android-native/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-signing.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            export ANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
+            export ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+            export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            keytool -genkeypair -noprompt -v \
+              -keystore "$KEYSTORE_FILE" \
+              -alias libreget-ci \
+              -keyalg RSA -keysize 2048 -validity 1 \
+              -storepass ci-ephemeral-pass -keypass ci-ephemeral-pass \
+              -dname "CN=LibreGet CI, OU=Mobile, O=OpenSelena, L=Internet, S=NA, C=US" >/dev/null 2>&1
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            export ANDROID_KEYSTORE_PASSWORD="ci-ephemeral-pass"
+            export ANDROID_KEY_ALIAS="libreget-ci"
+            export ANDROID_KEY_PASSWORD="ci-ephemeral-pass"
+          fi
+
+          bash ../../.github/gradle/run-gradle.sh ./gradlew assembleRelease --no-daemon
+
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)"
+          RELEASE_APKS=(app/build/outputs/apk/release/*.apk)
+          if [ "${#RELEASE_APKS[@]}" -eq 0 ] || [ ! -f "${RELEASE_APKS[0]}" ]; then
+            echo "Release APKs not found under app/build/outputs/apk/release"
+            exit 1
+          fi
+
+          for apk in "${RELEASE_APKS[@]}"; do
+            echo "Verifying $apk ($(stat -c%s "$apk") bytes)"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk"
+            unzip -l "$apk" | grep -q "liblibreget_mobile\.so"
+            unzip -l "$apk" | grep -q "libytdlp\.so"
+            unzip -l "$apk" | grep -q "libffmpeg\.so"
+            unzip -l "$apk" | grep -q "assets/libreget-engine/engine\.zip"
+            unzip -l "$apk" | grep -q "assets/libreget-engine/engine\.json"
+
+            DEX_TMP="${RUNNER_TEMP}/apk_check"
+            rm -rf "$DEX_TMP"
+            mkdir -p "$DEX_TMP"
+            unzip -q "$apk" "classes*.dex" -d "$DEX_TMP"
+            "$BUILD_TOOLS_DIR/dexdump" "$DEX_TMP"/classes*.dex > "$DEX_TMP/dex.txt"
+            grep -q "Lcom/openselena/libreget/app/MainActivity;" "$DEX_TMP/dex.txt"
+            grep -q "Lcom/openselena/libreget/app/auth/AuthWebViewActivity;" "$DEX_TMP/dex.txt"
+            grep -q "Lcom/openselena/libreget/app/core/DownloadService;" "$DEX_TMP/dex.txt"
+            grep -q "Luniffi/libreget_mobile/MobileCore;" "$DEX_TMP/dex.txt"
+            "$BUILD_TOOLS_DIR/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > "$DEX_TMP/manifest.txt"
+            grep -q "com.openselena.libreget.app.core.DownloadService" "$DEX_TMP/manifest.txt"
+            grep -q "com.openselena.libreget.app.auth.AuthWebViewIncognitoActivity" "$DEX_TMP/manifest.txt"
+            rm -rf "$DEX_TMP"
+          done
+
+          ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*arm64-v8a*.apk' | head -n 1)"
+          if [ -n "$ARM64_APK" ]; then
+            python3 -I ../scripts/android-engine/size-report.py "$ARM64_APK" arm64-v8a
+          fi
+          rm -f "$KEYSTORE_FILE"
+
+      - name: Upload Debug APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libreget-android-debug-apks
+          path: android-native/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Signed Release APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libreget-android-release-apks
+          path: android-native/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload :engine Instrumentation Test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libreget-engine-android-test-apk
+          path: android-native/android/engine/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+
+  android-emulator-test:
+    name: Emulator Verification (API 35 x86_64)
+    needs: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Enable KVM and install emulator runtime libraries
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 666 /dev/kvm || true
+          fi
+          ls -la /dev/kvm || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpulse0 \
+            libnss3 \
+            libnspr4 \
+            libasound2t64 \
+            libxcomposite1 \
+            libxcursor1 \
+            libxdamage1 \
+            libxfixes3 \
+            libxi6 \
+            libxrandr2 \
+            libxtst6 \
+            libgl1 \
+            libglu1-mesa \
+            libfontconfig1
+
+      - name: Download :engine androidTest APK
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: libreget-engine-android-test-apk
+          path: test-apks
+
+      - name: Run offline engine & FFI smoke tests on API 35 emulator
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          pre-emulator-launch-script: LD_LIBRARY_PATH="${ANDROID_HOME}/emulator/lib64:${ANDROID_HOME}/emulator/lib64/qt/lib:${LD_LIBRARY_PATH:-}" ldd "${ANDROID_HOME}/emulator/qemu/linux-x86_64/qemu-system-x86_64" | grep "not found" || true
+          script: |
+            adb install -r -t "$(find test-apks -name '*.apk' | head -n 1)"
+            bash -euo pipefail -c 'OUT="$(adb shell am instrument -w -e class com.openselena.libreget.engine.EngineDownloadTest#a_programs,com.openselena.libreget.engine.EngineDownloadTest#a1_gallery_dl_and_bindings com.openselena.libreget.engine.test/androidx.test.runner.AndroidJUnitRunner)"; printf "%s\n" "$OUT"; if printf "%s\n" "$OUT" | grep -q "FAILURES"; then exit 1; fi; printf "%s\n" "$OUT" | grep -q "OK ("'

@@ -1677,4 +1677,15 @@ mod tests {
         assert!(stream_info["port"].as_u64().unwrap_or(0) > 0);
         assert!(!stream_info["token"].as_str().unwrap_or("").is_empty());
     }
+
+    #[test]
+    fn invocation_error_from_io_does_not_stack_overflow() {
+        let err = grammers_mtsender::InvocationError::from(std::io::Error::from_raw_os_error(103));
+        assert!(matches!(err, grammers_mtsender::InvocationError::Io(_)));
+        let read_err = grammers_mtsender::ReadError::Io(std::io::Error::from_raw_os_error(104));
+        assert!(matches!(
+            grammers_mtsender::InvocationError::from(read_err),
+            grammers_mtsender::InvocationError::Io(_)
+        ));
+    }
 }

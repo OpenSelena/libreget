@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">Πίσω</string>
+  <string name="glass_close">Κλείσιμο</string>
+  <string name="glass_cancel">Ακύρωση</string>
+  <string name="glass_done">Τέλος</string>
+  <string name="glass_ok">Εντάξει</string>
+  <string name="glass_resize">Αλλαγή μεγέθους</string>
+  <string name="glass_tab_badge">%1$s, %2$d μη αναγνωσμένα</string>
+</resources>

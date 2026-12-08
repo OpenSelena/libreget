@@ -136,4 +136,5 @@ strip = true
 
 [patch.crates-io]
 grammers-session = { path = "plugins/grammers-session" }
+grammers-mtsender = { path = "../android-native/crates/grammers-mtsender" }
 

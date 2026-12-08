@@ -1,0 +1,35 @@
+def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+def mirrorName = "GoogleMavenCentralMirror"
+
+def redirectMavenCentral = { repos ->
+    repos.withType(MavenArtifactRepository).configureEach { repo ->
+        def urlStr = repo.url?.toString()
+        if (urlStr != null && (
+            urlStr.startsWith("https://repo.maven.apache.org/maven2") ||
+            urlStr.startsWith("https://repo1.maven.org/maven2") ||
+            urlStr.startsWith("http://repo.maven.apache.org/maven2") ||
+            urlStr.startsWith("http://repo1.maven.org/maven2")
+        )) {
+            repo.setUrl(mirrorUrl)
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories {
+            maven {
+                name = mirrorName
+                url = mirrorUrl
+            }
+            gradlePluginPortal()
+            google()
+        }
+    }
+    redirectMavenCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.allprojects { project ->
+    redirectMavenCentral(project.buildscript.repositories)
+    redirectMavenCentral(project.repositories)
+}

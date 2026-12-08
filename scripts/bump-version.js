@@ -154,8 +154,17 @@ if (fs.existsSync(aboutProjectPath)) {
 
 
 // Update security policy supported versions
-const [maj, min] = version.split(".");
+const [maj, min, patRaw] = version.split("-")[0].split(".");
 const minorVer = `${maj}.${min}`;
+const androidVersionCode = Number(maj) * 10000 + Number(min) * 100 + Number(patRaw);
+const androidGradlePath = path.join(root, "android-native", "android", "app", "build.gradle.kts");
+if (fs.existsSync(androidGradlePath)) {
+  writeText(androidGradlePath, (content) =>
+    content
+      .replace(/(\bversionCode\s*=\s*)\d+/, `$1${androidVersionCode}`)
+      .replace(/(\bversionName\s*=\s*")[^"]+(")/, `$1${version}$2`)
+  );
+}
 const securityFiles = [path.join(root, "SECURITY.md"), path.join(root, ".github", "SECURITY.md")];
 for (const secFile of securityFiles) {
   if (fs.existsSync(secFile)) {

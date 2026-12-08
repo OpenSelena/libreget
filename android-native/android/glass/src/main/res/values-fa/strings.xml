@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">بازگشت</string>
+  <string name="glass_close">بستن</string>
+  <string name="glass_cancel">لغو</string>
+  <string name="glass_done">انجام شد</string>
+  <string name="glass_ok">تأیید</string>
+  <string name="glass_resize">تغییر اندازه</string>
+  <string name="glass_tab_badge">%1$s، %2$d خوانده‌نشده</string>
+</resources>

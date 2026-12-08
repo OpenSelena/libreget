@@ -413,3 +413,180 @@ jobs:
           gh release upload "$TAG" latest.json --repo "$REPO" --clobber
 
           rm -rf "$TMPDIR"
+
+  publish-android:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Verify Android release signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, or ANDROID_KEY_ALIAS release signing secret." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native engine build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            nasm \
+            meson \
+            pkg-config \
+            zip \
+            unzip \
+            rsync \
+            curl \
+            gnupg \
+            python3-venv \
+            cmake \
+            autoconf \
+            automake \
+            libtool
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK & NDK 28.2.13676358
+        shell: bash
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;28.2.13676358"
+          NDK_DIR="$ANDROID_HOME/ndk/28.2.13676358"
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install Rust 1.97.0 (Android targets)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master
+        with:
+          toolchain: 1.97.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Rust cache (android-native)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ./android-native
+          key: android-native-build
+
+      - name: Cache cargo-ndk binary
+        id: cargo-ndk-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-1
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Cache Android native engine artifacts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            android-native/target/android-engine/dl
+            android-native/target/android-engine/build
+            android-native/target/android-engine/stage
+          key: android-engine-${{ runner.os }}-${{ hashFiles('android-native/scripts/android-engine/**') }}
+
+      - name: Build Android :engine
+        working-directory: android-native
+        run: bash scripts/android-engine/build.sh
+
+      - name: Build Rust UniFFI libraries & Kotlin bindings
+        working-directory: android-native
+        env:
+          RUST_BACKTRACE: "1"
+        run: bash scripts/build-rust-android.sh
+
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: false
+
+      - name: Build, sign & upload Release APKs + android-latest.json
+        working-directory: android-native/android
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+          BASE_VER="${VERSION%%-*}"
+          IFS=. read -r MAJ MIN PAT <<< "$BASE_VER"
+          VERSION_CODE=$((10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT))
+          REPO="${GITHUB_REPOSITORY}"
+          PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-signing.jks"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          export ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+          export ANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
+          export ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+          export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+
+          chmod +x gradlew
+          bash ../../.github/gradle/run-gradle.sh ./gradlew assembleRelease --no-daemon
+
+          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)"
+          OUT_DIR="${RUNNER_TEMP}/android-release"
+          mkdir -p "$OUT_DIR"
+
+          JSON=$(jq -n \
+            --arg v "$VERSION" \
+            --argjson vc "$VERSION_CODE" \
+            --arg d "$PUB_DATE" \
+            '{version: $v, versionCode: $vc, notes: "", pub_date: $d, platforms: {}}')
+
+          for abi in arm64-v8a x86_64; do
+            SRC_APK="$(find app/build/outputs/apk/release -maxdepth 1 -name "*${abi}*.apk" | head -n 1)"
+            if [ -z "$SRC_APK" ] || [ ! -f "$SRC_APK" ]; then
+              echo "Missing release APK for ABI: $abi" >&2
+              exit 1
+            fi
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SRC_APK"
+            ASSET_NAME="LibreGet_${VERSION}_android-${abi}.apk"
+            DEST_APK="${OUT_DIR}/${ASSET_NAME}"
+            cp "$SRC_APK" "$DEST_APK"
+            SHA256="$(sha256sum "$DEST_APK" | awk '{print $1}')"
+            URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET_NAME}"
+            gh release upload "$TAG" "$DEST_APK" --repo "$REPO" --clobber
+            JSON=$(echo "$JSON" | jq \
+              --arg abi "$abi" \
+              --arg url "$URL" \
+              --arg sha "$SHA256" \
+              '.platforms[$abi] = {url: $url, sha256: $sha}')
+          done
+
+          echo "$JSON" > "${OUT_DIR}/android-latest.json"
+          cat "${OUT_DIR}/android-latest.json"
+          gh release upload "$TAG" "${OUT_DIR}/android-latest.json" --repo "$REPO" --clobber

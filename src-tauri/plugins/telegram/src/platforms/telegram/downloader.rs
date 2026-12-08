@@ -75,8 +75,7 @@ impl PlatformDownloader for TelegramDownloader {
             .clone();
         drop(guard);
 
-        let peer = if username.starts_with("c/") {
-            let id_str = username.strip_prefix("c/").unwrap();
+        let peer = if let Some(id_str) = username.strip_prefix("c/") {
             let channel_id: i64 = id_str
                 .parse()
                 .map_err(|_| anyhow::anyhow!("Invalid channel ID"))?;
@@ -196,8 +195,7 @@ impl PlatformDownloader for TelegramDownloader {
             .clone();
         drop(guard);
 
-        let peer = if username.starts_with("c/") {
-            let id_str = username.strip_prefix("c/").unwrap();
+        let peer = if let Some(id_str) = username.strip_prefix("c/") {
             let channel_id: i64 = id_str.parse()?;
             use grammers_client::session::defs::{PeerAuth, PeerId, PeerRef};
             let peer_ref = PeerRef {

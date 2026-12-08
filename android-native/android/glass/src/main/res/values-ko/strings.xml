@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">뒤로</string>
+  <string name="glass_close">닫기</string>
+  <string name="glass_cancel">취소</string>
+  <string name="glass_done">완료</string>
+  <string name="glass_ok">확인</string>
+  <string name="glass_resize">크기 조정</string>
+  <string name="glass_tab_badge">%1$s, 읽지 않음 %2$d개</string>
+</resources>

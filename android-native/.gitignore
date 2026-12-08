@@ -1,0 +1,14 @@
+# Rust（target/desktop-sidecars、target/mobile、target/android-engine、target/release）
+target/
+
+# Android Gradle 产物与本地配置
+android/.gradle/
+android/build/
+android/*/build/
+android/.cxx/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+
+.DS_Store

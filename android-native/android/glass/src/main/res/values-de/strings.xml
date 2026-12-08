@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">Zurück</string>
+  <string name="glass_close">Schließen</string>
+  <string name="glass_cancel">Abbrechen</string>
+  <string name="glass_done">Fertig</string>
+  <string name="glass_ok">OK</string>
+  <string name="glass_resize">Größe ändern</string>
+  <string name="glass_tab_badge">%1$s, %2$d ungelesen</string>
+</resources>

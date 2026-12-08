@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="glass_back">戻る</string>
+  <string name="glass_close">閉じる</string>
+  <string name="glass_cancel">キャンセル</string>
+  <string name="glass_done">完了</string>
+  <string name="glass_ok">OK</string>
+  <string name="glass_resize">サイズ変更</string>
+  <string name="glass_tab_badge">%1$s、未読 %2$d 件</string>
+</resources>
