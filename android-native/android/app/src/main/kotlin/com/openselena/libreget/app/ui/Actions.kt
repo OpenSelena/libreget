@@ -220,7 +220,7 @@ object AssetOps {
         return buildIntent(action, uri!!, mime, a.title)
       }
     }
-    val localPath = fallbackPath?.takeIf { it.isNotBlank() }
+    val localPath = fallbackPath?.takeIf { it.isNotBlank() } ?: a?.path?.takeIf { it.isNotBlank() }
     val localUri = localPath?.let { MediaSaver.uriForFile(it) }
     if (localPath != null && localUri != null) {
       val kind = a?.kind ?: "video"
@@ -230,36 +230,45 @@ object AssetOps {
     return null
   }
 
-  suspend fun open(context: Context, id: Long, fallbackPath: String? = null) {
-    val i = intentFor(context, id, Intent.ACTION_VIEW, fallbackPath)
+  private fun intentForSavedRemote(a: com.openselena.libreget.app.model.Asset, action: String): Intent? {
+    val dev = a.device ?: return null
+    val raw = MediaSaver.remoteSaved(dev, a.id) ?: return null
+    val uri = if (raw.scheme == "file") raw.path?.let(MediaSaver::uriForFile) ?: return null else raw
+    val mime = MediaSaver.mediaStoreMimeOf(a.fileName.ifEmpty { raw.lastPathSegment.orEmpty() }, a.kind)
+    return buildIntent(action, uri, mime, a.title)
+  }
+
+  private suspend fun launch(context: Context, i: Intent?, chooserTitle: String?, failLabel: String) {
     if (i == null) {
       toast(context, context.getString(R.string.asset_missing_toast))
       return
     }
     withContext(Dispatchers.Main) {
       runCatching {
-        context.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(i, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       }.onFailure {
-        Log.w("LibreGet", "Failed opening asset $id", it)
+        Log.w("LibreGet", failLabel, it)
         Toast.makeText(context, context.getString(R.string.asset_open_failed_toast), Toast.LENGTH_SHORT).show()
       }
     }
   }
 
+  suspend fun open(context: Context, asset: com.openselena.libreget.app.model.Asset) {
+    val i = if (asset.device != null) intentForSavedRemote(asset, Intent.ACTION_VIEW) else intentFor(context, asset.id, Intent.ACTION_VIEW)
+    launch(context, i, null, "Failed opening asset ${asset.id}")
+  }
+
+  suspend fun share(context: Context, asset: com.openselena.libreget.app.model.Asset) {
+    val i = if (asset.device != null) intentForSavedRemote(asset, Intent.ACTION_SEND) else intentFor(context, asset.id, Intent.ACTION_SEND)
+    launch(context, i, context.getString(R.string.ctx_share), "Failed sharing asset ${asset.id}")
+  }
+
+  suspend fun open(context: Context, id: Long, fallbackPath: String? = null) {
+    launch(context, intentFor(context, id, Intent.ACTION_VIEW, fallbackPath), null, "Failed opening asset $id")
+  }
+
   suspend fun share(context: Context, id: Long, fallbackPath: String? = null) {
-    val i = intentFor(context, id, Intent.ACTION_SEND, fallbackPath)
-    if (i == null) {
-      toast(context, context.getString(R.string.asset_missing_toast))
-      return
-    }
-    withContext(Dispatchers.Main) {
-      runCatching {
-        context.startActivity(Intent.createChooser(i, context.getString(R.string.ctx_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-      }.onFailure {
-        Log.w("LibreGet", "Failed sharing asset $id", it)
-        Toast.makeText(context, context.getString(R.string.asset_open_failed_toast), Toast.LENGTH_SHORT).show()
-      }
-    }
+    launch(context, intentFor(context, id, Intent.ACTION_SEND, fallbackPath), context.getString(R.string.ctx_share), "Failed sharing asset $id")
   }
 }
 

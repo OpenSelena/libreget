@@ -339,9 +339,9 @@ private fun Shell(s: AppState) {
   }
   val assetActions = remember(s) {
     if (s.demo) NoAssetActions else object : AssetActions {
-      override fun open(a: Asset) { scope.launch { AssetOps.open(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
-      override fun share(a: Asset) { scope.launch { AssetOps.share(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
-      override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a.id, a.src.takeIf { !a.remote && it.isNotBlank() }) } }
+      override fun open(a: Asset) { scope.launch { AssetOps.open(context, a) } }
+      override fun share(a: Asset) { scope.launch { AssetOps.share(context, a) } }
+      override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a) } }
       override fun delete(a: Asset) {
         scope.launch {
           LibreGetRuntime.deleteAsset(a.id)

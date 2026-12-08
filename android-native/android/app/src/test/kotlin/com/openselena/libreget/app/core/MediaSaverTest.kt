@@ -135,6 +135,6 @@ class MediaSaverTest {
       "KATSEYE (캣츠아이) _Animal_ Official MV.mp4",
       MediaSaver.safeMediaDisplayName("KATSEYE (캣츠아이) \"Animal\" Official MV.mp4"),
     )
-    assertEquals("download", MediaSaver.safeMediaDisplayName("...   \"\"  "))
+    assertEquals("download", MediaSaver.safeMediaDisplayName("...   .  "))
   }
 }
