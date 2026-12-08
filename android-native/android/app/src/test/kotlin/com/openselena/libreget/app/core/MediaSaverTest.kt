@@ -105,7 +105,7 @@ class MediaSaverTest {
       ),
     )
     assertEquals(
-      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.VerifyOutcome.Unreadable,
       MediaSaver.classifyAssetVerification(
         hasUri = false,
         uriCheck = null,
@@ -114,6 +114,18 @@ class MediaSaverTest {
         fileStorageMounted = true,
         legacyPathExists = false,
         ageMs = 20_000L,
+      ),
+    )
+    assertEquals(
+      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.classifyAssetVerification(
+        hasUri = false,
+        uriCheck = null,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+        legacyPathExists = false,
+        ageMs = 130_000L,
       ),
     )
   }
@@ -127,6 +139,7 @@ class MediaSaverTest {
     assertEquals("video/mp4", MediaSaver.mediaStoreMimeOf("noext", "video"))
     assertEquals("audio/mpeg", MediaSaver.mediaStoreMimeOf("noext", "audio"))
     assertEquals("image/jpeg", MediaSaver.mediaStoreMimeOf("noext", "image"))
+    assertEquals("video/mp4", MediaSaver.mediaStoreMimeOf("clip.unknownext", "video"))
   }
 
   @Test

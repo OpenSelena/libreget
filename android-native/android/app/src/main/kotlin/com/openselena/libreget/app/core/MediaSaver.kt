@@ -147,8 +147,9 @@ object MediaSaver {
 
   fun mimeOf(name: String, kind: String): String {
     val ext = name.substringAfterLast('.', "").lowercase()
+    if (ext.isEmpty()) return fallbackMimeForKind(kind)
     return explicitMimeForExt(ext)
-      ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+      ?: runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }.getOrNull()
       ?: fallbackMimeForKind(kind)
   }
 
