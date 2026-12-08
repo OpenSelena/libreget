@@ -70,7 +70,7 @@ resvg = "0.44"
 # Tags de audio (ID3/Vorbis/MP4) em Rust puro, sem binario externo.
 lofty = "0.25"
 # HTML -> Markdown para exportar posts (Substack/Medium), mesmo padrao do pdf-to-markdown.
-htmd = "0.5"
+htmd = "0.6"
 # Planilha .xlsx para a extracao de tabelas de PDF (o CSV nao depende disso).
 rust_xlsxwriter = "0.99"
 # ONNX Runtime: "load-dynamic" NAO linka nada no build; a lib nativa e um
