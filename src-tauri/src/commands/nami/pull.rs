@@ -4,7 +4,7 @@
 use super::dispatcher::{self, DownloadResult};
 use super::{
     libreget_nami_dir, nami_load_app_settings, nami_load_profiles, update_profile_last_pulled,
-    Profile,
+    NamiDownloadOptions, Profile,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,7 @@ pub async fn pull_single_creator(
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
     download_id: Option<String>,
+    options: Option<NamiDownloadOptions>,
 ) -> Result<PullResult, String> {
     let settings = nami_load_app_settings()?;
     let output_dir = settings.output_directory.ok_or_else(|| {
@@ -69,7 +70,7 @@ pub async fn pull_single_creator(
     let app_dir = libreget_nami_dir()?;
     let username = dispatcher::extract_username_generic(&profile_url);
 
-    let dl_result = dispatcher::execute_download_workflow(
+    let dl_result = dispatcher::execute_download_workflow_with_options(
         app.clone(),
         profile_url.clone(),
         output_dir,
@@ -79,6 +80,7 @@ pub async fn pull_single_creator(
         app_dir,
         Some(true), // skip replies
         Some(threshold),
+        options.unwrap_or_default(),
     )
     .await?;
 
@@ -103,6 +105,7 @@ pub async fn pull_all_creators(
     platform: Option<String>,
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
+    options: Option<NamiDownloadOptions>,
 ) -> Result<PullBatchSummary, String> {
     let target_platforms = if let Some(p) = platform {
         vec![p]
@@ -149,6 +152,7 @@ pub async fn pull_all_creators(
             content_type.clone(),
             early_exit_threshold,
             None,
+            options.clone(),
         )
         .await
         {

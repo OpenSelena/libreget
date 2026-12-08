@@ -1,4 +1,4 @@
-import { runGalleryDlDownload, type DownloadResult } from '$lib/api/nami';
+import { runGalleryDlDownload, type DownloadResult, type NamiDownloadOptions } from '$lib/api/nami';
 import type { ParsedProfile } from '$lib/utils/nami_parser';
 
 export interface MultiTierOptions {
@@ -8,13 +8,14 @@ export interface MultiTierOptions {
   contentType: string;
   downloadId: string;
   skipReplies?: boolean;
+  downloadOptions?: NamiDownloadOptions | null;
   onProgress?: (statusText: string, count: number) => void;
   nativeRunner?: (profile: ParsedProfile) => Promise<{ count: number; success: boolean }>;
   gdlRunner?: () => Promise<DownloadResult>;
 }
 
 export async function dispatchMultiTierDownload(options: MultiTierOptions): Promise<DownloadResult> {
-  const { profile, cleanOutputDir, cookiesFile, contentType, downloadId, skipReplies, onProgress } = options;
+  const { profile, cleanOutputDir, cookiesFile, contentType, downloadId, skipReplies, downloadOptions, onProgress } = options;
 
   if (profile.platform && profile.platform !== 'unknown') {
     try {
@@ -45,6 +46,7 @@ export async function dispatchMultiTierDownload(options: MultiTierOptions): Prom
     cookiesFile,
     contentType,
     downloadId,
-    skipReplies
+    skipReplies,
+    downloadOptions
   );
 }

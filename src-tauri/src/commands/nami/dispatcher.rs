@@ -4,10 +4,17 @@
 use super::args::{
     build_gallery_dl_args, build_yt_dlp_args, GalleryDlArgsOptions, YtDlpArgsOptions,
 };
-use super::cookies::{find_candidate_cookie, resolve_active_cookies, SafeCookieSandbox};
+use super::cookies::{resolve_active_cookies, SafeCookieSandbox};
 use super::fetcher::{ensure_latest_gallery_dl, resolve_gallery_dl, resolve_yt_dlp};
+use super::NamiDownloadOptions;
+use libreget_nami::downloader::{run_tier1, Tier1Hooks};
+use libreget_nami::filters::{parse_date_boundary, Boundary};
+use libreget_nami::{
+    MediaItem as Tier1MediaItem, ParsedProfile as Tier1Profile, Platform as Tier1Platform,
+    SubDir as Tier1SubDir, Tier1RunRequest,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,6 +24,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DownloadResult {
@@ -38,6 +46,7 @@ pub struct DownloadProgress {
 struct RunningDownload {
     pid: Option<u32>,
     cancelled: Arc<AtomicBool>,
+    cancel_token: CancellationToken,
 }
 
 static RUNNING_DOWNLOADS: LazyLock<Mutex<HashMap<String, RunningDownload>>> =
@@ -50,6 +59,7 @@ fn get_running_downloads() -> std::sync::MutexGuard<'static, HashMap<String, Run
 pub struct DownloadRegistration {
     pub id: String,
     pub cancelled: Arc<AtomicBool>,
+    pub cancel_token: CancellationToken,
 }
 
 impl DownloadRegistration {
@@ -59,16 +69,19 @@ impl DownloadRegistration {
             return Err("A download with this ID is already registered".to_string());
         }
         let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_token = CancellationToken::new();
         map.insert(
             id.to_string(),
             RunningDownload {
                 pid: None,
                 cancelled: cancelled.clone(),
+                cancel_token: cancel_token.clone(),
             },
         );
         Ok(Self {
             id: id.to_string(),
             cancelled,
+            cancel_token,
         })
     }
 
@@ -120,6 +133,7 @@ pub fn cancel_running_download(download_id: &str) -> Result<String, String> {
             .get_mut(download_id)
             .ok_or("No running download found for that ID")?;
         rd.cancelled.store(true, Ordering::SeqCst);
+        rd.cancel_token.cancel();
         rd.pid
     };
     if let Some(pid) = pid {
@@ -129,7 +143,20 @@ pub fn cancel_running_download(download_id: &str) -> Result<String, String> {
 }
 
 pub fn detect_platform_name(url: &str) -> &'static str {
-    let low = url.to_lowercase();
+    let trimmed = url.trim();
+    if !trimmed.contains("://") && !trimmed.contains('/') {
+        if let Some((prefix, _)) = trimmed.split_once(':') {
+            match prefix.trim().to_ascii_lowercase().as_str() {
+                "ig" | "instagram" => return "Instagram",
+                "tt" | "tiktok" => return "TikTok",
+                "fb" | "facebook" => return "Facebook",
+                "x" | "twitter" => return "X",
+                _ => {}
+            }
+        }
+    }
+
+    let low = trimmed.to_lowercase();
     let host = if let Some(after_scheme) = low.split("://").nth(1) {
         after_scheme.split('/').next().unwrap_or("")
     } else {
@@ -141,7 +168,11 @@ pub fn detect_platform_name(url: &str) -> &'static str {
         "Instagram"
     } else if host == "tiktok.com" || host.ends_with(".tiktok.com") {
         "TikTok"
-    } else if host == "facebook.com" || host.ends_with(".facebook.com") {
+    } else if host == "facebook.com"
+        || host.ends_with(".facebook.com")
+        || host == "fb.com"
+        || host == "fb.watch"
+    {
         "Facebook"
     } else if host == "x.com"
         || host.ends_with(".x.com")
@@ -187,16 +218,28 @@ pub fn sanitize_path_component(input: &str) -> String {
     trimmed.chars().take(120).collect()
 }
 
-pub fn sync_cross_engine_archives(dest_dir: &Path) {
+pub fn sync_cross_engine_archives(dest_dir: &Path, platform: &str) {
     let ytdlp_path = dest_dir.join(super::args::YTDLP_ARCHIVE);
     let text_path = dest_dir.join("archive.txt");
+    let extractor = match platform.trim().to_ascii_lowercase().as_str() {
+        "x" | "twitter" => "twitter",
+        "instagram" => "instagram",
+        "tiktok" => "tiktok",
+        "facebook" => "facebook",
+        _ => "generic",
+    };
 
-    let mut ids = std::collections::BTreeSet::new();
+    let mut existing_lines = Vec::new();
+    let mut ids = BTreeSet::new();
 
     if let Ok(content) = fs::read_to_string(&ytdlp_path) {
         for line in content.lines() {
             let trimmed = line.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if trimmed.is_empty() {
+                continue;
+            }
+            existing_lines.push(line.to_string());
+            if !trimmed.starts_with('#') {
                 if let Some(id) = trimmed.split_whitespace().last() {
                     ids.insert(id.to_string());
                 }
@@ -209,24 +252,37 @@ pub fn sync_cross_engine_archives(dest_dir: &Path) {
             let trimmed = line.trim();
             if !trimmed.is_empty() && !trimmed.starts_with('#') {
                 if let Some(id) = trimmed.split_whitespace().last() {
-                    ids.insert(id.to_string());
+                    if ids.insert(id.to_string()) {
+                        existing_lines.push(format!("{extractor} {id}"));
+                    }
                 }
             }
         }
     }
 
     if !ids.is_empty() {
+        let ytdlp_out = existing_lines.join("\n") + "\n";
         let synced = ids
             .into_iter()
             .map(|id| format!("{}\n", id))
             .collect::<String>();
-        let _ = fs::write(&ytdlp_path, &synced);
+        let _ = fs::write(&ytdlp_path, &ytdlp_out);
         let _ = fs::write(&text_path, &synced);
     }
 }
 
 pub fn extract_username_generic(url: &str) -> Option<String> {
-    let trimmed = url.trim().trim_end_matches('/');
+    let mut trimmed = url.trim().trim_end_matches('/');
+    if !trimmed.contains("://") && !trimmed.contains('/') {
+        if let Some((prefix, rest)) = trimmed.split_once(':') {
+            if matches!(
+                prefix.trim().to_ascii_lowercase().as_str(),
+                "ig" | "instagram" | "tt" | "tiktok" | "fb" | "facebook" | "x" | "twitter"
+            ) {
+                trimmed = rest.trim();
+            }
+        }
+    }
     if trimmed.is_empty() {
         return None;
     }
@@ -256,6 +312,112 @@ pub fn extract_username_generic(url: &str) -> Option<String> {
     Some(sanitize_path_component(cleaned))
 }
 
+struct DesktopTier1Hooks {
+    app: AppHandle,
+    download_id: String,
+    numeric_queue_id: Option<u64>,
+    page_url: String,
+    platform_lower: String,
+    username: String,
+    base_count: u32,
+    stage_index: u32,
+    stage_total: u32,
+    stage_label: String,
+    cancel: CancellationToken,
+}
+
+impl Tier1Hooks for DesktopTier1Hooks {
+    fn on_progress(&self, ev: libreget_nami::ProgressEvent) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        if let Some(qid) = self.numeric_queue_id {
+            if crate::core::download_log::push_line(qid, &ev.message) {
+                let _ = tauri::Emitter::emit(
+                    &self.app,
+                    "download-log-update",
+                    serde_json::json!({ "id": qid, "line": ev.message }),
+                );
+            }
+        }
+        let _ = self.app.emit(
+            &format!("download_{}", self.download_id),
+            DownloadProgress {
+                message: ev.message,
+                files_downloaded: self.base_count + ev.downloaded,
+                stage: Some(self.stage_label.clone()),
+                stage_index: Some(self.stage_index),
+                stage_total: Some(self.stage_total),
+            },
+        );
+    }
+
+    fn is_duplicate(&self, item: &Tier1MediaItem) -> bool {
+        crate::commands::nami::ledger::has_media(&self.platform_lower, &item.id)
+    }
+
+    fn on_file_saved(
+        &self,
+        item: &Tier1MediaItem,
+        path: &Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        let full_path = path.to_path_buf();
+        let item_id = item.id.clone();
+        Box::pin(async move {
+            if self.cancel.is_cancelled() {
+                return;
+            }
+            let size = fs::metadata(&full_path).ok().map(|m| m.len());
+            let record = crate::commands::nami::ledger::NamiMediaRecord {
+                id: format!("{}_{}", self.platform_lower, item_id),
+                platform: self.platform_lower.clone(),
+                post_id: item_id,
+                author: Some(self.username.clone()),
+                url: self.page_url.clone(),
+                file_path: full_path.to_string_lossy().to_string(),
+                file_size: size,
+                sha256: None,
+                downloaded_at: chrono::Utc::now().timestamp(),
+            };
+            let _ = crate::commands::nami::ledger::record_media(&record);
+        })
+    }
+}
+
+pub fn summarize_desktop_outcome(total_files: u32, failures: &[String]) -> DownloadResult {
+    if !failures.is_empty() {
+        let msg = if total_files > 0 {
+            format!(
+                "Downloaded {} files, failed stages: {}",
+                total_files,
+                failures.join("; ")
+            )
+        } else {
+            failures.join("\n")
+        };
+        DownloadResult {
+            success: false,
+            message: msg,
+            files_count: total_files,
+            cancelled: false,
+        }
+    } else {
+        DownloadResult {
+            success: true,
+            message: if total_files == 0 {
+                "Already up to date (no new files)".to_string()
+            } else {
+                format!(
+                    "Download completed successfully. {} files downloaded.",
+                    total_files
+                )
+            },
+            files_count: total_files,
+            cancelled: false,
+        }
+    }
+}
+
 pub async fn execute_download_workflow(
     app: AppHandle,
     url: String,
@@ -267,30 +429,45 @@ pub async fn execute_download_workflow(
     skip_replies: Option<bool>,
     early_exit_threshold: Option<u32>,
 ) -> Result<DownloadResult, String> {
+    execute_download_workflow_with_options(
+        app,
+        url,
+        output_dir,
+        cookies_file,
+        content_type,
+        download_id,
+        app_data_dir,
+        skip_replies,
+        early_exit_threshold,
+        NamiDownloadOptions::default(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_download_workflow_with_options(
+    app: AppHandle,
+    url: String,
+    output_dir: String,
+    cookies_file: Option<String>,
+    content_type: String,
+    download_id: String,
+    app_data_dir: PathBuf,
+    skip_replies: Option<bool>,
+    early_exit_threshold: Option<u32>,
+    options: NamiDownloadOptions,
+) -> Result<DownloadResult, String> {
     let reg = DownloadRegistration::new(&download_id)?;
 
-    // 1. Ensure primary engine binary exists (auto-fetch if needed)
-    let gallery_bin = match resolve_gallery_dl(&app_data_dir) {
-        Some(p) => p,
-        None => {
-            let _ = app.emit(
-                &format!("download_{}", download_id),
-                DownloadProgress {
-                    message: "Provisioning download engine binary...".to_string(),
-                    files_downloaded: 0,
-                    stage: Some("Setup".to_string()),
-                    stage_index: Some(0),
-                    stage_total: Some(1),
-                },
-            );
-            ensure_latest_gallery_dl(&app_data_dir).await?
-        }
-    };
-
-    let yt_bin = resolve_yt_dlp(&app_data_dir);
-
-    // 2. Discover and create ephemeral cookie sandbox if cookies exist
     let platform_name = detect_platform_name(&url);
+    let plat_lower = platform_name.to_ascii_lowercase();
+    let username = extract_username_generic(&url).unwrap_or_else(|| "unknown_user".to_string());
+    let numeric_queue_id: Option<u64> = download_id
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse::<u64>()
+        .ok();
 
     let browser_setting: Option<String> = {
         let settings_path = app_data_dir.join("app_settings.json");
@@ -312,25 +489,212 @@ pub async fn execute_download_workflow(
         .map(|p| p.to_string_lossy().to_string());
     let active_browser_arg = resolved_cookies.browser_arg().map(|s| s.to_string());
 
-    // 3. Plan stages
-    let mut sub_types: Vec<&str> = match content_type.as_str() {
-        "photos" => vec!["photos"],
-        "videos" => vec!["videos"],
-        "stories" => vec!["stories"],
-        "highlights" => vec!["highlights"],
-        _ => vec!["photos", "videos"],
-    };
+    let since_ts = parse_date_boundary(options.since.as_deref(), Boundary::Since);
+    let until_ts = parse_date_boundary(options.until.as_deref(), Boundary::Until);
+    let limit = options.limit.filter(|&l| l > 0);
+    let resume = options.resume.unwrap_or(true);
+    let write_metadata = options.write_metadata.unwrap_or(false);
 
-    if platform_name == "Instagram" && resolved_cookies.has_cookies() && content_type == "all" {
-        sub_types.push("stories");
-        sub_types.push("highlights");
-    }
-
-    let stage_total = sub_types.len() as u32;
     let mut total_files = 0u32;
     let mut failures: Vec<String> = Vec::new();
+    let mut tier1_handled = false;
+    let mut tier1_explicit_auth = false;
 
-    for (idx, sub_type) in sub_types.into_iter().enumerate() {
+    let browser_only_auth_stage = active_cookie_str.is_none()
+        && active_browser_arg.is_some()
+        && matches!(
+            content_type.to_ascii_lowercase().as_str(),
+            "stories" | "highlights"
+        );
+
+    if !browser_only_auth_stage {
+        if let Some(t1_plat) = Tier1Platform::parse(&plat_lower) {
+            let mut t1_stages = match content_type.to_ascii_lowercase().as_str() {
+                "photos" => vec![Tier1SubDir::Photos],
+                "videos" => vec![Tier1SubDir::Videos],
+                "stories" => vec![Tier1SubDir::Stories],
+                "highlights" => vec![Tier1SubDir::Highlights],
+                _ => vec![Tier1SubDir::All],
+            };
+            if platform_name == "Instagram"
+                && active_cookie_str.is_some()
+                && content_type.eq_ignore_ascii_case("all")
+            {
+                t1_stages.push(Tier1SubDir::Stories);
+                t1_stages.push(Tier1SubDir::Highlights);
+            }
+
+            let base_user_dir = PathBuf::from(&output_dir)
+                .join("Nami")
+                .join(sanitize_path_component(platform_name))
+                .join(sanitize_path_component(&username));
+            let state_base = app_data_dir
+                .join("state")
+                .join(&plat_lower)
+                .join(sanitize_path_component(&username));
+            let _ = fs::create_dir_all(&state_base);
+
+            let http_client = reqwest::Client::builder()
+                .user_agent(super::args::UA)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+
+            let stage_total = t1_stages.len() as u32;
+            let mut t1_all_clean = true;
+
+            for (idx, sub_dir) in t1_stages.iter().enumerate() {
+                if reg.is_cancelled() || reg.cancel_token.is_cancelled() {
+                    return Ok(DownloadResult {
+                        success: false,
+                        message: "Download cancelled".to_string(),
+                        files_count: total_files,
+                        cancelled: true,
+                    });
+                }
+                let remaining_limit = limit.map(|l| l.saturating_sub(total_files));
+                if remaining_limit == Some(0) {
+                    break;
+                }
+
+                let stage_key = match sub_dir {
+                    Tier1SubDir::All => "all",
+                    Tier1SubDir::Photos => "photos",
+                    Tier1SubDir::Videos => "videos",
+                    Tier1SubDir::Stories => "stories",
+                    Tier1SubDir::Highlights => "highlights",
+                };
+                let (p_dir, v_dir, archive_dir) = if *sub_dir == Tier1SubDir::All {
+                    (
+                        base_user_dir.join("photos"),
+                        base_user_dir.join("videos"),
+                        state_base.join("all"),
+                    )
+                } else {
+                    let single = base_user_dir.join(stage_key);
+                    (single.clone(), single.clone(), single)
+                };
+                let checkpoint_dir = state_base.join(stage_key);
+
+                let hooks = Arc::new(DesktopTier1Hooks {
+                    app: app.clone(),
+                    download_id: download_id.clone(),
+                    numeric_queue_id,
+                    page_url: url.clone(),
+                    platform_lower: plat_lower.clone(),
+                    username: username.clone(),
+                    base_count: total_files,
+                    stage_index: (idx + 1) as u32,
+                    stage_total,
+                    stage_label: sub_dir.stage_label().to_string(),
+                    cancel: reg.cancel_token.clone(),
+                });
+
+                let req = Tier1RunRequest {
+                    profile: Tier1Profile {
+                        platform: t1_plat,
+                        username: username.clone(),
+                        clean_url: url.clone(),
+                    },
+                    sub_dir: *sub_dir,
+                    photo_dest_dir: p_dir,
+                    video_dest_dir: v_dir,
+                    archive_dir,
+                    checkpoint_dir,
+                    cookie_path: active_cookie_str.as_ref().map(PathBuf::from),
+                    since: since_ts,
+                    until: until_ts,
+                    limit: remaining_limit,
+                    early_exit_threshold,
+                    skip_replies: skip_replies.unwrap_or(true),
+                    resume,
+                    write_metadata,
+                    skip_sleep: false,
+                };
+
+                let t1_res = run_tier1(http_client.clone(), &req, hooks, &reg.cancel_token).await;
+                total_files += t1_res.downloaded;
+                if t1_res.cancelled {
+                    return Ok(DownloadResult {
+                        success: false,
+                        message: "Download cancelled".to_string(),
+                        files_count: total_files,
+                        cancelled: true,
+                    });
+                }
+                if let Some(auth_err) = t1_res.auth_error {
+                    tier1_explicit_auth = true;
+                    t1_all_clean = false;
+                    failures.push(format!("{}: {auth_err}", sub_dir.stage_label()));
+                    continue;
+                }
+                if !t1_res.completed_cleanly && t1_res.downloaded == 0 && t1_res.skipped == 0 {
+                    t1_all_clean = false;
+                    if let Some(err) = t1_res.error {
+                        failures.push(format!("Tier 1 ({}): {err}", sub_dir.stage_label()));
+                    }
+                }
+            }
+
+            if t1_all_clean && failures.is_empty() {
+                tier1_handled = true;
+            }
+        }
+    }
+
+    let need_instagram_browser_extras = platform_name == "Instagram"
+        && active_cookie_str.is_none()
+        && active_browser_arg.is_some()
+        && content_type.eq_ignore_ascii_case("all");
+
+    if tier1_handled && !need_instagram_browser_extras {
+        return Ok(summarize_desktop_outcome(total_files, &failures));
+    }
+    if tier1_explicit_auth && active_browser_arg.is_none() {
+        return Ok(summarize_desktop_outcome(total_files, &failures));
+    }
+
+    failures.clear();
+
+    // Tier 2 external engine failover (or browser-only Stories/Highlights)
+    let gallery_bin = match resolve_gallery_dl(&app_data_dir) {
+        Some(p) => p,
+        None => {
+            let _ = app.emit(
+                &format!("download_{}", download_id),
+                DownloadProgress {
+                    message: "Provisioning download engine binary...".to_string(),
+                    files_downloaded: total_files,
+                    stage: Some("Setup".to_string()),
+                    stage_index: Some(0),
+                    stage_total: Some(1),
+                },
+            );
+            ensure_latest_gallery_dl(&app_data_dir).await?
+        }
+    };
+
+    let yt_bin = resolve_yt_dlp(&app_data_dir);
+
+    let mut sub_types: Vec<&str> = if tier1_handled && need_instagram_browser_extras {
+        vec!["stories", "highlights"]
+    } else {
+        let mut s: Vec<&str> = match content_type.as_str() {
+            "photos" => vec!["photos"],
+            "videos" => vec!["videos"],
+            "stories" => vec!["stories"],
+            "highlights" => vec!["highlights"],
+            _ => vec!["photos", "videos"],
+        };
+        if platform_name == "Instagram" && resolved_cookies.has_cookies() && content_type == "all" {
+            s.push("stories");
+            s.push("highlights");
+        }
+        s
+    };
+
+    let stage_total = sub_types.len() as u32;
+
+    for (idx, sub_type) in sub_types.drain(..).enumerate() {
         if reg.is_cancelled() {
             return Ok(DownloadResult {
                 success: false,
@@ -338,6 +702,10 @@ pub async fn execute_download_workflow(
                 files_count: total_files,
                 cancelled: true,
             });
+        }
+        let remaining_limit = limit.map(|l| l.saturating_sub(total_files));
+        if remaining_limit == Some(0) {
+            break;
         }
 
         let stage_index = idx as u32 + 1;
@@ -376,6 +744,10 @@ pub async fn execute_download_workflow(
             stage_total,
             skip_replies,
             early_exit_threshold,
+            options.since.as_deref(),
+            options.until.as_deref(),
+            remaining_limit,
+            write_metadata,
         ) {
             Ok(result) => {
                 total_files += result.files_count;
@@ -414,26 +786,10 @@ pub async fn execute_download_workflow(
         });
     }
 
-    if failures.is_empty() || total_files > 0 {
-        Ok(DownloadResult {
-            success: true,
-            message: format!(
-                "Download completed successfully. {} files downloaded.",
-                total_files
-            ),
-            files_count: total_files,
-            cancelled: false,
-        })
-    } else {
-        Ok(DownloadResult {
-            success: false,
-            message: failures.join("\n"),
-            files_count: total_files,
-            cancelled: false,
-        })
-    }
+    Ok(summarize_desktop_outcome(total_files, &failures))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_single_stage(
     app: &AppHandle,
     gallery_bin: &Path,
@@ -450,6 +806,10 @@ fn run_single_stage(
     stage_total: u32,
     skip_replies: Option<bool>,
     early_exit_threshold: Option<u32>,
+    since: Option<&str>,
+    until: Option<&str>,
+    limit: Option<u32>,
+    write_metadata: bool,
 ) -> Result<DownloadResult, String> {
     if reg.is_cancelled() {
         return Ok(DownloadResult {
@@ -491,7 +851,6 @@ fn run_single_stage(
         _ => "Media",
     };
 
-    // Primary execution via gallery-dl
     let gdl_opts = GalleryDlArgsOptions {
         dest_dir: &final_dest,
         content_type,
@@ -504,6 +863,10 @@ fn run_single_stage(
         proxy: None,
         skip_replies,
         abort_after_duplicates: early_exit_threshold,
+        since,
+        until,
+        limit,
+        write_metadata,
     };
     let gdl_args = build_gallery_dl_args(&gdl_opts);
 
@@ -526,9 +889,8 @@ fn run_single_stage(
         target_context.clone(),
     )?;
 
-    sync_cross_engine_archives(&final_dest);
+    sync_cross_engine_archives(&final_dest, platform_name);
 
-    // Dual-Engine Fallback for Videos
     if content_type == "videos" && gdl_result.files_count == 0 && !reg.is_cancelled() {
         if let Some(yt_executable) = yt_bin {
             let _ = app.emit(
@@ -551,6 +913,10 @@ fn run_single_stage(
                 proxy: None,
                 skip_replies,
                 break_on_existing: early_exit_threshold.map(|t| t > 0),
+                since,
+                until,
+                limit,
+                write_metadata,
             };
             let yt_args = build_yt_dlp_args(&yt_opts);
 
@@ -565,7 +931,7 @@ fn run_single_stage(
                 stage_total,
                 target_context,
             )?;
-            sync_cross_engine_archives(&final_dest);
+            sync_cross_engine_archives(&final_dest, platform_name);
             return Ok(yt_result);
         }
     }

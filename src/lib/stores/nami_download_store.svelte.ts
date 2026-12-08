@@ -5,6 +5,7 @@ import {
   generateDownloadId,
   type DownloadProgress,
   type DownloadResult,
+  type NamiDownloadOptions,
 } from "$lib/api/nami";
 import { parseProfileUrl } from "$lib/utils/nami_parser";
 import { dispatchMultiTierDownload } from "$lib/nami/dispatcher";
@@ -20,6 +21,16 @@ export interface NamiDraft {
   url: string;
   contentType: string;
   selectedProfileUrl: string | null;
+  since: string;
+  limit: number | null;
+  resume: boolean;
+  writeMetadata: boolean;
+  skipReplies: boolean;
+}
+
+export interface StartNamiDownloadConfig {
+  skipReplies?: boolean;
+  downloadOptions?: NamiDownloadOptions | null;
 }
 
 export interface CreatorMetaSnapshot {
@@ -47,6 +58,11 @@ let draft = $state<NamiDraft>({
   url: "",
   contentType: "all",
   selectedProfileUrl: null,
+  since: "",
+  limit: null,
+  resume: true,
+  writeMetadata: false,
+  skipReplies: true,
 });
 
 const activeTasks = new Map<string, ActiveNamiTask>();
@@ -69,6 +85,11 @@ export function setDraft(newDraft: Partial<NamiDraft>) {
   if (newDraft.url !== undefined) draft.url = newDraft.url;
   if (newDraft.contentType !== undefined) draft.contentType = newDraft.contentType;
   if (newDraft.selectedProfileUrl !== undefined) draft.selectedProfileUrl = newDraft.selectedProfileUrl;
+  if (newDraft.since !== undefined) draft.since = newDraft.since;
+  if (newDraft.limit !== undefined) draft.limit = newDraft.limit;
+  if (newDraft.resume !== undefined) draft.resume = newDraft.resume;
+  if (newDraft.writeMetadata !== undefined) draft.writeMetadata = newDraft.writeMetadata;
+  if (newDraft.skipReplies !== undefined) draft.skipReplies = newDraft.skipReplies;
 }
 
 export function isActive(): boolean {
@@ -128,6 +149,7 @@ export async function startDownload(
   cookiesFile: string,
   contentType: string,
   creatorMeta?: CreatorMetaSnapshot | null,
+  config?: StartNamiDownloadConfig | null,
 ): Promise<DownloadResult | null> {
   const parsed = parseProfileUrl(url.trim());
   const cleanUrl = parsed.cleanUrl || url.trim();
@@ -222,6 +244,8 @@ export async function startDownload(
       cookiesFile: cleanCookiesFile || null,
       contentType,
       downloadId: id,
+      skipReplies: config?.skipReplies,
+      downloadOptions: config?.downloadOptions ?? null,
       onProgress: (msg) => {
         status = msg;
         task.lastMessage = msg;

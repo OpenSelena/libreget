@@ -35,6 +35,15 @@ pub struct AppSettings {
     pub browser_cookies: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct NamiDownloadOptions {
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub limit: Option<u32>,
+    pub resume: Option<bool>,
+    pub write_metadata: Option<bool>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DependencyStatus {
     pub ok: bool,
@@ -77,12 +86,33 @@ fn validate_profile_platform(platform: &str) -> Result<(), String> {
     }
 }
 
+fn strip_shortcut_prefix(raw: &str) -> (&str, Option<&str>) {
+    let trimmed = raw.trim();
+    if !trimmed.contains("://") && !trimmed.contains('/') {
+        if let Some((prefix, rest)) = trimmed.split_once(':') {
+            let plat = match prefix.trim().to_ascii_lowercase().as_str() {
+                "ig" | "instagram" => Some("instagram"),
+                "tt" | "tiktok" => Some("tiktok"),
+                "fb" | "facebook" => Some("facebook"),
+                "x" | "twitter" => Some("x"),
+                _ => None,
+            };
+            if let Some(p) = plat {
+                return (rest.trim(), Some(p));
+            }
+        }
+    }
+    (trimmed, None)
+}
+
 fn normalize_profile_url(platform: &str, raw_input: &str) -> String {
-    let trimmed = raw_input.trim();
+    let (stripped, prefix_plat) = strip_shortcut_prefix(raw_input);
+    let resolved_plat = prefix_plat.unwrap_or(platform);
+    let trimmed = stripped.trim();
 
     if !trimmed.contains("://") && !trimmed.contains('/') {
         let username = trimmed.trim_start_matches('@').to_lowercase();
-        return match platform {
+        return match resolved_plat {
             "instagram" => format!("https://www.instagram.com/{}/", username),
             "tiktok" => format!("https://www.tiktok.com/@{}", username),
             "facebook" => format!("https://www.facebook.com/{}", username),
@@ -187,9 +217,10 @@ pub async fn nami_run_gallery_dl_download(
     content_type: String,
     download_id: String,
     skip_replies: Option<bool>,
+    options: Option<NamiDownloadOptions>,
 ) -> Result<DownloadResult, String> {
     let app_dir = libreget_nami_dir()?;
-    dispatcher::execute_download_workflow(
+    dispatcher::execute_download_workflow_with_options(
         app,
         url,
         output_dir,
@@ -199,6 +230,7 @@ pub async fn nami_run_gallery_dl_download(
         app_dir,
         skip_replies,
         None,
+        options.unwrap_or_default(),
     )
     .await
 }
@@ -570,6 +602,7 @@ pub async fn nami_pull_creator(
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
     download_id: Option<String>,
+    options: Option<NamiDownloadOptions>,
 ) -> Result<pull::PullResult, String> {
     pull::pull_single_creator(
         app,
@@ -578,6 +611,7 @@ pub async fn nami_pull_creator(
         content_type,
         early_exit_threshold,
         download_id,
+        options,
     )
     .await
 }
@@ -588,8 +622,9 @@ pub async fn nami_pull_all_creators(
     platform: Option<String>,
     content_type: Option<String>,
     early_exit_threshold: Option<u32>,
+    options: Option<NamiDownloadOptions>,
 ) -> Result<pull::PullBatchSummary, String> {
-    pull::pull_all_creators(app, platform, content_type, early_exit_threshold).await
+    pull::pull_all_creators(app, platform, content_type, early_exit_threshold, options).await
 }
 
 #[cfg(test)]

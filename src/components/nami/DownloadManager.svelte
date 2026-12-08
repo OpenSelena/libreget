@@ -4,6 +4,7 @@
     saveProfile,
     deleteProfile,
     httpFetch,
+    type NamiDownloadOptions,
     type Profile,
   } from '$lib/api/nami';
   import {
@@ -55,10 +56,37 @@
   let url = $state(initialDraft.url);
   let contentType = $state(initialDraft.contentType || 'all');
   let selectedProfileUrl = $state<string | null>(initialDraft.selectedProfileUrl);
+  let since = $state(initialDraft.since || '');
+  let itemLimit = $state<number | null>(initialDraft.limit ?? null);
+  let resumeCheckpoint = $state(initialDraft.resume ?? true);
+  let writeMetadata = $state(initialDraft.writeMetadata ?? false);
+  let skipReplies = $state(initialDraft.skipReplies ?? true);
 
   onDestroy(() => {
-    setDraft({ url, contentType, selectedProfileUrl });
+    setDraft({
+      url,
+      contentType,
+      selectedProfileUrl,
+      since,
+      limit: itemLimit,
+      resume: resumeCheckpoint,
+      writeMetadata,
+      skipReplies,
+    });
   });
+
+  function buildDownloadConfig(platform?: string) {
+    const downloadOptions: NamiDownloadOptions = {
+      since: since || null,
+      limit: itemLimit,
+      resume: resumeCheckpoint,
+      write_metadata: writeMetadata,
+    };
+    return {
+      skipReplies: platform === 'x' ? skipReplies : undefined,
+      downloadOptions,
+    };
+  }
 
   interface CreatorInfo {
     platform: string;
@@ -310,7 +338,14 @@
         };
 
     try {
-      void startStoreDownload(p.url, outputDir, cookiesFile, contentType, creatorMeta);
+      void startStoreDownload(
+        p.url,
+        outputDir,
+        cookiesFile,
+        contentType,
+        creatorMeta,
+        buildDownloadConfig(p.platform),
+      );
       showToast('info', `Added ${p.username || p.url} to downloads`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -325,9 +360,17 @@
     }
 
     const creatorSnapshot = currentCreator ? { ...currentCreator } : null;
+    const downloadConfig = buildDownloadConfig(currentCreator?.platform || parsed.platform);
 
     try {
-      void startStoreDownload(downloadUrl, outputDir, cookiesFile, contentType, creatorSnapshot);
+      void startStoreDownload(
+        downloadUrl,
+        outputDir,
+        cookiesFile,
+        contentType,
+        creatorSnapshot,
+        downloadConfig,
+      );
       showToast('info', $t('librebox.added_to_downloads') || 'Added to downloads');
       url = '';
       currentCreator = null;
@@ -351,6 +394,20 @@
     { key: 'videos', label: 'Videos' },
     { key: 'stories', label: 'Stories' },
     { key: 'highlights', label: 'Highlights' },
+  ];
+
+  const DATE_RANGES: Array<{ key: string; label: string }> = [
+    { key: '', label: 'All' },
+    { key: '7d', label: '7d' },
+    { key: '30d', label: '30d' },
+    { key: '1y', label: '1y' },
+  ];
+
+  const ITEM_LIMITS: Array<{ key: number | null; label: string }> = [
+    { key: null, label: 'All' },
+    { key: 25, label: '25' },
+    { key: 50, label: '50' },
+    { key: 100, label: '100' },
   ];
 </script>
 
@@ -532,6 +589,97 @@
               </button>
             {/each}
           </div>
+        </div>
+
+        <div class="options-grid">
+          <div class="category-block">
+            <span class="category-heading">DATE RANGE</span>
+            <div class="segmented segmented-lg" role="group" aria-label="Date range">
+              {#each DATE_RANGES as range (range.key)}
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  class:active={since === range.key}
+                  disabled={downloading}
+                  onclick={() => {
+                    since = range.key;
+                    setDraft({ since: range.key });
+                  }}
+                >
+                  {range.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="category-block">
+            <span class="category-heading">ITEM LIMIT</span>
+            <div class="segmented segmented-lg" role="group" aria-label="Item limit">
+              {#each ITEM_LIMITS as opt (opt.label)}
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  class:active={itemLimit === opt.key}
+                  disabled={downloading}
+                  onclick={() => {
+                    itemLimit = opt.key;
+                    setDraft({ limit: opt.key });
+                  }}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        <div class="option-toggles">
+          <button
+            type="button"
+            class="option-toggle-btn"
+            class:active={resumeCheckpoint}
+            aria-pressed={resumeCheckpoint}
+            disabled={downloading}
+            onclick={() => {
+              resumeCheckpoint = !resumeCheckpoint;
+              setDraft({ resume: resumeCheckpoint });
+            }}
+          >
+            <span class="option-dot" aria-hidden="true"></span>
+            <span>Resume checkpoint</span>
+          </button>
+
+          <button
+            type="button"
+            class="option-toggle-btn"
+            class:active={writeMetadata}
+            aria-pressed={writeMetadata}
+            disabled={downloading}
+            onclick={() => {
+              writeMetadata = !writeMetadata;
+              setDraft({ writeMetadata });
+            }}
+          >
+            <span class="option-dot" aria-hidden="true"></span>
+            <span>Save JSON metadata</span>
+          </button>
+
+          {#if parsed.platform === 'x'}
+            <button
+              type="button"
+              class="option-toggle-btn"
+              class:active={skipReplies}
+              aria-pressed={skipReplies}
+              disabled={downloading}
+              onclick={() => {
+                skipReplies = !skipReplies;
+                setDraft({ skipReplies });
+              }}
+            >
+              <span class="option-dot" aria-hidden="true"></span>
+              <span>Skip replies</span>
+            </button>
+          {/if}
         </div>
 
         <!-- Full-Width Download / Stop Primary Button -->
@@ -946,6 +1094,68 @@
     flex: 1;
     height: 28px;
     text-align: center;
+  }
+
+  .options-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--space-3);
+  }
+
+  .option-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .option-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    border: var(--hairline) solid var(--content-border);
+    background: var(--fill-1);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+  }
+
+  .option-toggle-btn:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--fill-2);
+  }
+
+  .option-toggle-btn.active {
+    background: var(--surface-hi);
+    color: var(--text);
+    border-color: var(--cta);
+  }
+
+  .option-toggle-btn:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  .option-toggle-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .option-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    flex-shrink: 0;
+  }
+
+  .option-toggle-btn.active .option-dot {
+    background: var(--cta);
   }
 
   /* Full-width orange download button */
