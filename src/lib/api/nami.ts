@@ -114,6 +114,14 @@ export async function httpFetch(options: HttpRequestOptions): Promise<HttpRespon
   return await invoke<HttpResponsePayload>('nami_http_fetch', { options });
 }
 
+export interface NamiDownloadOptions {
+  since?: string | null;
+  until?: string | null;
+  limit?: number | null;
+  resume?: boolean | null;
+  write_metadata?: boolean | null;
+}
+
 export async function ensureBinaries(): Promise<DependencyStatus> {
   return await invoke<DependencyStatus>('nami_ensure_binaries');
 }
@@ -124,7 +132,8 @@ export async function runGalleryDlDownload(
   cookiesFile: string | null,
   contentType: string,
   downloadId: string,
-  skipReplies?: boolean
+  skipReplies?: boolean,
+  options?: NamiDownloadOptions | null
 ): Promise<DownloadResult> {
   return await invoke<DownloadResult>('nami_run_gallery_dl_download', {
     url,
@@ -132,7 +141,8 @@ export async function runGalleryDlDownload(
     cookiesFile,
     contentType,
     downloadId,
-    skipReplies: skipReplies ?? null
+    skipReplies: skipReplies ?? null,
+    options: options ?? null,
   });
 }
 
@@ -265,7 +275,8 @@ export async function pullCreator(
   platform: string,
   contentType = 'all',
   earlyExitThreshold = 5,
-  downloadId?: string
+  downloadId?: string,
+  options?: NamiDownloadOptions | null
 ): Promise<PullResult> {
   return await invoke<PullResult>('nami_pull_creator', {
     profileUrl,
@@ -273,17 +284,20 @@ export async function pullCreator(
     contentType,
     earlyExitThreshold,
     downloadId: downloadId ?? null,
+    options: options ?? null,
   });
 }
 
 export async function pullAllCreators(
   platform?: string | null,
   contentType = 'all',
-  earlyExitThreshold = 5
+  earlyExitThreshold = 5,
+  options?: NamiDownloadOptions | null
 ): Promise<PullBatchSummary> {
   return await invoke<PullBatchSummary>('nami_pull_all_creators', {
     platform: platform ?? null,
     contentType,
     earlyExitThreshold,
+    options: options ?? null,
   });
 }

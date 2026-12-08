@@ -1,6 +1,7 @@
 #![allow(clippy::all)]
 #![allow(warnings)]
 
+use libreget_nami::filters::{format_yyyymmdd, parse_date_boundary, Boundary};
 use std::path::Path;
 
 pub const GDL_ARCHIVE: &str = "archive_gallery-dl.sqlite3";
@@ -24,6 +25,10 @@ pub struct GalleryDlArgsOptions<'a> {
     pub proxy: Option<&'a str>,
     pub skip_replies: Option<bool>,
     pub abort_after_duplicates: Option<u32>,
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+    pub limit: Option<u32>,
+    pub write_metadata: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +41,10 @@ pub struct YtDlpArgsOptions<'a> {
     pub proxy: Option<&'a str>,
     pub skip_replies: Option<bool>,
     pub break_on_existing: Option<bool>,
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+    pub limit: Option<u32>,
+    pub write_metadata: bool,
 }
 
 pub fn get_platform_sleep(platform: &str) -> &'static str {
@@ -76,6 +85,25 @@ pub fn build_gallery_dl_args(options: &GalleryDlArgsOptions) -> Vec<String> {
             args.push("--abort".to_string());
             args.push(threshold.to_string());
         }
+    }
+
+    if let Some(since_ts) = parse_date_boundary(options.since, Boundary::Since) {
+        args.push("--date-after".to_string());
+        args.push(since_ts.to_string());
+    }
+
+    if let Some(until_ts) = parse_date_boundary(options.until, Boundary::Until) {
+        args.push("--date-before".to_string());
+        args.push(until_ts.to_string());
+    }
+
+    if let Some(lim) = options.limit.filter(|&l| l > 0) {
+        args.push("--range".to_string());
+        args.push(format!("1-{lim}"));
+    }
+
+    if options.write_metadata {
+        args.push("--write-metadata".to_string());
     }
 
     if let Some(proxy) = options.proxy {
@@ -212,20 +240,48 @@ pub fn build_yt_dlp_args(options: &YtDlpArgsOptions) -> Vec<String> {
         args.push("--break-on-existing".to_string());
     }
 
+    if let Some(since_ts) = parse_date_boundary(options.since, Boundary::Since) {
+        args.push("--dateafter".to_string());
+        args.push(format_yyyymmdd(since_ts));
+    }
+
+    if let Some(until_ts) = parse_date_boundary(options.until, Boundary::Until) {
+        args.push("--datebefore".to_string());
+        args.push(format_yyyymmdd(until_ts));
+    }
+
+    if let Some(lim) = options.limit.filter(|&l| l > 0) {
+        args.push("--max-downloads".to_string());
+        args.push(lim.to_string());
+    }
+
+    if options.write_metadata {
+        args.push("--write-info-json".to_string());
+        args.push("--write-description".to_string());
+    }
+
     let plat_lower = options.platform.to_lowercase();
     if plat_lower == "tiktok" {
         args.push("--sleep-requests".to_string());
-        args.push("0.5:1.2".to_string());
+        args.push("0.75".to_string());
+        args.push("--sleep-interval".to_string());
+        args.push("2".to_string());
+        args.push("--max-sleep-interval".to_string());
+        args.push("4".to_string());
         args.push("--retry-sleep".to_string());
         args.push("429:exp=5:30".to_string());
     } else if plat_lower == "instagram" {
         args.push("--sleep-requests".to_string());
-        args.push("1.0:2.0".to_string());
+        args.push("2".to_string());
+        args.push("--sleep-interval".to_string());
+        args.push("3".to_string());
+        args.push("--max-sleep-interval".to_string());
+        args.push("6".to_string());
         args.push("--retry-sleep".to_string());
-        args.push("429:exp=5:30".to_string());
-    } else if plat_lower == "x" {
+        args.push("429:exp=10:60".to_string());
+    } else {
         args.push("--sleep-requests".to_string());
-        args.push("0.8:1.8".to_string());
+        args.push("1".to_string());
         args.push("--retry-sleep".to_string());
         args.push("429:exp=5:30".to_string());
     }
@@ -276,6 +332,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             abort_after_duplicates: None,
+            since: Some("2025-01-01"),
+            until: None,
+            limit: Some(50),
+            write_metadata: true,
         };
 
         let args = build_gallery_dl_args(&opts);
@@ -284,6 +344,9 @@ mod tests {
         assert!(args.contains(&"--sleep-429".to_string()));
         assert!(args.contains(&"--cookies".to_string()));
         assert!(args.contains(&"C:/cookies/ig.txt".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--range", "1-50"]));
+        assert!(args.contains(&"--write-metadata".to_string()));
+        assert!(args.contains(&"--date-after".to_string()));
 
         let dash_dash_pos = args.iter().position(|r| r == "--").unwrap();
         assert_eq!(dash_dash_pos, args.len() - 2);
@@ -305,6 +368,10 @@ mod tests {
             proxy: None,
             skip_replies: Some(true),
             abort_after_duplicates: None,
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_gallery_dl_args(&opts);
@@ -324,6 +391,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             break_on_existing: None,
+            since: Some("2025-03-01"),
+            until: None,
+            limit: Some(25),
+            write_metadata: true,
         };
 
         let args = build_yt_dlp_args(&opts);
@@ -332,6 +403,16 @@ mod tests {
         assert!(args.contains(&"chrome".to_string()));
         assert!(args.contains(&"--retry-sleep".to_string()));
         assert!(args.contains(&"429:exp=5:30".to_string()));
+        let sleep_pos = args.iter().position(|r| r == "--sleep-requests").unwrap();
+        assert!(
+            args[sleep_pos + 1].parse::<f64>().is_ok(),
+            "yt-dlp --sleep-requests must be numeric, got {}",
+            args[sleep_pos + 1]
+        );
+        assert!(args.windows(2).any(|w| w == ["--dateafter", "20250301"]));
+        assert!(args.windows(2).any(|w| w == ["--max-downloads", "25"]));
+        assert!(args.contains(&"--write-info-json".to_string()));
+        assert!(args.contains(&"--write-description".to_string()));
 
         let dash_dash_pos = args.iter().position(|r| r == "--").unwrap();
         assert_eq!(dash_dash_pos, args.len() - 2);
@@ -353,6 +434,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             abort_after_duplicates: None,
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_gallery_dl_args(&opts);
@@ -379,6 +464,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             abort_after_duplicates: Some(5),
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_gallery_dl_args(&opts);
@@ -399,6 +488,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             break_on_existing: Some(true),
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_yt_dlp_args(&opts);
@@ -420,6 +513,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             abort_after_duplicates: None,
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_gallery_dl_args(&opts);
@@ -440,6 +537,10 @@ mod tests {
             proxy: None,
             skip_replies: None,
             break_on_existing: None,
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
         };
 
         let args = build_yt_dlp_args(&opts);

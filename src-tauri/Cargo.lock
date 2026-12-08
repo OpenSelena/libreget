@@ -3989,6 +3989,7 @@ dependencies = [
  "keyring",
  "libloading 0.8.9",
  "libreget-core",
+ "libreget-nami",
  "libreget-plugin-convert",
  "libreget-plugin-courses",
  "libreget-plugin-sdk",
@@ -4120,6 +4121,23 @@ dependencies = [
  "walkdir",
  "xz2",
  "zip 8.6.0",
+]
+
+[[package]]
+name = "libreget-nami"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hex 0.4.3",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -5573,7 +5591,6 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
 
 [[package]]
 name = "pbkdf2"
