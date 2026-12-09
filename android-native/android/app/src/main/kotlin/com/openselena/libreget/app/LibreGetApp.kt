@@ -106,12 +106,52 @@ import uniffi.libreget_mobile.MobileJob
  */
 @Composable
 fun LibreGetApp(scene: Scene, demo: Boolean, darkTheme: Boolean = false) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   LibreGetTheme(darkTheme = darkTheme) {
     ProvideReducedMotion {
-      OverlayHost {
-        // scene 换了（新的启动参数、分享进来的链接）整个状态重来
-        val state = remember(scene, demo) { AppState(scene, demo) }
-        Shell(state)
+      // Actions live above OverlayHost so sheets and context menus don't fall back to NoOp stubs.
+      val state = remember(scene, demo) { AppState(scene, demo) }
+      val jobActions = remember(state) {
+        if (state.demo) NoJobActions else AppJobActions(context, scope, onOpenSettings = { state.sheet = null; state.push(Screen.Settings) }, onOpenComputers = { state.sheet = Sheet.Computers }, computer = { state.realMac?.id })
+      }
+      val assetActions = remember(state) {
+        if (state.demo) NoAssetActions else object : AssetActions {
+          override fun open(a: Asset) { scope.launch { AssetOps.open(context, a) } }
+          override fun share(a: Asset) { scope.launch { AssetOps.share(context, a) } }
+          override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a) } }
+          override fun delete(a: Asset) {
+            scope.launch {
+              LibreGetRuntime.deleteAsset(a.id)
+              // Return to Library grid when deleted from detail screen.
+              val st = state.stacks.getValue(state.tab)
+              if ((st.lastOrNull() as? Screen.AssetDetail)?.asset?.id == a.id) st.removeLastOrNull()
+            }
+          }
+          override fun transfer(a: Asset, remote: Boolean) {
+            val m = (if (remote) state.macs.firstOrNull { it.id == a.device } else null) ?: state.realMac ?: run { state.sheet = Sheet.Computers; return }
+            if (remote) {
+              val ext = "." + a.fmt.lowercase()
+              RemoteRuntime.saveToPhone(m.id, a.id, a.fileName.ifEmpty { if (a.title.lowercase().endsWith(ext)) a.title else a.title + ext })
+            } else scope.launch {
+              val url = a.url.ifEmpty { return@launch }
+              runCatching {
+                RemoteRuntime.send(m.id, uniffi.libreget_mobile.SendOptions(url = if (url.startsWith("http")) url else "https://$url", quality = null, format = null, audioOnly = a.kind == "audio", preset = null, title = a.title))
+              }.onFailure { err ->
+                LibreGetRuntime.postNotice("Couldn't send to computer", err.message ?: "Failed sending link")
+              }
+            }
+          }
+          override fun cancelSave(a: Asset) {
+            val m = state.macs.firstOrNull { it.id == a.device } ?: state.realMac ?: return
+            RemoteRuntime.saves.value[m.id to a.id]?.let { RemoteRuntime.cancelSave(it.id) }
+          }
+        }
+      }
+      CompositionLocalProvider(LocalJobActions provides jobActions, LocalAssetActions provides assetActions) {
+        OverlayHost {
+          Shell(state)
+        }
       }
     }
   }
@@ -334,44 +374,7 @@ private fun Shell(s: AppState) {
   )
   val bar = BarState(queueItems)
   val clipboard = LocalClipboard.current
-  val jobActions = remember(s) {
-    if (s.demo) NoJobActions else AppJobActions(context, scope, onOpenSettings = { s.sheet = null; s.push(Screen.Settings) }, onOpenComputers = { s.sheet = Sheet.Computers }, computer = { s.realMac?.id })
-  }
-  val assetActions = remember(s) {
-    if (s.demo) NoAssetActions else object : AssetActions {
-      override fun open(a: Asset) { scope.launch { AssetOps.open(context, a) } }
-      override fun share(a: Asset) { scope.launch { AssetOps.share(context, a) } }
-      override fun showFiles(a: Asset) { scope.launch { AssetOps.open(context, a) } }
-      override fun delete(a: Asset) {
-        scope.launch {
-          LibreGetRuntime.deleteAsset(a.id)
-          // Return to Library grid when deleted from detail screen.
-          val st = s.stacks.getValue(s.tab)
-          if ((st.lastOrNull() as? Screen.AssetDetail)?.asset?.id == a.id) st.removeLastOrNull()
-        }
-      }
-      override fun transfer(a: Asset, remote: Boolean) {
-        val m = (if (remote) s.macs.firstOrNull { it.id == a.device } else null) ?: s.realMac ?: run { s.sheet = Sheet.Computers; return }
-        if (remote) {
-          val ext = "." + a.fmt.lowercase()
-          RemoteRuntime.saveToPhone(m.id, a.id, a.fileName.ifEmpty { if (a.title.lowercase().endsWith(ext)) a.title else a.title + ext })
-        } else scope.launch {
-          val url = a.url.ifEmpty { return@launch }
-          runCatching {
-            RemoteRuntime.send(m.id, uniffi.libreget_mobile.SendOptions(url = if (url.startsWith("http")) url else "https://$url", quality = null, format = null, audioOnly = a.kind == "audio", preset = null, title = a.title))
-          }.onFailure { err ->
-            LibreGetRuntime.postNotice("Couldn't send to computer", err.message ?: "Failed sending link")
-          }
-        }
-      }
-      override fun cancelSave(a: Asset) {
-        val m = s.macs.firstOrNull { it.id == a.device } ?: s.realMac ?: return
-        RemoteRuntime.saves.value[m.id to a.id]?.let { RemoteRuntime.cancelSave(it.id) }
-      }
-    }
-  }
-  CompositionLocalProvider(LocalJobActions provides jobActions, LocalAssetActions provides assetActions) {
-    GlassTabScaffold(
+  GlassTabScaffold(
       tabs = tabs,
       selectedIndex = s.tab.ordinal,
       onSelect = { i ->
@@ -574,7 +577,6 @@ private fun Shell(s: AppState) {
         onRescan = { s.sheet = null; if (top != Screen.PairScan) s.push(Screen.PairScan) },
       )
     }
-  }
 }
 
 /** 剪贴板里的字像不像一条链接（http(s)://…，或者「域名/路径」这种没写协议的） */

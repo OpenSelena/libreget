@@ -44,15 +44,15 @@ fun ScrollEdgeEffect(edge: ScrollEdge, height: Dp, color: Color, modifier: Modif
             runtimeShaderEffect("LibreGetScrollEdge", EdgeShader, "content") {
               setFloatUniform("size", size.width, size.height)
               setFloatUniform("top", if (top) 1f else 0f)
-              setFloatUniform("reach", 0.85f)
-              setFloatUniform("tintAmount", 0.82f)
+              setFloatUniform("reach", 0.9f)
+              setFloatUniform("tintAmount", 0.96f)
               setColorUniform("tint", color)
             }
           },
         ),
     )
   } else {
-    val stops = if (top) listOf(color.copy(alpha = 0.92f), color.copy(alpha = 0.6f), color.copy(alpha = 0f)) else listOf(color.copy(alpha = 0f), color.copy(alpha = 0.6f), color.copy(alpha = 0.92f))
+    val stops = if (top) listOf(color, color.copy(alpha = 0.88f), color.copy(alpha = 0f)) else listOf(color.copy(alpha = 0f), color.copy(alpha = 0.88f), color)
     Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(stops)))
   }
 }
@@ -70,7 +70,7 @@ half4 main(float2 coord) {
   float y = top > 0.5 ? coord.y : size.y - coord.y;
   float t = clamp(y / (size.y * reach), 0.0, 1.0);
   float blurAlpha = 1.0 - smoothstep(0.0, 1.0, t);
-  float tintAlpha = (1.0 - smoothstep(0.0, 0.85, t)) * tintAmount;
+  float tintAlpha = (1.0 - smoothstep(0.18, 0.92, t)) * tintAmount;
   half4 c = content.eval(coord) * blurAlpha;
   return mix(c, tint * blurAlpha, tintAlpha);
 }"""

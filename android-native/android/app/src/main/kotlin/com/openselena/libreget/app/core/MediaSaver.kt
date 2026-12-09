@@ -215,9 +215,18 @@ object MediaSaver {
     _activeExports.update { it + 1 }
     try {
       lock.withLock {
-        if (saved(id)) return@withLock
         val a = runCatching { core.asset(id) }.getOrNull() ?: return@withLock
         val src = File(a.path)
+        if (saved(id)) {
+          val staleMediaUri = prefs.getString("uri:$id", null)
+            ?.let { verifyUri(Uri.parse(it)) == VerifyOutcome.Missing }
+            ?: false
+          val staleFile = prefs.getString("file:$id", null)
+            ?.let { !File(it).isFile }
+            ?: false
+          if ((!staleMediaUri && !staleFile) || !src.isFile) return@withLock
+          clearLocalMeta(id)
+        }
         if (!src.isFile) return@withLock
         makeThumb(a, src)
         val place = placeFor(a.kind)
@@ -318,13 +327,72 @@ object MediaSaver {
     for (a in page.items) {
       val f = File(a.path)
       if (!f.isFile) continue
-      if (saved(a.id)) f.delete()
-      else {
+      if (saved(a.id)) {
+        val uriOutcome = prefs.getString("uri:${a.id}", null)?.let { verifyUri(Uri.parse(it)) }
+        val fileExists = prefs.getString("file:${a.id}", null)?.let { File(it).isFile } ?: false
+        if (uriOutcome == VerifyOutcome.Present || fileExists) {
+          f.delete()
+        } else if (uriOutcome == VerifyOutcome.Missing || (!fileExists && uriOutcome == null)) {
+          clearLocalMeta(a.id)
+          save(core, a.id, a.thumb)
+          if (saved(a.id)) exported++
+        }
+      } else {
         save(core, a.id, null)
         if (saved(a.id)) exported++
       }
     }
     exported
+  }
+
+  /** Resolves an exported MediaStore item by display name or title when DB/local cache was lost. */
+  fun findInMediaStore(fileName: String?, title: String?, kind: String): Uri? {
+    if (Build.VERSION.SDK_INT < 29 || !::app.isInitialized) return null
+    val safeName = fileName?.takeIf { it.isNotBlank() }?.let(::safeMediaDisplayName)
+    val cleanTitle = title?.trim()?.takeIf { it.isNotBlank() }
+    if (safeName == null && cleanTitle == null) return null
+    val collections = when (kind) {
+      "audio" -> listOf(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
+      "image" -> listOf(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
+      "video" -> listOf(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
+      else -> listOf(
+        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+      )
+    }
+    val projection = arrayOf(
+      MediaStore.MediaColumns._ID,
+      MediaStore.MediaColumns.DISPLAY_NAME,
+      MediaStore.MediaColumns.TITLE,
+      MediaStore.MediaColumns.RELATIVE_PATH,
+    )
+    for (col in collections) {
+      val hit = runCatching {
+        app.contentResolver.query(
+          col,
+          projection,
+          "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+          arrayOf("%LibreGet%"),
+          "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )?.use { c ->
+          val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+          val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+          val titleIdx = c.getColumnIndex(MediaStore.MediaColumns.TITLE)
+          while (c.moveToNext()) {
+            val rowName = if (nameIdx >= 0) c.getString(nameIdx) else null
+            val rowTitle = if (titleIdx >= 0) c.getString(titleIdx) else null
+            if ((safeName != null && rowName == safeName) || (cleanTitle != null && rowTitle == cleanTitle)) {
+              return@use Uri.withAppendedPath(col, c.getLong(idIdx).toString())
+            }
+          }
+          null
+        }
+      }.getOrNull()
+      if (hit != null) return hit
+    }
+    return null
   }
 
   internal fun classifyAssetVerification(
@@ -345,6 +413,13 @@ object MediaSaver {
     return if (ageMs >= ORPHAN_GRACE_MS) VerifyOutcome.Missing else VerifyOutcome.Unreadable
   }
 
+  internal fun classifyMediaStoreCursor(
+    hasCursor: Boolean,
+    hasRow: Boolean,
+    isTrashed: Boolean,
+  ): VerifyOutcome? =
+    if (!hasCursor || !hasRow || isTrashed) VerifyOutcome.Missing else null
+
   private fun verifyUri(uri: Uri): VerifyOutcome {
     val resolver = app.contentResolver
     if ("content".equals(uri.scheme, ignoreCase = true) && MediaStore.AUTHORITY == uri.authority) {
@@ -354,24 +429,27 @@ object MediaSaver {
         arrayOf(MediaStore.MediaColumns._ID)
       }
       val rowOutcome: VerifyOutcome? = try {
-        resolver.query(uri, projection, null, null, null)?.use { c ->
-          if (!c.moveToFirst()) return VerifyOutcome.Missing
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val cursor = resolver.query(uri, projection, null, null, null)
+        cursor?.use { c ->
+          val hasRow = c.moveToFirst()
+          val trashed = if (hasRow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val trashIdx = c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
-            if (trashIdx >= 0 && c.getInt(trashIdx) == 1) return VerifyOutcome.Missing
+            trashIdx >= 0 && c.getInt(trashIdx) == 1
+          } else {
+            false
           }
-          null
-        } ?: return VerifyOutcome.Missing
+          classifyMediaStoreCursor(hasCursor = true, hasRow = hasRow, isTrashed = trashed)
+        } ?: classifyMediaStoreCursor(hasCursor = false, hasRow = false, isTrashed = false)
       } catch (_: SecurityException) {
         return VerifyOutcome.Unreadable
       } catch (_: Exception) {
         null
       }
-      if (rowOutcome != null) return rowOutcome
+      if (rowOutcome == VerifyOutcome.Missing) return VerifyOutcome.Missing
     }
     return try {
-      resolver.openAssetFileDescriptor(uri, "r")?.use { }
-        ?.let { VerifyOutcome.Present } ?: VerifyOutcome.Missing
+      val afd = resolver.openAssetFileDescriptor(uri, "r") ?: return VerifyOutcome.Missing
+      afd.use { VerifyOutcome.Present }
     } catch (_: FileNotFoundException) {
       VerifyOutcome.Missing
     } catch (_: SecurityException) {

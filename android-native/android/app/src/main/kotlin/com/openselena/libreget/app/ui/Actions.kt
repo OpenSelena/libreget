@@ -208,7 +208,15 @@ object AssetOps {
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-  private suspend fun intentFor(context: Context, id: Long, action: String, fallbackPath: String? = null): Intent? {
+  private suspend fun intentFor(
+    context: Context,
+    id: Long,
+    action: String,
+    fallbackPath: String? = null,
+    fallbackTitle: String? = null,
+    fallbackKind: String = "video",
+    fallbackFileName: String? = null,
+  ): Intent? {
     val a = LibreGetRuntime.asset(id)
     if (a != null) {
       var uri = MediaSaver.uriFor(a)
@@ -221,11 +229,21 @@ object AssetOps {
       }
     }
     val localPath = fallbackPath?.takeIf { it.isNotBlank() } ?: a?.path?.takeIf { it.isNotBlank() }
-    val localUri = localPath?.let { MediaSaver.uriForFile(it) }
+    val localUri = localPath?.let { raw ->
+      if (raw.startsWith("content://", ignoreCase = true)) Uri.parse(raw) else MediaSaver.uriForFile(raw)
+    }
     if (localPath != null && localUri != null) {
-      val kind = a?.kind ?: "video"
+      val kind = a?.kind ?: fallbackKind
       val mime = MediaSaver.mediaStoreMimeOf(localPath, kind)
-      return buildIntent(action, localUri, mime, a?.title ?: java.io.File(localPath).nameWithoutExtension)
+      return buildIntent(action, localUri, mime, a?.title ?: fallbackTitle ?: java.io.File(localPath).nameWithoutExtension)
+    }
+    val name = fallbackFileName?.takeIf { it.isNotBlank() } ?: localPath?.let { java.io.File(it).name }
+    val kind = a?.kind ?: fallbackKind
+    val title = a?.title ?: fallbackTitle
+    val exported = MediaSaver.findInMediaStore(name, title, kind)
+    if (exported != null) {
+      val mime = MediaSaver.mediaStoreMimeOf(name.orEmpty(), kind)
+      return buildIntent(action, exported, mime, title ?: "Media")
     }
     return null
   }
@@ -254,12 +272,36 @@ object AssetOps {
   }
 
   suspend fun open(context: Context, asset: com.openselena.libreget.app.model.Asset) {
-    val i = if (asset.device != null) intentForSavedRemote(asset, Intent.ACTION_VIEW) else intentFor(context, asset.id, Intent.ACTION_VIEW)
+    val i = if (asset.device != null) {
+      intentForSavedRemote(asset, Intent.ACTION_VIEW)
+    } else {
+      intentFor(
+        context,
+        asset.id,
+        Intent.ACTION_VIEW,
+        fallbackPath = asset.mediaUri ?: asset.src.takeIf { it.startsWith("/") },
+        fallbackTitle = asset.title,
+        fallbackKind = asset.kind,
+        fallbackFileName = asset.fileName,
+      )
+    }
     launch(context, i, null, "Failed opening asset ${asset.id}")
   }
 
   suspend fun share(context: Context, asset: com.openselena.libreget.app.model.Asset) {
-    val i = if (asset.device != null) intentForSavedRemote(asset, Intent.ACTION_SEND) else intentFor(context, asset.id, Intent.ACTION_SEND)
+    val i = if (asset.device != null) {
+      intentForSavedRemote(asset, Intent.ACTION_SEND)
+    } else {
+      intentFor(
+        context,
+        asset.id,
+        Intent.ACTION_SEND,
+        fallbackPath = asset.mediaUri ?: asset.src.takeIf { it.startsWith("/") },
+        fallbackTitle = asset.title,
+        fallbackKind = asset.kind,
+        fallbackFileName = asset.fileName,
+      )
+    }
     launch(context, i, context.getString(R.string.ctx_share), "Failed sharing asset ${asset.id}")
   }
 

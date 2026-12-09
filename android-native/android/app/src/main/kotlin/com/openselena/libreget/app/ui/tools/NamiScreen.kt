@@ -1,13 +1,21 @@
 package com.openselena.libreget.app.ui.tools
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import com.openselena.libreget.glass.controls.Radius
+import com.openselena.libreget.glass.theme.monospaced
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,14 +69,17 @@ fun NamiScreen(
   val profiles by LibreGetRuntime.namiProfiles.collectAsState()
   val accounts by LibreGetRuntime.accounts.collectAsState()
   val busy by LibreGetRuntime.namiBusy.collectAsState()
+  val cancelling by LibreGetRuntime.namiCancelling.collectAsState()
   val progress by LibreGetRuntime.namiProgress.collectAsState()
   val status by LibreGetRuntime.namiStatus.collectAsState()
+  val logs by LibreGetRuntime.namiLogs.collectAsState()
 
   var selectedFilter by rememberSaveable { mutableStateOf("all") }
   var sinceFilter by rememberSaveable { mutableStateOf("") }
   var limitFilter by rememberSaveable { mutableStateOf(0) }
   var resumeCheckpoint by rememberSaveable { mutableStateOf(true) }
   var writeMetadata by rememberSaveable { mutableStateOf(false) }
+  var showLogs by rememberSaveable { mutableStateOf(false) }
   var showAddDialog by rememberSaveable { mutableStateOf(false) }
   var addPlatform by rememberSaveable { mutableStateOf("auto") }
   var addInput by rememberSaveable { mutableStateOf("") }
@@ -180,7 +191,7 @@ fun NamiScreen(
       )
     }
 
-    if (busy || !status.isNullOrBlank()) {
+    if (busy || !status.isNullOrBlank() || logs.isNotEmpty()) {
       GroupedSection(header = str(R.string.nami_progress_header)) {
         Column(
           Modifier.fillMaxWidth().padding(16.dp),
@@ -215,8 +226,56 @@ fun NamiScreen(
           }
           if (busy) {
             ProgressBar(0f, indeterminate = true)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-              LinkButton(str(R.string.job_cancel), onClick = { LibreGetRuntime.cancelNami() })
+          }
+          Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            LinkButton(
+              if (showLogs) str(R.string.nami_logs_hide) else "${str(R.string.nami_logs_show)} (${logs.size})",
+              onClick = { showLogs = !showLogs },
+            )
+            if (busy) {
+              SecondaryButton(
+                title = if (cancelling) str(R.string.nami_cancelling) else str(R.string.job_cancel),
+                sf = Sym.xmark,
+                compact = true,
+                enabled = !cancelling,
+                onClick = { LibreGetRuntime.cancelNami() },
+              )
+            }
+          }
+          if (showLogs) {
+            val logScroll = rememberScrollState()
+            LaunchedEffect(logs.size) {
+              if (logs.isNotEmpty()) logScroll.scrollTo(logScroll.maxValue)
+            }
+            Column(
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Radius.md))
+                .background(Palette.well)
+                .padding(10.dp)
+                .heightIn(max = 180.dp)
+                .verticalScroll(logScroll),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              if (logs.isEmpty()) {
+                Text(
+                  str(R.string.nami_logs_empty),
+                  style = LibreGetType.caption.monospaced(),
+                  color = Palette.ink4,
+                )
+              } else {
+                logs.forEach { entry ->
+                  Text(
+                    entry,
+                    style = LibreGetType.caption.monospaced(),
+                    color = Palette.ink2,
+                  )
+                }
+              }
             }
           }
         }
@@ -366,6 +425,12 @@ private fun CreatorRow(
           sf = Sym.squareStack,
           compact = true,
           onClick = { if (!busy) onPull("stories") },
+        )
+        SecondaryButton(
+          title = str(R.string.nami_btn_highlights),
+          sf = Sym.photoOnRectangleAngled,
+          compact = true,
+          onClick = { if (!busy) onPull("highlights") },
         )
       }
     }

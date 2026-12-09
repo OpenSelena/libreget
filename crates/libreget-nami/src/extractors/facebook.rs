@@ -321,7 +321,11 @@ pub fn rewrite_facebook_host(raw_url: &str, target_host: &str) -> String {
 
 pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Result<ExtractReport> {
     let username = ctx.profile.username.as_str();
-    let http = NamiHttpClient::new(client, vec![("Referer", "https://www.facebook.com/")]);
+    let http = NamiHttpClient::with_user_agent(
+        client,
+        ctx.user_agent,
+        vec![("Referer", "https://www.facebook.com/")],
+    );
     let mut report = ExtractReport::default();
 
     ctx.progress(
@@ -354,11 +358,6 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         } else {
             format!("https://www.facebook.com/{username}/{target_path}")
         };
-        let mbasic_url = if is_reel {
-            rewrite_facebook_host(&ctx.profile.clean_url, "mbasic.facebook.com")
-        } else {
-            format!("https://mbasic.facebook.com/{username}/{target_path}")
-        };
         let mobile_url = if is_reel {
             rewrite_facebook_host(&ctx.profile.clean_url, "m.facebook.com")
         } else {
@@ -366,7 +365,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         };
 
         let mut current_url = desktop_url.clone();
-        let mut html = http
+        let desktop_res = http
             .fetch_text(
                 &desktop_url,
                 RequestConfig {
@@ -378,65 +377,64 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                 },
                 ctx.cancel,
             )
-            .await
-            .unwrap_or_default();
+            .await;
+        if ctx.cancel.is_cancelled() {
+            return Err(anyhow!("Aborted"));
+        }
+        let mut first_err: Option<String> = desktop_res.as_ref().err().map(ToString::to_string);
+        let mut html = desktop_res.unwrap_or_default();
 
-        let mut initial_items = extract_facebook_media_from_html(&html, username);
+        let initial_items = extract_facebook_media_from_html(&html, username);
 
         if initial_items.is_empty() {
             ctx.progress(
                 "Profile",
                 report.items_emitted,
-                format!("Desktop yielded 0 items. Falling back to mbasic.facebook.com for @{username}/{target_path}..."),
+                format!("Trying mobile Facebook feed for @{username}/{target_path}..."),
             );
-            if let Ok(mbasic_html) = http
+            match http
                 .fetch_text(
-                    &mbasic_url,
+                    &mobile_url,
                     RequestConfig {
                         cookie_path: ctx.cookie_path,
                         cookie_domain: Some("facebook.com"),
-                        retries: 1,
+                        retries: 0,
                         timeout_ms: 5000,
-                        headers: vec![("Referer", "https://mbasic.facebook.com/")],
+                        headers: vec![
+                            ("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"),
+                            ("sec-ch-ua-mobile", "?1"),
+                            ("sec-ch-ua-platform", "\"Android\""),
+                            ("Referer", "https://m.facebook.com/"),
+                        ],
                         ..Default::default()
                     },
                     ctx.cancel,
                 )
                 .await
             {
-                let mbasic_items = extract_facebook_media_from_html(&mbasic_html, username);
-                if !mbasic_items.is_empty() || mbasic_html.len() > 200 {
-                    html = mbasic_html;
-                    current_url = mbasic_url;
-                    initial_items = mbasic_items;
-                }
-            }
-
-            if initial_items.is_empty() {
-                if let Ok(mobile_html) = http
-                    .fetch_text(
-                        &mobile_url,
-                        RequestConfig {
-                            cookie_path: ctx.cookie_path,
-                            cookie_domain: Some("facebook.com"),
-                            retries: 0,
-                            timeout_ms: 5000,
-                            headers: vec![
-                                ("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"),
-                                ("Referer", "https://m.facebook.com/"),
-                            ],
-                            ..Default::default()
-                        },
-                        ctx.cancel,
-                    )
-                    .await
-                {
+                Ok(mobile_html) => {
                     let mobile_items = extract_facebook_media_from_html(&mobile_html, username);
                     if !mobile_items.is_empty() {
                         html = mobile_html;
                         current_url = mobile_url;
                     }
                 }
+                Err(e) => {
+                    if ctx.cancel.is_cancelled() {
+                        return Err(anyhow!("Aborted"));
+                    }
+                    if first_err.is_none() {
+                        first_err = Some(e.to_string());
+                    }
+                }
+            }
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
+        }
+        if html.is_empty() && report.items_emitted == 0 {
+            if let Some(err) = first_err {
+                return Err(anyhow!("Facebook Tier-1 failed for @{username}: {err}"));
             }
         }
 
@@ -511,14 +509,23 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                 )
                 .await
             else {
+                if ctx.cancel.is_cancelled() {
+                    return Err(anyhow!("Aborted"));
+                }
                 break;
             };
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
             current_url = next_url;
             html = next_html;
             page += 1;
         }
     }
 
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
     report.completed_cleanly = report.items_emitted > 0;
     Ok(report)
 }

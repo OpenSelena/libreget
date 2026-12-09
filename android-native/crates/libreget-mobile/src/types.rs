@@ -685,6 +685,7 @@ pub struct NamiProgress {
     pub stage: Option<String>,
     pub stage_index: u32,
     pub stage_total: u32,
+    pub is_log: bool,
 }
 
 impl From<libreget_mobile_core::nami::DownloadProgress> for NamiProgress {
@@ -698,6 +699,7 @@ impl From<libreget_mobile_core::nami::DownloadProgress> for NamiProgress {
             stage: p.stage,
             stage_index: p.stage_index,
             stage_total: p.stage_total,
+            is_log: p.is_log,
         }
     }
 }

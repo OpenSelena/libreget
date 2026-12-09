@@ -291,6 +291,8 @@ async fn ensure_guest_token(http: &NamiHttpClient, ctx: &ExtractContext<'_>) -> 
 async fn fetch_user_rest_id(
     http: &NamiHttpClient,
     username: &str,
+    auth_headers: &[(String, String)],
+    has_session_auth: bool,
     ctx: &ExtractContext<'_>,
 ) -> Result<String> {
     if let Some(id) = username.strip_prefix("id:") {
@@ -330,7 +332,11 @@ async fn fetch_user_rest_id(
         ));
     }
 
-    ensure_guest_token(http, ctx).await?;
+    if !has_session_auth {
+        ensure_guest_token(http, ctx).await?;
+    } else if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
 
     let variables = serde_json::json!({
         "screen_name": username,
@@ -349,6 +355,7 @@ async fn fetch_user_rest_id(
             RequestConfig {
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("x.com"),
+                dyn_headers: auth_headers.to_vec(),
                 retries: 0,
                 timeout_ms: 4000,
                 ..Default::default()
@@ -366,6 +373,9 @@ async fn fetch_user_rest_id(
         {
             return Ok(rest_id.to_string());
         }
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
     }
 
     let syndi = Url::parse_with_params(
@@ -407,8 +417,9 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
     let username = ctx.profile.username.as_str();
     let is_likes = username == "i_history_likes" || ctx.profile.clean_url.ends_with("/likes");
     let bearer = format!("Bearer {TWITTER_BEARER_TOKEN}");
-    let http = NamiHttpClient::new(
+    let http = NamiHttpClient::with_user_agent(
         client,
+        ctx.user_agent,
         vec![
             ("Authorization", &bearer),
             ("Referer", "https://x.com/"),
@@ -418,6 +429,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
     );
 
     let mut auth_headers: Vec<(String, String)> = Vec::new();
+    let mut has_session_auth = false;
     if let Some(cp) = ctx.cookie_path {
         let mut cookies = load_cookies_from_path(cp, Some("x.com")).await;
         if !cookies.contains_key("ct0") && !cookies.contains_key("auth_token") {
@@ -430,6 +442,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             auth_headers.push(("x-csrf-token".into(), ct0.clone()));
         }
         if cookies.contains_key("auth_token") {
+            has_session_auth = true;
             auth_headers.push(("x-twitter-auth-type".into(), "OAuth2Session".into()));
         }
     }
@@ -444,7 +457,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         },
     );
 
-    let user_id = fetch_user_rest_id(&http, username, ctx).await?;
+    let user_id = fetch_user_rest_id(&http, username, &auth_headers, has_session_auth, ctx).await?;
     let endpoint = if is_likes {
         "https://x.com/i/api/graphql/TGEKkJG_meudeaFcqaxM-Q/Likes"
     } else {
@@ -480,7 +493,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             &[("variables", &vars.to_string()), ("features", &features)],
         )?;
 
-        let Ok(res) = http
+        let res = match http
             .fetch_json(
                 url.as_str(),
                 RequestConfig {
@@ -492,8 +505,17 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                 ctx.cancel,
             )
             .await
-        else {
-            break;
+        {
+            Ok(v) => v,
+            Err(e) => {
+                if ctx.cancel.is_cancelled() {
+                    return Err(anyhow!("Aborted"));
+                }
+                if report.items_emitted == 0 {
+                    return Err(e);
+                }
+                break;
+            }
         };
 
         if let Some(errors) = res.get("errors").and_then(|e| e.as_array()) {
@@ -625,6 +647,9 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         }
     }
 
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
     report.completed_cleanly = report.items_emitted > 0;
     Ok(report)
 }

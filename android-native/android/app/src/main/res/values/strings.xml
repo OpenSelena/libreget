@@ -348,6 +348,11 @@
   <string name="nami_btn_videos">Videos</string>
   <string name="nami_btn_photos">Photos</string>
   <string name="nami_btn_stories">Stories</string>
+  <string name="nami_btn_highlights">Highlights</string>
+  <string name="nami_cancelling">Stopping...</string>
+  <string name="nami_logs_show">Show logs</string>
+  <string name="nami_logs_hide">Hide logs</string>
+  <string name="nami_logs_empty">Waiting for logs...</string>
   <string name="nami_delete_title">Remove profile?</string>
   <string name="nami_add_title">Add profile</string>
   <string name="nami_add_hint">Paste a profile link or enter an @username</string>

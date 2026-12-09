@@ -136,7 +136,22 @@ object LibreGetRuntime {
   private val _namiStatus = MutableStateFlow<String?>(null)
   val namiStatus: StateFlow<String?> = _namiStatus.asStateFlow()
 
+  private val _namiCancelling = MutableStateFlow(false)
+  val namiCancelling: StateFlow<Boolean> = _namiCancelling.asStateFlow()
+
+  private val _namiLogs = MutableStateFlow<List<String>>(emptyList())
+  val namiLogs: StateFlow<List<String>> = _namiLogs.asStateFlow()
+
   private var namiCancel: CancelToken? = null
+
+  private fun appendNamiLog(line: String) {
+    val clean = line.trim()
+    if (clean.isEmpty()) return
+    _namiLogs.update { prev ->
+      if (prev.lastOrNull() == clean) prev
+      else (prev + clean).takeLast(150)
+    }
+  }
 
   private val _telegramEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 64)
   val telegramEvents: SharedFlow<Pair<String, String>> = _telegramEvents.asSharedFlow()
@@ -237,7 +252,9 @@ object LibreGetRuntime {
 
   private object NamiHandler : NamiListener {
     override fun onProgress(progress: NamiProgress) {
-      if (namiCancel?.isCancelled() == true) return
+      val line = progress.stage?.takeIf { it.isNotBlank() }?.let { "[$it] ${progress.message}" } ?: progress.message
+      appendNamiLog(line)
+      if (progress.isLog || namiCancel?.isCancelled() == true) return
       _namiProgress.value = progress
       _namiStatus.value = progress.message
     }
@@ -685,8 +702,11 @@ object LibreGetRuntime {
     val token = CancelToken()
     namiCancel = token
     _namiBusy.value = true
+    _namiCancelling.value = false
     _namiProgress.value = null
+    _namiLogs.value = emptyList()
     _namiStatus.value = "Starting..."
+    appendNamiLog("Starting ${platform ?: "creator"} ($contentType): $url")
     val opts = NamiFilterOptions(
       since = since?.takeIf { it.isNotBlank() },
       until = until?.takeIf { it.isNotBlank() },
@@ -708,13 +728,16 @@ object LibreGetRuntime {
         )
       }
       _namiBusy.value = false
+      _namiCancelling.value = false
       _namiProgress.value = null
       namiCancel = null
       refreshNamiProfiles()
-      _namiStatus.value = result.fold(
+      val msg = result.fold(
         onSuccess = { it.message },
         onFailure = { it.message ?: "Nami download failed" },
       )
+      appendNamiLog(msg)
+      _namiStatus.value = msg
     }
   }
 
@@ -732,8 +755,11 @@ object LibreGetRuntime {
     val token = CancelToken()
     namiCancel = token
     _namiBusy.value = true
+    _namiCancelling.value = false
     _namiProgress.value = null
+    _namiLogs.value = emptyList()
     _namiStatus.value = "Pulling saved creators..."
+    appendNamiLog("Starting batch pull (${platform ?: "all"})")
     val opts = NamiFilterOptions(
       since = since?.takeIf { it.isNotBlank() },
       until = until?.takeIf { it.isNotBlank() },
@@ -746,20 +772,25 @@ object LibreGetRuntime {
         c.namiPullAllWithOptions(platform, earlyExitThreshold, opts, token)
       }
       _namiBusy.value = false
+      _namiCancelling.value = false
       _namiProgress.value = null
       namiCancel = null
       refreshNamiProfiles()
-      _namiStatus.value = result.fold(
+      val msg = result.fold(
         onSuccess = { it.message },
         onFailure = { it.message ?: "Batch pull failed" },
       )
+      appendNamiLog(msg)
+      _namiStatus.value = msg
     }
   }
 
   fun cancelNami() {
+    if (_namiCancelling.value) return
+    _namiCancelling.value = true
     namiCancel?.cancel()
-    _namiProgress.value = null
-    _namiStatus.value = "Cancelling..."
+    _namiStatus.value = "Stopping..."
+    appendNamiLog("Cancel requested — stopping...")
   }
 
   suspend fun telegramCall(command: String, args: JSONObject = JSONObject()): Result<String> =

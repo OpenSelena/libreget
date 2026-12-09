@@ -179,6 +179,7 @@ pub struct Tier1RunRequest {
     pub resume: bool,
     pub write_metadata: bool,
     pub skip_sleep: bool,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

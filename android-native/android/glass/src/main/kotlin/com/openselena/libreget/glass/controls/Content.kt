@@ -349,15 +349,19 @@ fun PrimaryButton(title: String, onClick: () -> Unit, modifier: Modifier = Modif
 
 /** 次要按钮（桌面端设置里的「更改」「登录」）：白色胶囊 + --sh-card，墨色字；danger 时字是 --err */
 @Composable
-fun SecondaryButton(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, sf: String? = null, danger: Boolean = false, compact: Boolean = false) {
-  val c = if (danger) Palette.err else Palette.ink
+fun SecondaryButton(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, sf: String? = null, danger: Boolean = false, compact: Boolean = false, enabled: Boolean = true) {
+  val c = when {
+    !enabled -> Palette.ink4
+    danger -> Palette.err
+    else -> Palette.ink
+  }
   Row(
     modifier
-      .heightIn(min = if (compact) 32.dp else 44.dp)
+      .heightIn(min = if (compact) 36.dp else 44.dp)
       .cardShadow(if (compact) 16.dp else 22.dp)
       .clip(CircleShape)
       .background(Palette.card)
-      .clickable(role = Role.Button, onClick = onClick)
+      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
       .padding(horizontal = if (compact) 12.dp else 18.dp, vertical = if (compact) 6.dp else 10.dp),
     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     verticalAlignment = Alignment.CenterVertically,
@@ -369,13 +373,13 @@ fun SecondaryButton(title: String, onClick: () -> Unit, modifier: Modifier = Mod
 
 /** 文字链接按钮（桌面端「马上开始」）：强调色文字（--accent-ink） */
 @Composable
-fun LinkButton(title: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun LinkButton(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
   Text(
     title,
     style = LibreGetType.footnote.weight(FontWeight.Medium),
-    color = Palette.accentInk,
+    color = if (enabled) Palette.accentInk else Palette.ink4,
     maxLines = 1,
-    modifier = modifier.clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
+    modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp),
   )
 }
 

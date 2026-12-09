@@ -1040,6 +1040,18 @@ pub fn kill_tree(root: u32) {
     }
 }
 
+/// Terminates the spawned process group on Unix so grandchildren cannot outlive cancel under Android `/proc` restrictions.
+#[cfg(unix)]
+pub fn kill_process_group(root: u32) {
+    let me = std::process::id() as i32;
+    let p = root as i32;
+    if p > 1 && p != me {
+        unsafe {
+            sys::kill(-p, sys::SIGKILL);
+        }
+    }
+}
+
 /// 结束一个进程和它的全部子孙（Windows）：先结束它的 Job（`spawn` 时放进去的，组里的子孙一起结束），
 /// 再按进程快照找不在组里的子孙逐个结束（放进 Job 之前那一瞬间起的、Job 没建成的），看两遍，接住正在起的。
 /// Windows 的进程号会复用，父进程号对得上还要看创建时间：比父进程早创建的不是它的孩子

@@ -224,13 +224,17 @@ private fun ActionRow(item: DownloadItem, view: JobView, onDismiss: () -> Unit) 
           SecondaryButton(
             str(R.string.asset_play),
             onClick = {
+              val rawPath = j.path.orEmpty()
+              val name = rawPath.substringAfterLast('/')
               assets.open(
                 com.openselena.libreget.app.model.Asset(
                   id = id,
                   kind = if (j.audio) "audio" else "video",
                   title = j.title,
-                  src = j.path.orEmpty(),
-                  fmt = "",
+                  src = j.src,
+                  fmt = j.fmt,
+                  mediaUri = rawPath.takeIf { it.isNotBlank() },
+                  fileName = name,
                 ),
               )
             },

@@ -69,6 +69,48 @@ pub struct DownloadProgress {
     pub stage: Option<String>,
     pub stage_index: u32,
     pub stage_total: u32,
+    #[serde(default)]
+    pub is_log: bool,
+}
+
+fn resolve_nami_user_agent(login_store: Option<&FileStore>) -> String {
+    if let Some(ua) = login_store.and_then(|s| s.stored_user_agent()) {
+        return ua;
+    }
+    if cfg!(target_os = "android") {
+        DEFAULT_UA.to_string()
+    } else {
+        login::login_user_agent()
+    }
+}
+
+fn is_windows_chrome_ua(ua: &str) -> bool {
+    let lower = ua.to_ascii_lowercase();
+    lower.contains("windows") && lower.contains("chrome/") && !lower.contains("edg/")
+}
+
+fn emit_log(
+    on_progress: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
+    download_id: &str,
+    url: &str,
+    platform: &str,
+    files_downloaded: u32,
+    stage: Option<&str>,
+    stage_index: u32,
+    stage_total: u32,
+    message: impl Into<String>,
+) {
+    on_progress(DownloadProgress {
+        download_id: download_id.to_string(),
+        url: url.to_string(),
+        platform: platform.to_string(),
+        message: message.into(),
+        files_downloaded,
+        stage: stage.map(ToString::to_string),
+        stage_index,
+        stage_total,
+        is_log: true,
+    });
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -636,30 +678,47 @@ fn platform_sleep(platform: &str) -> &'static str {
 }
 
 pub fn build_gallery_dl_args(opts: &GalleryDlArgsOptions) -> Vec<String> {
+    let effective_ua = opts.user_agent.unwrap_or(DEFAULT_UA);
     let mut args = vec![
         "-D".to_string(),
         opts.dest_dir.to_string_lossy().to_string(),
         "-o".to_string(),
-        format!("user-agent={}", opts.user_agent.unwrap_or(DEFAULT_UA)),
+        format!("user-agent={effective_ua}"),
         "-o".to_string(),
         "cookies-update=false".to_string(),
-        "-o".to_string(),
-        "headers.sec-ch-ua=\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\""
-            .to_string(),
-        "-o".to_string(),
-        "headers.sec-ch-ua-mobile=?0".to_string(),
-        "-o".to_string(),
-        "headers.sec-ch-ua-platform=\"Windows\"".to_string(),
+    ];
+    if is_windows_chrome_ua(effective_ua) {
+        args.extend([
+            "-o".to_string(),
+            "headers.sec-ch-ua=\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"".to_string(),
+            "-o".to_string(),
+            "headers.sec-ch-ua-mobile=?0".to_string(),
+            "-o".to_string(),
+            "headers.sec-ch-ua-platform=\"Windows\"".to_string(),
+        ]);
+    } else if effective_ua.to_ascii_lowercase().contains("android") {
+        args.extend([
+            "-o".to_string(),
+            "headers.sec-ch-ua-mobile=?1".to_string(),
+            "-o".to_string(),
+            "headers.sec-ch-ua-platform=\"Android\"".to_string(),
+        ]);
+    }
+    args.extend([
         "--download-archive".to_string(),
-        opts.dest_dir.join(GDL_ARCHIVE).to_string_lossy().to_string(),
+        opts.dest_dir
+            .join(GDL_ARCHIVE)
+            .to_string_lossy()
+            .to_string(),
         "--retries".to_string(),
         "3".to_string(),
         "--sleep-429".to_string(),
         "10".to_string(),
+        "--verbose".to_string(),
         // Pure-Python print postprocessor avoids spawning `/bin/sh` (`--exec`) inside Android sandboxes.
         "--Print".to_string(),
         "after:FILE_OK:{_path}".to_string(),
-    ];
+    ]);
 
     if let Some(threshold) = opts.abort_after_duplicates {
         if threshold > 0 {
@@ -1042,6 +1101,7 @@ impl Tier1Hooks for AndroidTier1Hooks {
             stage: Some(ev.stage),
             stage_index: self.stage_index,
             stage_total: self.stage_total,
+            is_log: false,
         });
     }
 
@@ -1065,16 +1125,19 @@ impl Tier1Hooks for AndroidTier1Hooks {
             if self.cancel.is_cancelled() {
                 return;
             }
-            if let Ok((asset_id, thumb)) = import_downloaded_file_with_caption(
-                &self.core,
-                &path,
-                &self.page_url,
-                &self.platform,
-                &self.username,
-                caption.as_deref(),
-            )
-            .await
-            {
+            let imported = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return,
+                res = import_downloaded_file_with_caption(
+                    &self.core,
+                    &path,
+                    &self.page_url,
+                    &self.platform,
+                    &self.username,
+                    caption.as_deref(),
+                ) => res,
+            };
+            if let Ok((asset_id, thumb)) = imported {
                 self.asset_ids
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -1183,7 +1246,7 @@ pub async fn run_download_with_options(
 
     let cookie_file = prepare_cookie_file(core, login_store, &plat);
     let cookie_path = cookie_file.as_ref().map(|f| f.path());
-    let ua = login::login_user_agent();
+    let ua = resolve_nami_user_agent(login_store);
     let has_cookies = cookie_path.is_some();
 
     let since_ts = parse_date_boundary(options.since.as_deref(), Boundary::Since);
@@ -1313,6 +1376,7 @@ pub async fn run_download_with_options(
                 resume: options.resume,
                 write_metadata: options.write_metadata,
                 skip_sleep: false,
+                user_agent: Some(ua.clone()),
             };
 
             let t1_outcome = run_tier1(http_client.clone(), &req, hooks, &cancel).await;
@@ -1336,6 +1400,17 @@ pub async fn run_download_with_options(
             if let Some(auth_err) = t1_outcome.auth_error {
                 tier1_explicit_auth = true;
                 t1_all_clean = false;
+                emit_log(
+                    &on_progress,
+                    download_id,
+                    &clean_url,
+                    &plat,
+                    total_files,
+                    Some(sub_dir.stage_label()),
+                    (idx + 1) as u32,
+                    stage_total,
+                    format!("Tier-1 auth blocked: {auth_err}"),
+                );
                 failures.push(format!("{}: {auth_err}", sub_dir.stage_label()));
                 continue;
             }
@@ -1345,7 +1420,36 @@ pub async fn run_download_with_options(
             {
                 t1_all_clean = false;
                 if let Some(err) = t1_outcome.error {
+                    emit_log(
+                        &on_progress,
+                        download_id,
+                        &clean_url,
+                        &plat,
+                        total_files,
+                        Some(sub_dir.stage_label()),
+                        (idx + 1) as u32,
+                        stage_total,
+                        format!(
+                            "Tier-1 failed ({}): {err}; switching to gallery-dl fallback",
+                            sub_dir.stage_label()
+                        ),
+                    );
                     failures.push(format!("Tier 1 ({}): {err}", sub_dir.stage_label()));
+                } else {
+                    emit_log(
+                        &on_progress,
+                        download_id,
+                        &clean_url,
+                        &plat,
+                        total_files,
+                        Some(sub_dir.stage_label()),
+                        (idx + 1) as u32,
+                        stage_total,
+                        format!(
+                            "Tier-1 {} yielded 0 items; trying gallery-dl fallback",
+                            sub_dir.stage_label()
+                        ),
+                    );
                 }
             }
         }
@@ -1435,6 +1539,17 @@ pub async fn run_download_with_options(
 
         let mut stage_count = 0u32;
         if tools.has(Tool::GalleryDl) {
+            on_progress(DownloadProgress {
+                download_id: download_id.to_string(),
+                url: clean_url.clone(),
+                platform: plat.clone(),
+                message: format!("Starting {stage_label}..."),
+                files_downloaded: total_files,
+                stage: Some(stage_label.to_string()),
+                stage_index,
+                stage_total,
+                is_log: false,
+            });
             let args = build_gallery_dl_args(&GalleryDlArgsOptions {
                 dest_dir: &dest_dir,
                 content_type: stage,
@@ -1472,7 +1587,16 @@ pub async fn run_download_with_options(
                 Ok(res) => {
                     stage_count += res.files_count;
                     asset_ids.extend(res.asset_ids);
-                    if !res.success && !res.cancelled {
+                    if res.cancelled || cancel.is_cancelled() {
+                        return Ok(DownloadResult {
+                            success: false,
+                            message: "Download cancelled".to_string(),
+                            files_count: total_files + stage_count,
+                            cancelled: true,
+                            asset_ids,
+                        });
+                    }
+                    if !res.success {
                         failures.push(format!("{stage}: {}", res.message));
                     }
                 }
@@ -1499,6 +1623,7 @@ pub async fn run_download_with_options(
                 stage: Some(stage_label.to_string()),
                 stage_index,
                 stage_total,
+                is_log: false,
             });
             let args = build_yt_dlp_args(&YtDlpArgsOptions {
                 dest_dir: &dest_dir,
@@ -1535,7 +1660,16 @@ pub async fn run_download_with_options(
                 Ok(res) => {
                     stage_count += res.files_count;
                     asset_ids.extend(res.asset_ids);
-                    if !res.success && stage_count == 0 && !res.cancelled {
+                    if res.cancelled || cancel.is_cancelled() {
+                        return Ok(DownloadResult {
+                            success: false,
+                            message: "Download cancelled".to_string(),
+                            files_count: total_files + stage_count,
+                            cancelled: true,
+                            asset_ids,
+                        });
+                    }
+                    if !res.success && stage_count == 0 {
                         failures.push(format!("{stage} (yt-dlp): {}", res.message));
                     }
                 }
@@ -1588,6 +1722,11 @@ async fn run_tool_stage(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.as_std_mut().process_group(0);
+    }
 
     let mut child = cmd
         .spawn()
@@ -1648,11 +1787,12 @@ async fn run_tool_stage(
                 let resolved = resolve_downloaded_path(&dest_out, &raw_path);
                 if resolved.is_file() {
                     let cur = count_out.fetch_add(1, Ordering::SeqCst) + 1;
-                    if let Ok((asset_id, thumb)) = import_downloaded_file(
-                        &core_out, &resolved, &page_out, &plat_out, &user_out,
-                    )
-                    .await
-                    {
+                    let imported = tokio::select! {
+                        biased;
+                        _ = cancel_out.cancelled() => break,
+                        res = import_downloaded_file(&core_out, &resolved, &page_out, &plat_out, &user_out) => res,
+                    };
+                    if let Ok((asset_id, thumb)) = imported {
                         ids_out
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
@@ -1677,8 +1817,22 @@ async fn run_tool_stage(
                         stage: Some(stage_out.clone()),
                         stage_index,
                         stage_total,
+                        is_log: false,
                     });
                 }
+            } else {
+                let cur = count_out.load(Ordering::SeqCst);
+                progress_out(DownloadProgress {
+                    download_id: id_out.clone(),
+                    url: page_out.clone(),
+                    platform: plat_out.clone(),
+                    message: trimmed.to_string(),
+                    files_downloaded: base_count + cur,
+                    stage: Some(stage_out.clone()),
+                    stage_index,
+                    stage_total,
+                    is_log: true,
+                });
             }
         }
     });
@@ -1715,11 +1869,11 @@ async fn run_tool_stage(
                 g.push_back(trimmed.to_string());
             }
             let lower = trimmed.to_ascii_lowercase();
-            if !lower.starts_with("[debug]")
-                && !lower.contains("sleeping")
-                && !cancel_err.is_cancelled()
-            {
+            if !cancel_err.is_cancelled() {
                 let cur = count_err.load(Ordering::SeqCst);
+                let is_noisy = lower.starts_with("[debug]")
+                    || lower.contains("][debug]")
+                    || lower.contains("sleeping");
                 progress_err(DownloadProgress {
                     download_id: id_err.clone(),
                     url: page_err.clone(),
@@ -1729,6 +1883,7 @@ async fn run_tool_stage(
                     stage: Some(stage_err.clone()),
                     stage_index,
                     stage_total,
+                    is_log: is_noisy,
                 });
             }
         }
@@ -1738,6 +1893,8 @@ async fn run_tool_stage(
         biased;
         _ = cancel.cancelled() => {
             if let Some(pid) = child_pid {
+                #[cfg(unix)]
+                crate::tools::kill_process_group(pid);
                 crate::tools::kill_tree(pid);
             }
             let _ = child.kill().await;
@@ -1872,6 +2029,7 @@ pub async fn pull_all_with_options(
             stage: Some(platform_display_name(&p.platform)),
             stage_index: (idx + 1) as u32,
             stage_total: total as u32,
+            is_log: false,
         });
 
         match run_download_with_options(
@@ -2001,6 +2159,31 @@ mod tests {
             .any(|w| w == ["--cookies", "/tmp/auth/c-123.txt"]));
         assert_eq!(args[args.len() - 2], "--");
         assert_eq!(args[args.len() - 1], "https://www.instagram.com/test/");
+    }
+
+    #[test]
+    fn gallery_dl_args_align_android_ua_and_client_hints() {
+        let dest = PathBuf::from("/tmp/nami/instagram/test/photos");
+        let android_ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+        let args = build_gallery_dl_args(&GalleryDlArgsOptions {
+            dest_dir: &dest,
+            content_type: "photos",
+            platform: "instagram",
+            clean_url: "https://www.instagram.com/test/",
+            username: "test",
+            cookie_path: None,
+            user_agent: Some(android_ua),
+            skip_replies: false,
+            abort_after_duplicates: None,
+            since: None,
+            until: None,
+            limit: None,
+            write_metadata: false,
+        });
+        assert!(!args.iter().any(|a| a.contains("Windows")));
+        assert!(args.contains(&"headers.sec-ch-ua-platform=\"Android\"".to_string()));
+        assert!(args.contains(&"headers.sec-ch-ua-mobile=?1".to_string()));
+        assert!(args.contains(&"--verbose".to_string()));
     }
 
     #[test]

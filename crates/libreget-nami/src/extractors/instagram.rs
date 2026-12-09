@@ -401,6 +401,9 @@ async fn fetch_web_tokens(
     else {
         return tokens;
     };
+    if ctx.cancel.is_cancelled() {
+        return tokens;
+    }
 
     if let Some(caps) = eqmc_re().captures(&html) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(caps.get(1).unwrap().as_str()) {
@@ -624,6 +627,9 @@ async fn fetch_next_posts_page(
             return page;
         }
     }
+    if ctx.cancel.is_cancelled() {
+        return PageResult::default();
+    }
 
     if !user_id.is_empty() {
         let vars = serde_json::json!({ "id": user_id, "first": 12, "after": cursor }).to_string();
@@ -679,6 +685,9 @@ async fn fetch_next_posts_page(
                     }
                 }
             }
+        }
+        if ctx.cancel.is_cancelled() {
+            return PageResult::default();
         }
 
         if let Ok(rest_url) = Url::parse_with_params(
@@ -872,10 +881,16 @@ async fn fetch_highlights_tray(
             }
         }
         Err(e) => {
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
             if is_explicit_auth_error(&e.to_string()) {
                 auth_err = Some(anyhow!(ig_auth_error_msg("Highlights")));
             }
         }
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
     }
 
     let url = format!("https://www.instagram.com/api/v1/highlights/{user_id}/highlights_tray/");
@@ -975,6 +990,9 @@ async fn fetch_reels_media(
             }
         }
     }
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
 
     let url = Url::parse_with_params(
         "https://www.instagram.com/api/v1/feed/reels_media/",
@@ -1012,6 +1030,9 @@ async fn fetch_reels_media(
             Ok(Vec::new())
         }
         Err(e) => {
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
             if is_explicit_auth_error(&e.to_string()) {
                 return Err(anyhow!(ig_auth_error_msg("Stories")));
             }
@@ -1022,8 +1043,9 @@ async fn fetch_reels_media(
 
 pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Result<ExtractReport> {
     let username = ctx.profile.username.as_str();
-    let http = NamiHttpClient::new(
+    let http = NamiHttpClient::with_user_agent(
         client,
+        ctx.user_agent,
         vec![
             ("X-IG-App-ID", IG_APP_ID),
             ("Referer", "https://www.instagram.com/"),
@@ -1037,19 +1059,30 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         format!("Fetching Instagram profile @{username}..."),
     );
 
+    let mut profile_err: Option<String> = None;
     let user = match fetch_user_profile(&http, username, ctx).await {
         Ok(u) => Some(u),
         Err(e) => {
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
             let msg = e.to_string();
             if msg.contains("is private") {
                 report.auth_error = Some(msg.clone());
                 return Err(anyhow!(msg));
             }
+            profile_err = Some(msg);
             None
         }
     };
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
 
     let web_tokens = fetch_web_tokens(&http, username, ctx).await;
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
     let mut user_id = user
         .as_ref()
         .and_then(|u| str_field(u, "id").map(ToString::to_string))
@@ -1062,6 +1095,9 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             if let Some(uid) = probe.user_id {
                 user_id = Some(uid);
             }
+        }
+        if ctx.cancel.is_cancelled() {
+            return Err(anyhow!("Aborted"));
         }
     }
 
@@ -1201,16 +1237,32 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         has_next_page = resumed.has_next_page;
         end_cursor = resumed.next_cursor;
     } else if user.is_none() {
-        if let Ok(first_page) =
-            fetch_posts_tab_graphql(&http, username, None, &web_tokens, ctx).await
-        {
-            current_edges = first_page.edges;
-            has_next_page = first_page.has_next_page;
-            end_cursor = first_page.next_cursor;
-            if user_id.is_none() {
-                user_id = first_page.user_id;
+        ctx.progress(
+            ctx.sub_dir.stage_label(),
+            report.items_emitted,
+            format!("Loading Instagram posts feed for @{username}..."),
+        );
+        match fetch_posts_tab_graphql(&http, username, None, &web_tokens, ctx).await {
+            Ok(first_page) => {
+                current_edges = first_page.edges;
+                has_next_page = first_page.has_next_page;
+                end_cursor = first_page.next_cursor;
+                if user_id.is_none() {
+                    user_id = first_page.user_id;
+                }
+            }
+            Err(e) => {
+                if ctx.cancel.is_cancelled() {
+                    return Err(anyhow!("Aborted"));
+                }
+                if profile_err.is_none() {
+                    profile_err = Some(e.to_string());
+                }
             }
         }
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
     }
 
     loop {
@@ -1332,13 +1384,25 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             }
 
             let mut reels_cursor = String::new();
+            let mut emitted_reels_header = false;
             while !ctx.cancel.is_cancelled() {
                 if let Some(lim) = ctx.limit {
                     if report.items_emitted >= lim {
                         break;
                     }
                 }
+                if !emitted_reels_header {
+                    emitted_reels_header = true;
+                    ctx.progress(
+                        "Videos",
+                        report.items_emitted,
+                        format!("Fetching Instagram reels for @{username}..."),
+                    );
+                }
                 let reels_page = fetch_next_reels_page(&http, uid, &reels_cursor, ctx).await;
+                if ctx.cancel.is_cancelled() {
+                    return Err(anyhow!("Aborted"));
+                }
                 if reels_page.edges.is_empty() {
                     break;
                 }
@@ -1400,6 +1464,14 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         }
     }
 
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
+    if report.items_emitted == 0 && user.is_none() {
+        if let Some(err) = profile_err {
+            return Err(anyhow!("Instagram Tier-1 failed for @{username}: {err}"));
+        }
+    }
     report.completed_cleanly = report.items_emitted > 0;
     Ok(report)
 }

@@ -312,7 +312,11 @@ pub fn parse_tiktok_item(item: &serde_json::Value, username: &str) -> Vec<MediaI
 
 pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Result<ExtractReport> {
     let clean_username = ctx.profile.username.trim_start_matches('@');
-    let http = NamiHttpClient::new(client, vec![("Referer", "https://www.tiktok.com/")]);
+    let http = NamiHttpClient::with_user_agent(
+        client,
+        ctx.user_agent,
+        vec![("Referer", "https://www.tiktok.com/")],
+    );
     let mut report = ExtractReport::default();
 
     ctx.progress(
@@ -356,10 +360,18 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         {
             html = re_html;
         }
+        if ctx.cancel.is_cancelled() {
+            return Err(anyhow!("Aborted"));
+        }
     }
 
     let Some(scope) = parse_rehydration_json(&html) else {
-        return Ok(report);
+        if ctx.cancel.is_cancelled() {
+            return Err(anyhow!("Aborted"));
+        }
+        return Err(anyhow!(
+            "TikTok profile data unavailable in HTML response (possible CAPTCHA or region block)"
+        ));
     };
     let user_detail = scope.get("webapp.user-detail");
     let sec_uid = user_detail
@@ -423,6 +435,12 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
     let mut cursor = ctx.initial_cursor("timeline").unwrap_or("0").to_string();
     let mut visited_cursors = HashSet::new();
     let mut has_more = true;
+    let mut api_err: Option<String> = None;
+    ctx.progress(
+        ctx.sub_dir.stage_label(),
+        report.items_emitted,
+        format!("Fetching TikTok feed for @{clean_username}..."),
+    );
 
     while has_more && !ctx.cancel.is_cancelled() {
         if !visited_cursors.insert(cursor.clone()) {
@@ -472,7 +490,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             ],
         )?;
 
-        let res = http
+        let res = match http
             .fetch_json(
                 creator_url.as_str(),
                 RequestConfig {
@@ -484,7 +502,18 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                 ctx.cancel,
             )
             .await
-            .ok();
+        {
+            Ok(v) => Some(v),
+            Err(e) => {
+                if ctx.cancel.is_cancelled() {
+                    return Err(anyhow!("Aborted"));
+                }
+                if api_err.is_none() {
+                    api_err = Some(e.to_string());
+                }
+                None
+            }
+        };
 
         let mut items: Vec<serde_json::Value> = res
             .as_ref()
@@ -522,7 +551,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                     ("post_item_list_request_type", "0"),
                 ],
             )?;
-            let Ok(post_res) = http
+            let post_res = match http
                 .fetch_json(
                     post_url.as_str(),
                     RequestConfig {
@@ -534,8 +563,17 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                     ctx.cancel,
                 )
                 .await
-            else {
-                break;
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    if ctx.cancel.is_cancelled() {
+                        return Err(anyhow!("Aborted"));
+                    }
+                    if api_err.is_none() {
+                        api_err = Some(e.to_string());
+                    }
+                    break;
+                }
             };
             items = post_res
                 .get("itemList")
@@ -623,6 +661,14 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         }
     }
 
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
+    if report.items_emitted == 0 {
+        if let Some(err) = api_err {
+            return Err(anyhow!("TikTok Tier-1 failed for @{clean_username}: {err}"));
+        }
+    }
     if report.items_emitted > 0
         || matches!(ctx.sub_dir, SubDir::All | SubDir::Photos | SubDir::Videos)
     {

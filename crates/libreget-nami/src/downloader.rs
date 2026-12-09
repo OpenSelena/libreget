@@ -189,8 +189,9 @@ pub async fn run_tier1(
     };
 
     let mut archive = load_archive(&req.archive_dir).await;
-    let dl_http = NamiHttpClient::new(
+    let dl_http = NamiHttpClient::with_user_agent(
         client.clone(),
+        req.user_agent.as_deref(),
         vec![("Referer", req.profile.platform.referer())],
     );
 
@@ -213,6 +214,7 @@ pub async fn run_tier1(
             req.resume,
             req.skip_replies,
             req.skip_sleep,
+            req.user_agent.as_deref(),
             cancel,
             tx,
             progress_cb,
@@ -438,6 +440,7 @@ mod tests {
             resume: true,
             write_metadata: true,
             skip_sleep: true,
+            user_agent: None,
         };
 
         let http = NamiHttpClient::new(reqwest::Client::new(), vec![]);

@@ -143,6 +143,41 @@ class MediaSaverTest {
   }
 
   @Test
+  fun classifyMediaStoreCursor_missingOnlyWhenCursorOrRowAbsentOrTrashed() {
+    assertNull(
+      MediaSaver.classifyMediaStoreCursor(
+        hasCursor = true,
+        hasRow = true,
+        isTrashed = false,
+      ),
+    )
+    assertEquals(
+      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.classifyMediaStoreCursor(
+        hasCursor = false,
+        hasRow = false,
+        isTrashed = false,
+      ),
+    )
+    assertEquals(
+      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.classifyMediaStoreCursor(
+        hasCursor = true,
+        hasRow = false,
+        isTrashed = false,
+      ),
+    )
+    assertEquals(
+      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.classifyMediaStoreCursor(
+        hasCursor = true,
+        hasRow = true,
+        isTrashed = true,
+      ),
+    )
+  }
+
+  @Test
   fun safeMediaDisplayName_stripsIllegalCharsPreservingUnicode() {
     assertEquals(
       "KATSEYE (캣츠아이) _Animal_ Official MV.mp4",

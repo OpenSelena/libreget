@@ -25,6 +25,33 @@ pub fn default_chrome_headers() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// Builds coherent default headers for an arbitrary browser UA without leaking mismatched Windows hints.
+pub fn headers_for_user_agent(ua: &str) -> Vec<(String, String)> {
+    let trimmed = ua.trim();
+    if trimmed.is_empty() || trimmed == DEFAULT_USER_AGENT {
+        return default_chrome_headers()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+    }
+    let mut out = vec![
+        ("User-Agent".to_string(), trimmed.to_string()),
+        ("Accept".to_string(), "*/*".to_string()),
+        ("Accept-Language".to_string(), "en-US,en;q=0.9".to_string()),
+    ];
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("chrome/") && !lower.contains("edg/") {
+        if lower.contains("android") {
+            out.push(("sec-ch-ua-mobile".to_string(), "?1".to_string()));
+            out.push(("sec-ch-ua-platform".to_string(), "\"Android\"".to_string()));
+        } else if lower.contains("windows") {
+            out.push(("sec-ch-ua-mobile".to_string(), "?0".to_string()));
+            out.push(("sec-ch-ua-platform".to_string(), "\"Windows\"".to_string()));
+        }
+    }
+    out
+}
+
 pub fn domain_matches(line_domain: &str, filter_domain: &str) -> bool {
     let clean_domain = filter_domain
         .trim()
@@ -176,9 +203,24 @@ pub struct NamiHttpClient {
 
 impl NamiHttpClient {
     pub fn new(client: reqwest::Client, headers: Vec<(&str, &str)>) -> Self {
+        Self::with_user_agent(client, None, headers)
+    }
+
+    pub fn with_user_agent(
+        client: reqwest::Client,
+        user_agent: Option<&str>,
+        headers: Vec<(&str, &str)>,
+    ) -> Self {
         let mut hdr_map = BTreeMap::new();
-        for (k, v) in default_chrome_headers() {
-            hdr_map.insert(k.to_string(), v.to_string());
+        let base = match user_agent.map(str::trim).filter(|u| !u.is_empty()) {
+            Some(ua) => headers_for_user_agent(ua),
+            None => default_chrome_headers()
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        for (k, v) in base {
+            hdr_map.insert(k, v);
         }
         for (k, v) in headers {
             hdr_map.insert(k.to_string(), v.to_string());
@@ -353,7 +395,11 @@ impl NamiHttpClient {
                 url
             ));
         }
-        resp.text().await.context("read HTTP response text")
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow!("Aborted")),
+            res = resp.text() => res.context("read HTTP response text"),
+        }
     }
 
     pub async fn fetch_json(
@@ -379,6 +425,19 @@ impl NamiHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_user_agent_avoids_windows_client_hints() {
+        let android_ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+        let headers = headers_for_user_agent(android_ua);
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == "sec-ch-ua-platform" && v == "\"Android\""));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == "sec-ch-ua-mobile" && v == "?1"));
+        assert!(!headers.iter().any(|(_, v)| v.contains("Windows")));
+    }
 
     #[test]
     fn parses_netscape_cookies_with_domain_and_httponly() {

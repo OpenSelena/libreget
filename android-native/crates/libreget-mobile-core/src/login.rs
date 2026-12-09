@@ -1260,6 +1260,17 @@ impl FileStore {
         })
     }
 
+    pub fn stored_user_agent(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .user_agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    }
+
     fn flush_locked(&self, disk: &FileStoreDisk) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;

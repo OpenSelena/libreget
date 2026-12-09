@@ -609,6 +609,7 @@ pub async fn execute_download_workflow_with_options(
                     resume,
                     write_metadata,
                     skip_sleep: false,
+                    user_agent: None,
                 };
 
                 let t1_res = run_tier1(http_client.clone(), &req, hooks, &reg.cancel_token).await;
