@@ -1,7 +1,7 @@
 use super::{ExtractContext, ExtractReport};
 use crate::http::{sleep_jitter, NamiHttpClient, RequestConfig};
 use crate::{next_random_u64, MediaItem, MediaType, Platform, SubDir};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use base64::Engine as _;
 use regex::Regex;
 use sha2::{Digest, Sha256};

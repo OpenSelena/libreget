@@ -1,7 +1,7 @@
 use super::{ExtractContext, ExtractReport};
 use crate::http::{sleep_jitter, NamiHttpClient, RequestConfig};
 use crate::{MediaItem, MediaType, Platform, SubDir};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
