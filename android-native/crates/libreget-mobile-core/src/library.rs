@@ -288,7 +288,7 @@ impl Library {
             .optional()?;
         if table_sql.is_some_and(|s| !s.to_ascii_uppercase().contains("AUTOINCREMENT")) {
             db.execute_batch("PRAGMA foreign_keys = OFF;")?;
-            let rebuild: Result<()> = db.execute_batch(
+            let rebuild: rusqlite::Result<()> = db.execute_batch(
                 "BEGIN IMMEDIATE;
                  CREATE TABLE assets_new (
                    id           INTEGER PRIMARY KEY AUTOINCREMENT,

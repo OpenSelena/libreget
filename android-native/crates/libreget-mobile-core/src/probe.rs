@@ -281,7 +281,7 @@ pub(crate) async fn gallery_dl_probe(tools: &Toolbox, url: &str, auth: &Auth) ->
         anyhow::bail!("{}", ran.stderr.trim());
     }
     let text = String::from_utf8_lossy(&ran.stdout);
-    let mut info = parse_gallery_dl_probe_json(&text, url)?;
+    let info = parse_gallery_dl_probe_json(&text, url)?;
     if info.item_count.unwrap_or(0) == 0 {
         anyhow::bail!("gallery-dl found no items");
     }
@@ -312,7 +312,7 @@ pub(crate) fn parse_gallery_dl_probe_json(raw: &str, url: &str) -> Result<ProbeI
     let mut entries = Vec::new();
     let mut thumb: Option<String> = None;
     let mut title: Option<String> = None;
-    let mut is_tk_photo = url.to_ascii_lowercase().contains("tiktok.com")
+    let is_tk_photo = url.to_ascii_lowercase().contains("tiktok.com")
         && url.to_ascii_lowercase().contains("/photo/");
 
     for item in items {

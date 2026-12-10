@@ -1365,7 +1365,8 @@ impl Core {
                                             .title
                                             .filter(|t| !t.trim().is_empty())
                                             .unwrap_or(fallback_title);
-                                        let thumb = gdl.thumb.or_else(|| info.thumbnail.clone());
+                                        let thumb =
+                                            gdl.thumbnail.or_else(|| info.thumbnail.clone());
                                         let count = gdl.item_count;
                                         h.update(|j| {
                                             j.title = title;
