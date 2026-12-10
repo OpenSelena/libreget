@@ -112,7 +112,6 @@ pub fn job(v: &Value) -> Option<MobileJob> {
             .as_array()
             .map(|a| a.iter().map(entry).collect())
             .unwrap_or_default(),
-        item_count: ou32(v, "itemCount"),
         playlist: playlist(&v["playlist"]),
         variants: v["vars"]
             .as_array()

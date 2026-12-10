@@ -310,7 +310,6 @@ pub struct MobileJob {
     /// 播放列表：等用户选条目（`choose_entries`）
     pub choose: bool,
     pub entries: Vec<MobileEntry>,
-    pub item_count: Option<u32>,
     pub playlist: Option<MobilePlaylist>,
     /// M3U8 的清晰度（phase 是 pick 时选，`set_variant`）
     pub variants: Vec<MobileVariant>,
