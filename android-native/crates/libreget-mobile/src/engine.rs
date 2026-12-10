@@ -61,6 +61,12 @@ pub struct EngineStatus {
     pub auto_update: bool,
     /// 正在检查
     pub checking: bool,
+    /// Active gallery-dl version (updated via PyPI wheel on Android when available).
+    pub gallerydl_version: Option<String>,
+    /// Managed in-app updated gallery-dl version, if overriding bundled runtime.
+    pub gallerydl_active: Option<String>,
+    /// Latest gallery-dl version seen on PyPI.
+    pub gallerydl_latest: Option<String>,
     /// 最近的更新记录（新的在前，最多 10 条）
     pub log: Vec<EngineLogLine>,
 }
@@ -132,6 +138,9 @@ impl MobileCore {
                 .unwrap_or_default(),
             auto_update: auto,
             checking: v["checking"].as_bool().unwrap_or(false),
+            gallerydl_version: s(&v["gallerydlVersion"]),
+            gallerydl_active: s(&v["gallerydlActive"]),
+            gallerydl_latest: s(&v["gallerydlLatest"]),
             log,
         }
     }

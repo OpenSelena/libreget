@@ -205,12 +205,16 @@ impl Runner for AndroidRunner {
         let p = self.lib_dir.join(Self::file_name(t));
         if p.is_file() {
             if t == Tool::GalleryDl {
-                if let Some(home) = std::env::var_os("LIBREGET_ENGINE_HOME") {
-                    let main_py = PathBuf::from(home)
-                        .join("lib/python3.14/site-packages/gallery_dl/__main__.py");
-                    if !main_py.is_file() {
-                        return Err(missing(t.exe()));
-                    }
+                let has_managed = tb.managed_gallerydl().is_some();
+                let has_bundled = std::env::var_os("LIBREGET_ENGINE_HOME")
+                    .map(|home| {
+                        PathBuf::from(home)
+                            .join("lib/python3.14/site-packages/gallery_dl/__main__.py")
+                            .is_file()
+                    })
+                    .unwrap_or(true);
+                if !has_managed && !has_bundled {
+                    return Err(missing(t.exe()));
                 }
             }
             Ok(p)
@@ -383,6 +387,10 @@ impl Toolbox {
         )
     }
 
+    pub fn managed_gallerydl(&self) -> Option<(String, PathBuf)> {
+        crate::updater::active_gallerydl(self.data_dir.as_deref()?)
+    }
+
     /// 桌面端用不用自动更新装的那份：有，而且不比安装包自带的旧。
     /// LibreGet 更新带来了更新的 yt-dlp、而 yt-dlp 的自动更新关着（或者还没来得及查）时，用安装包自带的
     fn managed_ytdlp_in_use(&self) -> Option<PathBuf> {
@@ -523,6 +531,9 @@ impl Toolbox {
         let mut c = self.prepare(c, t);
         if t == Tool::GalleryDl && self.runner.kind() == "android" {
             c.env("LIBREGET_PY_MODULE", "gallery_dl");
+            if let Some((_, dir)) = self.managed_gallerydl() {
+                c.env("LIBREGET_GALLERYDL", dir);
+            }
         }
         for (k, v) in self.runner.env() {
             c.env(k, v);

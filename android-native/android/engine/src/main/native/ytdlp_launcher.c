@@ -143,8 +143,17 @@ int main(int argc, char **argv) {
     int run_module_mode = 0;
     if (py_mod && *py_mod) {
         if (strcmp(py_mod, "gallery_dl") != 0) die("unsupported LIBREGET_PY_MODULE", py_mod);
-        snprintf(path, sizeof(path), "%s/" PY_DIR "/site-packages/gallery_dl/__main__.py", home);
-        if (!is_file(path)) die("gallery-dl not found (call LibreGetEngine.prepare first)", path);
+        const char *gdl = getenv("LIBREGET_GALLERYDL");
+        int found_gdl = 0;
+        if (gdl && *gdl) {
+            snprintf(path, sizeof(path), "%s/gallery_dl/__main__.py", gdl);
+            found_gdl = is_file(path);
+        }
+        if (!found_gdl) {
+            snprintf(path, sizeof(path), "%s/" PY_DIR "/site-packages/gallery_dl/__main__.py", home);
+            found_gdl = is_file(path);
+        }
+        if (!found_gdl) die("gallery-dl not found (call LibreGetEngine.prepare first)", path);
         run_module_mode = 1;
     }
 

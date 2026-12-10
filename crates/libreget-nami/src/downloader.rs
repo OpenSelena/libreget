@@ -219,7 +219,11 @@ pub async fn run_tier1(
             tx,
             progress_cb,
         );
-        let res = run_extractor(client, &ctx).await;
+        let res = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow!("Download cancelled")),
+            res = run_extractor(client, &ctx) => res,
+        };
         drop(ctx);
         res
     };

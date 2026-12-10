@@ -113,7 +113,7 @@ fun JobCard(item: DownloadItem, macName: String?, onOpen: () -> Unit, modifier: 
         )
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
           SiteMark(j.plat, size = 13.dp, modifier = Modifier.padding(top = 2.dp))
-          MetaFlow(listOfNotNull(siteLabel(j), if (j.untitled) null else j.fmt))
+          MetaFlow(listOfNotNull(siteLabel(j), if (j.untitled) null else j.fmt, j.mediaCount?.takeIf { it > 1 }?.let { str(R.string.nami_files_count, it) }))
         }
       }
       Spacer(Modifier.width(4.dp))
@@ -249,7 +249,11 @@ private fun JobBlock(item: DownloadItem, view: JobView, macName: String?, onOpen
       val info = failInfo(item, macName)
       StatusLine(info.title, info.tone, info.sf, Modifier.fillMaxWidth(), action = info.action, onAction = { actions.failAction(item) })
     }
-    JobView.Done -> Text(str(R.string.job_done, mb(j.size)), style = num, color = Palette.ink3)
+    JobView.Done -> Text(
+      dotJoin(str(R.string.job_done, mb(j.size)), j.mediaCount?.takeIf { it > 1 }?.let { str(R.string.nami_files_count, it) }),
+      style = num,
+      color = Palette.ink3,
+    )
   }
 }
 

@@ -310,6 +310,7 @@ pub struct MobileJob {
     /// 播放列表：等用户选条目（`choose_entries`）
     pub choose: bool,
     pub entries: Vec<MobileEntry>,
+    pub item_count: Option<u32>,
     pub playlist: Option<MobilePlaylist>,
     /// M3U8 的清晰度（phase 是 pick 时选，`set_variant`）
     pub variants: Vec<MobileVariant>,
@@ -332,6 +333,7 @@ pub struct MobileJob {
     /// 文件在哪（下载中是写到一半的文件）
     pub path: Option<String>,
     pub asset_id: Option<i64>,
+    pub media_count: Option<u32>,
     pub failure: Option<MobileFailure>,
 }
 
@@ -399,6 +401,7 @@ impl From<&Job> for MobileJob {
             retry_at: j.retry_at,
             path: j.path.as_ref().map(|p| p.display().to_string()),
             asset_id: j.asset_id,
+            media_count: j.media_count,
             failure: j
                 .fail
                 .as_ref()
@@ -447,6 +450,7 @@ pub struct MobileProbe {
     /// 播放列表：要用户选条目
     pub choose: bool,
     pub entries: Vec<MobileEntry>,
+    pub item_count: Option<u32>,
     pub playlist: Option<MobilePlaylist>,
     pub is_live: bool,
     /// 上架版读的是网页：从网页里找到的媒体地址（上面的信息是它的）。下载时 `add` 传它，`page_url` 传原来的网页
@@ -478,6 +482,7 @@ impl From<libreget_mobile_core::probe::ProbeInfo> for MobileProbe {
             size: p.size,
             choose: p.choose,
             entries: p.entries.iter().map(MobileEntry::from).collect(),
+            item_count: p.item_count,
             playlist: p.playlist.as_ref().map(MobilePlaylist::from),
             is_live: p.is_live,
             resolved_url: None,

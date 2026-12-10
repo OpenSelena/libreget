@@ -112,6 +112,7 @@ pub fn job(v: &Value) -> Option<MobileJob> {
             .as_array()
             .map(|a| a.iter().map(entry).collect())
             .unwrap_or_default(),
+        item_count: ou32(v, "itemCount"),
         playlist: playlist(&v["playlist"]),
         variants: v["vars"]
             .as_array()
@@ -145,6 +146,7 @@ pub fn job(v: &Value) -> Option<MobileJob> {
         retry_at: oi(v, "retryAt"),
         path: None,
         asset_id: oi(v, "assetId"),
+        media_count: ou32(v, "mediaCount"),
         failure: fail,
     })
 }
@@ -266,6 +268,7 @@ pub fn probe(v: &Value) -> MobileProbe {
             .as_array()
             .map(|a| a.iter().map(entry).collect())
             .unwrap_or_default(),
+        item_count: ou32(v, "itemCount"),
         playlist: playlist(&v["playlist"]),
         is_live: b(v, "isLive"),
         resolved_url: None,

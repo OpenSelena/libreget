@@ -69,6 +69,7 @@ data class LoginLaunchRequest(
   val waitCookies: List<String>,
   val verify: Boolean,
   val incognito: Boolean,
+  val retryWaiting: Boolean = false,
 )
 
 object LibreGetRuntime {
@@ -252,9 +253,10 @@ object LibreGetRuntime {
 
   private object NamiHandler : NamiListener {
     override fun onProgress(progress: NamiProgress) {
+      if (_namiCancelling.value || namiCancel?.isCancelled() == true) return
       val line = progress.stage?.takeIf { it.isNotBlank() }?.let { "[$it] ${progress.message}" } ?: progress.message
       appendNamiLog(line)
-      if (progress.isLog || namiCancel?.isCancelled() == true) return
+      if (progress.isLog) return
       _namiProgress.value = progress
       _namiStatus.value = progress.message
     }
@@ -381,13 +383,11 @@ object LibreGetRuntime {
 
   fun act(id: ULong, a: MobileAction) {
     val c = core ?: return
+    if (a == MobileAction.CANCEL || a == MobileAction.REMOVE) {
+      _jobs.update { it - id }
+    }
     scope.launch(Dispatchers.IO) {
       runCatching { c.action(id, a) }
-        .onSuccess {
-          if (a == MobileAction.CANCEL || a == MobileAction.REMOVE) {
-            _jobs.update { it - id }
-          }
-        }
         .onFailure { e ->
           Log.w(TAG, "Job action failed $id $a", e)
           runCatching { c.jobs().associateBy { it.id } }
@@ -601,7 +601,12 @@ object LibreGetRuntime {
     _accounts.value = core?.loginAccounts().orEmpty()
   }
 
-  fun requestLogin(keyOrUrl: String, verify: Boolean = false, incognito: Boolean = false): Boolean {
+  fun requestLogin(
+    keyOrUrl: String,
+    verify: Boolean = false,
+    incognito: Boolean = false,
+    retryWaiting: Boolean = false,
+  ): Boolean {
     val target: LoginTarget = core?.loginTargetFor(keyOrUrl) ?: return false
     return _loginRequests.tryEmit(
       LoginLaunchRequest(
@@ -612,17 +617,24 @@ object LibreGetRuntime {
         waitCookies = if (verify) emptyList() else target.loginCookies,
         verify = verify,
         incognito = incognito,
+        retryWaiting = retryWaiting,
       ),
     )
   }
 
-  suspend fun saveWebViewCookies(siteKey: String, cookiesJson: String, userAgent: String, verify: Boolean): Result<Int> =
+  suspend fun saveWebViewCookies(
+    siteKey: String,
+    cookiesJson: String,
+    userAgent: String,
+    verify: Boolean,
+    retryWaiting: Boolean = false,
+  ): Result<Int> =
     withContext(Dispatchers.IO) {
       runCatching {
         val arr = JSONArray(cookiesJson)
         if (arr.length() == 0) error("No readable session cookies captured. Sign in completely or paste cookies.")
         val c = core ?: throw notReady()
-        val retried = c.loginSaveCookies(siteKey, cookiesJson, userAgent, verify).toInt()
+        val retried = c.loginSaveCookies(siteKey, cookiesJson, userAgent, verify, retryWaiting).toInt()
         refreshAccounts()
         if (retried > 0 && ::app.isInitialized) DownloadService.startIfActive(app)
         retried
@@ -638,7 +650,6 @@ object LibreGetRuntime {
         val c = core ?: throw notReady()
         val info = c.loginImportCookies(siteKeyOrUrl, rawText)
         refreshAccounts()
-        if (::app.isInitialized) DownloadService.startIfActive(app)
         info
       }
     }
@@ -694,7 +705,7 @@ object LibreGetRuntime {
     since: String? = null,
     until: String? = null,
     limit: UInt? = null,
-    resume: Boolean = true,
+    resume: Boolean = false,
     writeMetadata: Boolean = false,
   ) {
     if (_namiBusy.value) return
@@ -747,7 +758,7 @@ object LibreGetRuntime {
     since: String? = null,
     until: String? = null,
     limit: UInt? = null,
-    resume: Boolean = true,
+    resume: Boolean = false,
     writeMetadata: Boolean = false,
   ) {
     if (_namiBusy.value) return
@@ -789,8 +800,8 @@ object LibreGetRuntime {
     if (_namiCancelling.value) return
     _namiCancelling.value = true
     namiCancel?.cancel()
+    _namiProgress.value = null
     _namiStatus.value = "Stopping..."
-    appendNamiLog("Cancel requested — stopping...")
   }
 
   suspend fun telegramCall(command: String, args: JSONObject = JSONObject()): Result<String> =

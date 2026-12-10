@@ -15,7 +15,7 @@ const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS assets (
-  id           INTEGER PRIMARY KEY,
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
   kind         TEXT NOT NULL,              -- video / audio / image / page（插件存的网页）/ site（插件复刻的整站）/ subtitle / other
   title        TEXT NOT NULL,
   description  TEXT NOT NULL DEFAULT '',
@@ -279,6 +279,65 @@ impl Library {
         )?;
         add("tags", "by", "by TEXT NOT NULL DEFAULT 'user'")?;
         db.execute_batch("CREATE INDEX IF NOT EXISTS assets_category ON assets(category_id)")?;
+        let table_sql: Option<String> = db
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if table_sql.is_some_and(|s| !s.to_ascii_uppercase().contains("AUTOINCREMENT")) {
+            db.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            let rebuild: Result<()> = db.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE assets_new (
+                   id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                   kind         TEXT NOT NULL,
+                   title        TEXT NOT NULL,
+                   description  TEXT NOT NULL DEFAULT '',
+                   source_url   TEXT NOT NULL DEFAULT '',
+                   page_url     TEXT NOT NULL DEFAULT '',
+                   site         TEXT NOT NULL DEFAULT '',
+                   uploader     TEXT NOT NULL DEFAULT '',
+                   path         TEXT NOT NULL UNIQUE,
+                   format       TEXT NOT NULL DEFAULT '',
+                   width        INTEGER,
+                   height       INTEGER,
+                   duration     REAL,
+                   size         INTEGER NOT NULL DEFAULT 0,
+                   thumb        TEXT,
+                   transcript   TEXT NOT NULL DEFAULT '',
+                   parent_id    INTEGER REFERENCES assets(id) ON DELETE SET NULL,
+                   created_at   INTEGER NOT NULL,
+                   live         INTEGER NOT NULL DEFAULT 0,
+                   clip         INTEGER NOT NULL DEFAULT 0,
+                   category_id  INTEGER,
+                   category_by  TEXT NOT NULL DEFAULT ''
+                 );
+                 INSERT INTO assets_new (
+                   id, kind, title, description, source_url, page_url, site, uploader, path,
+                   format, width, height, duration, size, thumb, transcript, parent_id,
+                   created_at, live, clip, category_id, category_by
+                 )
+                 SELECT
+                   id, kind, title, description, source_url, page_url, site, uploader, path,
+                   format, width, height, duration, size, thumb, transcript, parent_id,
+                   created_at, live, clip, category_id, category_by
+                 FROM assets;
+                 DROP TABLE assets;
+                 ALTER TABLE assets_new RENAME TO assets;
+                 CREATE INDEX IF NOT EXISTS assets_created ON assets(created_at DESC);
+                 CREATE INDEX IF NOT EXISTS assets_kind ON assets(kind);
+                 CREATE INDEX IF NOT EXISTS assets_site ON assets(site);
+                 CREATE INDEX IF NOT EXISTS assets_category ON assets(category_id);
+                 COMMIT;",
+            );
+            if rebuild.is_err() {
+                let _ = db.execute_batch("ROLLBACK;");
+            }
+            let _ = db.execute_batch("PRAGMA foreign_keys = ON;");
+            rebuild?;
+        }
         Ok(())
     }
 
@@ -1681,5 +1740,79 @@ mod tests {
             )
             .unwrap();
         assert_eq!(live, 0, "旧版写进来的默认不是直播");
+    }
+
+    #[test]
+    fn delete_and_readd_never_reuses_asset_id() {
+        let l = Library::memory().unwrap();
+        let id1 = l
+            .add(&NewAsset {
+                kind: "video".into(),
+                title: "yt".into(),
+                path: PathBuf::from("/m/yt.mp4"),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(id1, 1);
+        l.remove(id1).unwrap();
+        let id2 = l
+            .add(&NewAsset {
+                kind: "image".into(),
+                title: "ig".into(),
+                path: PathBuf::from("/m/ig.jpg"),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(id2, 2);
+    }
+
+    #[test]
+    fn migrate_legacy_assets_table_adds_autoincrement() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("legacy.db");
+        {
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(
+                "CREATE TABLE assets (
+                   id INTEGER PRIMARY KEY,
+                   kind TEXT NOT NULL,
+                   title TEXT NOT NULL,
+                   description TEXT NOT NULL DEFAULT '',
+                   source_url TEXT NOT NULL DEFAULT '',
+                   page_url TEXT NOT NULL DEFAULT '',
+                   site TEXT NOT NULL DEFAULT '',
+                   uploader TEXT NOT NULL DEFAULT '',
+                   path TEXT NOT NULL UNIQUE,
+                   format TEXT NOT NULL DEFAULT '',
+                   width INTEGER,
+                   height INTEGER,
+                   duration REAL,
+                   size INTEGER NOT NULL DEFAULT 0,
+                   thumb TEXT,
+                   transcript TEXT NOT NULL DEFAULT '',
+                   parent_id INTEGER REFERENCES assets(id) ON DELETE SET NULL,
+                   created_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE tags (asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(asset_id, tag));
+                 CREATE TABLE categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL);
+                 CREATE VIRTUAL TABLE assets_fts USING fts5(title, description, tags, site, transcript, tokenize='trigram');
+                 CREATE TABLE asset_cache (asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(asset_id, key));
+                 CREATE TABLE agent_calls (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL, args TEXT NOT NULL, status TEXT NOT NULL, result TEXT, ms INTEGER);
+                 INSERT INTO assets(kind, title, path, created_at) VALUES ('video', 'first', '/m/1.mp4', 1);
+                 INSERT INTO tags(asset_id, tag) VALUES (1, 'yt');",
+            )
+            .unwrap();
+        }
+        let l = Library::open(&db).unwrap();
+        l.remove(1).unwrap();
+        let id2 = l
+            .add(&NewAsset {
+                kind: "image".into(),
+                title: "second".into(),
+                path: PathBuf::from("/m/2.jpg"),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(id2, 2);
     }
 }

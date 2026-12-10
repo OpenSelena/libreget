@@ -111,7 +111,13 @@ class AppJobActions(
       com.openselena.libreget.app.model.FailAction.Login, com.openselena.libreget.app.model.FailAction.Verify -> {
         if (item.where == Where.Phone && computer() != null) {
           moveTo(item)
-        } else if (!LibreGetRuntime.requestLogin(item.job.url, verify = f.code.action == com.openselena.libreget.app.model.FailAction.Verify)) {
+        } else if (
+          !LibreGetRuntime.requestLogin(
+            item.job.url,
+            verify = f.code.action == com.openselena.libreget.app.model.FailAction.Verify,
+            retryWaiting = true,
+          )
+        ) {
           if (BuildConfig.ENABLE_REMOTE_PAIRING) onOpenComputers() else onOpenSettings()
         }
       }

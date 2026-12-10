@@ -420,6 +420,7 @@ fn mobile_login_flow() {
                 .into(),
             "Mozilla/5.0 Chrome/131.0.0.0".into(),
             false,
+            false,
         )
         .unwrap();
     assert_eq!(retried, 0);

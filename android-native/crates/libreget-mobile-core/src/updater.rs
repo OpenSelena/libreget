@@ -815,7 +815,10 @@ pub async fn check(tools: &Toolbox, http: &reqwest::Client, data: &Path, how: Ho
             steps: vec![],
         };
     }
-    let r = check_inner(tools, http, data, how).await;
+    let mut r = check_inner(tools, http, data, how).await;
+    if tools.runner.kind() == "android" && r.result != "skipped" {
+        maybe_append_gallery_dl_update(tools, http, data, how == How::Reinstall, &mut r).await;
+    }
     CHECKING.store(false, Ordering::SeqCst);
     update_state(data, |s| {
         s.last_check = Some(crate::util::now_ms());
@@ -1229,6 +1232,8 @@ pub async fn status(tools: &Toolbox, data: &Path, auto_update: bool) -> Value {
         Some(p) => exe_version(tools, &p).await.ok(),
         None => None,
     };
+    let gdl_state = load_gallery_dl_state(data);
+    let gdl_version = gallerydl_version(tools).await;
     json!({
         "version": version,
         "source": tools.ytdlp_source(),
@@ -1245,7 +1250,263 @@ pub async fn status(tools: &Toolbox, data: &Path, auto_update: bool) -> Value {
         "bad": s.bad,
         "log": s.log.iter().rev().take(10).collect::<Vec<_>>(),
         "jsRuntime": tools.js_runtime(),
+        "gallerydlVersion": gdl_version,
+        "gallerydlActive": gdl_state.active,
+        "gallerydlLatest": gdl_state.latest,
     })
+}
+
+pub const GALLERY_DL_PYPI_API: &str = "https://pypi.org/pypi/gallery-dl/json";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct GalleryDlState {
+    active: Option<String>,
+    latest: Option<String>,
+}
+
+pub fn gallery_dl_dir(data: &Path) -> PathBuf {
+    data.join("engines").join("gallery-dl")
+}
+
+fn load_gallery_dl_state(data: &Path) -> GalleryDlState {
+    std::fs::read(gallery_dl_dir(data).join("state.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_gallery_dl_state(data: &Path, s: &GalleryDlState) -> Result<()> {
+    let f = gallery_dl_dir(data).join("state.json");
+    std::fs::create_dir_all(f.parent().unwrap())?;
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    std::fs::rename(tmp, f)?;
+    Ok(())
+}
+
+pub fn active_gallerydl(data: &Path) -> Option<(String, PathBuf)> {
+    let s = load_gallery_dl_state(data);
+    let ver = s.active?;
+    if !valid_version(&ver) {
+        return None;
+    }
+    let dir = gallery_dl_dir(data).join(&ver);
+    dir.join("gallery_dl/__main__.py")
+        .is_file()
+        .then_some((ver, dir))
+}
+
+fn parse_gallery_dl_version_output(s: &str) -> Option<String> {
+    let ver = s.lines().next()?.split_whitespace().last()?.trim();
+    valid_version(ver).then(|| ver.to_string())
+}
+
+fn gallery_dl_runtime_present(tools: &Toolbox) -> bool {
+    tools.runner.kind() == "android"
+        && (tools.managed_gallerydl().is_some()
+            || std::env::var_os("LIBREGET_ENGINE_HOME").is_some_and(|h| {
+                PathBuf::from(h)
+                    .join("lib/python3.14/site-packages/gallery_dl/__main__.py")
+                    .is_file()
+            }))
+}
+
+async fn gallerydl_version(tools: &Toolbox) -> Option<String> {
+    if !gallery_dl_runtime_present(tools) {
+        return None;
+    }
+    let mut c = tools.command(crate::tools::Tool::GalleryDl).ok()?;
+    c.arg("--version");
+    let out = run_full(c, Duration::from_secs(10)).await.ok()?;
+    if !out.ok {
+        return None;
+    }
+    parse_gallery_dl_version_output(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub(crate) fn parse_pypi_gallery_dl_release(raw: &[u8]) -> Result<(String, String, String)> {
+    let v: Value = serde_json::from_slice(raw)?;
+    let ver = v["info"]["version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| valid_version(s))
+        .ok_or_else(|| anyhow!("missing valid version in PyPI metadata"))?
+        .to_string();
+    let urls = v["urls"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing release urls in PyPI metadata"))?;
+    let pick = urls
+        .iter()
+        .find(|u| {
+            u["packagetype"].as_str() == Some("bdist_wheel")
+                && u["filename"]
+                    .as_str()
+                    .is_some_and(|f| f.ends_with("-py3-none-any.whl"))
+        })
+        .or_else(|| {
+            urls.iter()
+                .find(|u| u["packagetype"].as_str() == Some("bdist_wheel"))
+        })
+        .ok_or_else(|| anyhow!("no Python wheel found in gallery-dl PyPI release"))?;
+    let dl_url = pick["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("missing wheel url"))?
+        .to_string();
+    let sha256 = pick["digests"]["sha256"]
+        .as_str()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| anyhow!("missing wheel sha256 digest"))?;
+    Ok((ver, dl_url, sha256))
+}
+
+pub(crate) fn extract_gallery_dl_wheel(wheel: &Path, dst: &Path) -> Result<()> {
+    let f = std::fs::File::open(wheel)?;
+    let mut a = ::zip::ZipArchive::new(std::io::BufReader::new(f))
+        .map_err(|e| anyhow!("invalid gallery-dl wheel: {e}"))?;
+    for i in 0..a.len() {
+        let mut e = a
+            .by_index(i)
+            .map_err(|e| anyhow!("invalid gallery-dl wheel entry: {e}"))?;
+        let Some(rel) = e.enclosed_name() else {
+            bail!("unsafe path inside gallery-dl wheel: {}", e.name());
+        };
+        let is_pkg = rel
+            .components()
+            .next()
+            .is_some_and(|c| c.as_os_str() == "gallery_dl");
+        if !is_pkg {
+            continue;
+        }
+        #[cfg(unix)]
+        if e.is_symlink() {
+            continue;
+        }
+        let out = dst.join(rel);
+        if e.is_dir() {
+            std::fs::create_dir_all(&out)?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut w = std::fs::File::create(&out)?;
+        std::io::copy(&mut e, &mut w)?;
+    }
+    if !dst.join("gallery_dl/__main__.py").is_file() {
+        bail!("wheel missing gallery_dl/__main__.py");
+    }
+    Ok(())
+}
+
+async fn check_gallery_dl(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    data: &Path,
+    force: bool,
+) -> Result<Option<String>> {
+    if tools.runner.kind() != "android" {
+        return Ok(None);
+    }
+    let current = gallerydl_version(tools).await;
+    let meta = fetch_bytes(http, GALLERY_DL_PYPI_API).await?;
+    let (latest, url, want_sha) = parse_pypi_gallery_dl_release(&meta)?;
+    let mut st = load_gallery_dl_state(data);
+    st.latest = Some(latest.clone());
+    let _ = save_gallery_dl_state(data, &st);
+
+    let needs_install = force
+        || active_gallerydl(data)
+            .as_ref()
+            .map(|(v, _)| v != &latest)
+            .unwrap_or(true)
+            && current
+                .as_deref()
+                .map(|c| newer(&latest, c))
+                .unwrap_or(true);
+    if !needs_install {
+        return Ok(None);
+    }
+
+    let root = gallery_dl_dir(data);
+    tokio::fs::create_dir_all(&root).await?;
+    let dl = root.join(".download");
+    tokio::fs::create_dir_all(&dl).await?;
+    let wheel_path = dl.join(format!("gallery_dl-{latest}.whl"));
+    let got_sha = download_to(http, &url, &wheel_path).await?;
+    if got_sha != want_sha {
+        let _ = tokio::fs::remove_file(&wheel_path).await;
+        bail!("gallery-dl wheel sha256 mismatch: expected {want_sha}, got {got_sha}");
+    }
+    let partial = root.join(format!(".partial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&partial);
+    extract_gallery_dl_wheel(&wheel_path, &partial)?;
+    let _ = tokio::fs::remove_file(&wheel_path).await;
+
+    let mut test_cmd = tools.command(crate::tools::Tool::GalleryDl)?;
+    test_cmd.env("LIBREGET_GALLERYDL", &partial);
+    test_cmd.arg("--version");
+    let test_out = run_full(test_cmd, Duration::from_secs(15)).await?;
+    let got_ver = parse_gallery_dl_version_output(&String::from_utf8_lossy(&test_out.stdout));
+    if !test_out.ok || got_ver.as_deref() != Some(latest.as_str()) {
+        let _ = std::fs::remove_dir_all(&partial);
+        bail!(
+            "gallery-dl selftest failed (ok={}, ver={got_ver:?})",
+            test_out.ok
+        );
+    }
+
+    let target = root.join(&latest);
+    if target.exists() {
+        let _ = std::fs::remove_dir_all(&target);
+    }
+    std::fs::rename(&partial, &target)?;
+
+    st.active = Some(latest.clone());
+    st.latest = Some(latest.clone());
+    save_gallery_dl_state(data, &st)?;
+
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name != latest && name != "state.json" && name != ".download" {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    Ok(Some(latest))
+}
+
+async fn maybe_append_gallery_dl_update(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    data: &Path,
+    force: bool,
+    r: &mut Report,
+) {
+    match check_gallery_dl(tools, http, data, force).await {
+        Ok(Some(ver)) => {
+            r.steps.push(format!("gallery-dl updated to {ver}"));
+            if r.result == "latest" {
+                r.result = "updated";
+            }
+            if !r.message.is_empty() {
+                r.message.push_str(&format!("; gallery-dl -> {ver}"));
+            } else {
+                r.message = format!("gallery-dl -> {ver}");
+            }
+        }
+        Ok(None) => {
+            if let Some(cur) = gallerydl_version(tools).await {
+                r.steps.push(format!("gallery-dl already latest ({cur})"));
+            }
+        }
+        Err(e) => {
+            r.steps.push(format!("gallery-dl update skipped: {e:#}"));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1518,5 +1779,55 @@ mod tests {
             assert!(extract_zip(&link, &dir.path().join("out3")).is_err());
         }
         assert!(platform_ok() || !cfg!(any(target_os = "macos", windows, target_os = "linux")));
+    }
+
+    #[test]
+    fn gallery_dl_pypi_parse_and_wheel_extract() {
+        use std::io::Write;
+        let sample = br#"{
+            "info": {"version": "1.33.0"},
+            "urls": [
+                {"packagetype": "sdist", "filename": "gallery_dl-1.33.0.tar.gz", "url": "https://example.invalid/s.tar.gz", "digests": {"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+                {"packagetype": "bdist_wheel", "filename": "gallery_dl-1.33.0-py3-none-any.whl", "url": "https://example.invalid/w.whl", "digests": {"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+            ]
+        }"#;
+        let (ver, url, sha) = parse_pypi_gallery_dl_release(sample).unwrap();
+        assert_eq!(ver, "1.33.0");
+        assert_eq!(url, "https://example.invalid/w.whl");
+        assert_eq!(
+            sha,
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let whl = dir.path().join("gallery_dl-1.33.0-py3-none-any.whl");
+        {
+            let mut z = ::zip::ZipWriter::new(std::fs::File::create(&whl).unwrap());
+            let opts = ::zip::write::SimpleFileOptions::default();
+            z.start_file("gallery_dl/__init__.py", opts).unwrap();
+            z.write_all(b"__version__ = '1.33.0'\n").unwrap();
+            z.start_file("gallery_dl/__main__.py", opts).unwrap();
+            z.write_all(b"print('1.33.0')\n").unwrap();
+            z.start_file("gallery_dl-1.33.0.dist-info/METADATA", opts)
+                .unwrap();
+            z.write_all(b"Name: gallery-dl\n").unwrap();
+            z.finish().unwrap();
+        }
+        let target = gallery_dl_dir(dir.path()).join("1.33.0");
+        extract_gallery_dl_wheel(&whl, &target).unwrap();
+        assert!(target.join("gallery_dl/__main__.py").is_file());
+        assert!(!target.join("gallery_dl-1.33.0.dist-info").exists());
+
+        save_gallery_dl_state(
+            dir.path(),
+            &GalleryDlState {
+                active: Some("1.33.0".into()),
+                latest: Some("1.33.0".into()),
+            },
+        )
+        .unwrap();
+        let active = active_gallerydl(dir.path()).unwrap();
+        assert_eq!(active.0, "1.33.0");
+        assert_eq!(active.1, target);
     }
 }

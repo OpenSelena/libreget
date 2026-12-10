@@ -151,6 +151,7 @@ data class Job(
   val merge: Double = 0.0,
   val path: String? = null,
   val assetId: Long? = null,
+  val mediaCount: Int? = null,
   val log: List<LogLine> = emptyList(),
   /** 这一次读取信息从什么时候开始（毫秒，「正在读取视频信息… 6.3s」） */
   val probeAt: Long? = null,

@@ -204,7 +204,8 @@ async fn probe_inner(
     let http = core.http();
     let headers = Default::default();
     if platform != Platform::IosStore || d.kind != Kind::Page {
-        let p = libreget_mobile_core::probe::probe(&tools, &http, &url, &headers)
+        let auth = core.auth_for_url(&url).await;
+        let p = libreget_mobile_core::probe::probe_with_auth(&tools, &http, &url, &headers, &auth)
             .await
             .map_err(|e| fail(e, &url))?;
         return Ok(p.into());
@@ -301,6 +302,9 @@ impl MobileCore {
         ))?;
         let login_store =
             libreget_mobile_core::login::FileStore::open(core.paths.data.join("cookies.json"));
+        if let Some(ua) = login_store.stored_user_agent() {
+            libreget_mobile_core::login::set_login_user_agent(ua);
+        }
         core.set_login_store(login_store.clone());
         let (telegram, telegram_host) = telegram::init_telegram(&core, rt.handle());
         Ok(Arc::new(MobileCore {
@@ -547,6 +551,7 @@ impl MobileCore {
     pub fn delete_asset(&self, id: i64, delete_file: bool) -> Result<(), MobileError> {
         let a = self.core.lib.get(id)?;
         self.core.lib.remove(id)?;
+        self.core.unlink_asset(id);
         if let Some(a) = a {
             if let Some(t) = &a.thumb {
                 let _ = std::fs::remove_file(t);
@@ -716,9 +721,13 @@ impl MobileCore {
         payload_json: String,
         user_agent: String,
         verify: bool,
+        retry_waiting: bool,
     ) -> Result<u32, MobileError> {
         let cookies = libreget_mobile_core::login::parse_import_cookies(&payload_json)?;
         let ua = (!user_agent.trim().is_empty()).then_some(user_agent);
+        if let Some(ref ua_str) = ua {
+            libreget_mobile_core::login::set_login_user_agent(ua_str.clone());
+        }
         let saved = self.login_store.save_site(&site_key, ua, cookies)?;
         let now_ms = libreget_mobile_core::util::now_ms() as i64;
         let has_login = libreget_mobile_core::login::logged_in(
@@ -734,8 +743,12 @@ impl MobileCore {
         if saved > 0 || how == libreget_mobile_core::login::How::Verify {
             self.core.login_mark(&site_key, how, Some(now_ms));
         }
-        let waiting = self.core.login_waiting(&site_key);
-        let retried = self.core.login_retry(&waiting);
+        let retried = if retry_waiting {
+            let waiting = self.core.login_waiting(&site_key);
+            self.core.login_retry(&waiting)
+        } else {
+            0
+        };
         Ok(retried as u32)
     }
 
@@ -762,8 +775,6 @@ impl MobileCore {
         let now_ms = libreget_mobile_core::util::now_ms() as i64;
         self.core
             .login_mark(&key, libreget_mobile_core::login::How::Login, Some(now_ms));
-        let waiting = self.core.login_waiting(&key);
-        let _ = self.core.login_retry(&waiting);
         Ok(LoginAccountInfo {
             name: i18n::dynamic(&libreget_mobile_core::login::key_name(&key)),
             site_key: key,

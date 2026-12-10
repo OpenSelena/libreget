@@ -69,6 +69,8 @@ pub struct ProbeInfo {
     /// YouTube `watch?v=…&list=…`：这个视频属于哪个播放列表
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playlist: Option<PlaylistRef>,
+    #[serde(rename = "itemCount", skip_serializing_if = "Option::is_none")]
+    pub item_count: Option<u32>,
     /// 直播（`record_live` 时才会读到）
     #[serde(rename = "isLive", skip_serializing_if = "std::ops::Not::not")]
     pub is_live: bool,
@@ -107,6 +109,16 @@ pub async fn probe(
     headers: &BTreeMap<String, String>,
 ) -> Result<ProbeInfo> {
     probe_with(tools, http, url, headers, &Auth::default()).await
+}
+
+pub async fn probe_with_auth(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    auth: &Auth,
+) -> Result<ProbeInfo> {
+    probe_with(tools, http, url, headers, auth).await
 }
 
 /// 插件带着浏览器里的 cookies 来问（`cookies` 是 chrome.cookies.getAll 的结果，`user_agent` 是浏览器的）。
@@ -180,7 +192,7 @@ async fn page(
     auth: &Auth,
 ) -> Result<ProbeInfo> {
     // 读取本身最多 2 分钟，还可能自动重试，这里多留一点
-    tokio::time::timeout(
+    let res = tokio::time::timeout(
         Duration::from_secs(300),
         ytdlp(tools, http, url, headers, auth),
     )
@@ -191,7 +203,189 @@ async fn page(
             tr!("读取视频信息太久了，网络可能不稳定"),
             format!("probe timed out: {url}"),
         ))
-    })?
+    })?;
+    match res {
+        Ok(mut info) => {
+            if is_instagram_post(url)
+                && tools.has(crate::tools::Tool::GalleryDl)
+                && info.item_count.unwrap_or(1) <= 1
+            {
+                if let Ok(gdl) = gallery_dl_probe(tools, url, auth).await {
+                    if gdl.item_count.unwrap_or(0) > 1 {
+                        return Ok(gdl);
+                    }
+                }
+            }
+            if info.item_count.is_none() {
+                info.item_count = Some(1);
+            }
+            Ok(info)
+        }
+        Err(e) if tools.has(crate::tools::Tool::GalleryDl) => {
+            let f = crate::errors::from_anyhow(&e, url);
+            let plat = crate::queue::platform_of_probe_url(url);
+            if crate::queue::should_try_gallery_dl(url, plat, false, true, &f) {
+                match gallery_dl_probe(tools, url, auth).await {
+                    Ok(info) => Ok(info),
+                    Err(_) => Err(e),
+                }
+            } else {
+                Err(e)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn is_instagram_post(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    let host = u
+        .host_str()
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_ascii_lowercase();
+    (host == "instagram.com" || host.ends_with(".instagram.com"))
+        && u.path().to_ascii_lowercase().starts_with("/p/")
+}
+
+pub(crate) async fn gallery_dl_probe(tools: &Toolbox, url: &str, auth: &Auth) -> Result<ProbeInfo> {
+    let cookie_file = auth.cookie_file()?;
+    let ua = auth
+        .user_agent
+        .as_deref()
+        .unwrap_or(crate::nami::DEFAULT_UA);
+    let mut args = vec!["-j".to_string(), "--range".to_string(), "1-30".to_string()];
+    crate::nami::push_gallery_dl_client_headers(&mut args, ua);
+    if url.to_ascii_lowercase().contains("tiktok.com")
+        && url.to_ascii_lowercase().contains("/photo/")
+    {
+        args.push("-o".to_string());
+        args.push("videos=false".to_string());
+        args.push("-o".to_string());
+        args.push("audio=false".to_string());
+    }
+    if let Some(cf) = &cookie_file {
+        args.push("--cookies".to_string());
+        args.push(cf.path().to_string_lossy().to_string());
+    }
+    args.push("--".to_string());
+    args.push(url.to_string());
+
+    let mut cmd = tools.command(crate::tools::Tool::GalleryDl)?;
+    cmd.args(&args);
+    let ran = crate::tools::run_full(cmd, Duration::from_secs(20)).await?;
+    drop(cookie_file);
+    if !ran.ok && ran.stdout.is_empty() {
+        anyhow::bail!("{}", ran.stderr.trim());
+    }
+    let text = String::from_utf8_lossy(&ran.stdout);
+    let mut info = parse_gallery_dl_probe_json(&text, url)?;
+    if info.item_count.unwrap_or(0) == 0 {
+        anyhow::bail!("gallery-dl found no items");
+    }
+    Ok(info)
+}
+
+pub(crate) fn parse_gallery_dl_probe_json(raw: &str, url: &str) -> Result<ProbeInfo> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("empty gallery-dl output");
+    }
+    let items: Vec<Value> = if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {
+        arr
+    } else {
+        trimmed
+            .lines()
+            .filter_map(|l| {
+                let s = l.trim().trim_end_matches(',');
+                if s.is_empty() || s == "[" || s == "]" {
+                    None
+                } else {
+                    serde_json::from_str::<Value>(s).ok()
+                }
+            })
+            .collect()
+    };
+
+    let mut entries = Vec::new();
+    let mut thumb: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut is_tk_photo = url.to_ascii_lowercase().contains("tiktok.com")
+        && url.to_ascii_lowercase().contains("/photo/");
+
+    for item in items {
+        let Some(arr) = item.as_array() else {
+            continue;
+        };
+        if arr.first().and_then(Value::as_u64) != Some(3) || arr.len() < 3 {
+            continue;
+        }
+        let media_url = arr[1].as_str().unwrap_or("").trim().to_string();
+        if media_url.is_empty() {
+            continue;
+        }
+        let meta = &arr[2];
+        let ext = meta
+            .get("extension")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if is_tk_photo && matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "ogg" | "opus") {
+            continue;
+        }
+        if thumb.is_none() {
+            thumb = meta
+                .get("thumbnail")
+                .or_else(|| meta.get("display_url"))
+                .or_else(|| meta.get("preview_url"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    (!matches!(ext.as_str(), "mp4" | "webm" | "mov" | "mkv"))
+                        .then(|| media_url.clone())
+                });
+        }
+        if title.is_none() {
+            title = ["description", "content", "title", "caption"]
+                .iter()
+                .find_map(|k| {
+                    meta.get(k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.lines().next().unwrap_or(s).chars().take(120).collect())
+                })
+                .or_else(|| {
+                    ["uploader", "username", "author"]
+                        .iter()
+                        .find_map(|k| meta.get(k).and_then(Value::as_str).map(str::to_string))
+                });
+        }
+        let n = (entries.len() + 1) as u32;
+        entries.push(Entry {
+            id: format!("gdl-{n}"),
+            title: title.clone().unwrap_or_else(|| format!("Item {n}")),
+            dur: meta.get("duration").and_then(Value::as_f64),
+            thumb: thumb.clone(),
+            url: media_url,
+            n,
+            item: Some(n),
+        });
+    }
+
+    let count = entries.len() as u32;
+    Ok(ProbeInfo {
+        kind: "page".into(),
+        title,
+        thumbnail: thumb,
+        site: crate::errors::site_name(url).map(crate::i18n::dynamic),
+        item_count: Some(count),
+        choose: false,
+        entries: if count > 1 { entries } else { vec![] },
+        ..Default::default()
+    })
 }
 
 async fn ytdlp(
@@ -213,19 +407,25 @@ async fn ytdlp(
         extra: vec![],
     };
     Ok(match probe_url(tools, http, &r).await? {
-        Probed::Video { raw, playlist, .. } => ProbeInfo {
-            playlist,
-            ..from_ytdlp(&raw)
-        },
-        Probed::List { title, entries, id } => ProbeInfo {
-            kind: "page".into(),
-            id,
-            title,
-            thumbnail: entries.iter().find_map(|e| e.thumb.clone()),
-            choose: true,
-            entries,
-            ..Default::default()
-        },
+        Probed::Video { raw, playlist, .. } => {
+            let mut info = from_ytdlp(&raw);
+            info.playlist = playlist;
+            info.item_count = Some(1);
+            info
+        }
+        Probed::List { title, entries, id } => {
+            let count = entries.len() as u32;
+            ProbeInfo {
+                kind: "page".into(),
+                id,
+                title,
+                thumbnail: entries.iter().find_map(|e| e.thumb.clone()),
+                item_count: Some(count),
+                choose: true,
+                entries,
+                ..Default::default()
+            }
+        }
     })
 }
 
@@ -537,5 +737,19 @@ mod tests {
         remember("https://cache.test/a.mp4", &v);
         assert_eq!(cached("https://cache.test/a.mp4").unwrap().size, Some(3));
         assert!(cached("https://cache.test/b.mp4").is_none());
+    }
+
+    #[test]
+    fn parses_gallery_dl_carousel_probe_and_filters_tiktok_audio() {
+        let json = r#"[
+            [3, "https://cdn.example/1.jpg", {"extension": "jpg", "description": "Carousel caption"}],
+            [3, "https://cdn.example/2.jpg", {"extension": "jpg", "description": "Carousel caption"}],
+            [3, "https://cdn.example/audio.mp3", {"extension": "mp3"}]
+        ]"#;
+        let p = parse_gallery_dl_probe_json(json, "https://www.tiktok.com/@u/photo/123").unwrap();
+        assert_eq!(p.item_count, Some(2));
+        assert_eq!(p.entries.len(), 2);
+        assert_eq!(p.thumbnail.as_deref(), Some("https://cdn.example/1.jpg"));
+        assert_eq!(p.title.as_deref(), Some("Carousel caption"));
     }
 }

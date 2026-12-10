@@ -116,7 +116,7 @@ pub static SITES: &[Site] = &[
         login_cookies: &["c_user"],
         login_url: "https://www.facebook.com/login/",
         gain: crate::tr_key!("只对好友可见的视频要登录"),
-        featured: false,
+        featured: true,
         logout_also: &[],
     },
     Site {

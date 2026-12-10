@@ -30,6 +30,9 @@ def install(libdir=None):
     site_pkg = os.path.join(os.path.dirname(__file__), 'site-packages')
     if os.path.isdir(site_pkg) and site_pkg not in sys.path:
         sys.path.insert(0, site_pkg)
+    gdl_dir = os.environ.get('LIBREGET_GALLERYDL')
+    if gdl_dir and os.path.isdir(gdl_dir) and gdl_dir not in sys.path:
+        sys.path.insert(0, gdl_dir)
 
 
 def main():

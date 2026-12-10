@@ -82,6 +82,7 @@ fun MobileJob.toJob(local: Boolean = true): Job = Job(
   merge = mergePercent,
   path = path,
   assetId = assetId,
+  mediaCount = mediaCount?.toInt(),
   probeAt = probeAt,
   untitledFlag = untitled,
   entries = entries.map { Entry(it.id, it.title, clock(it.duration), it.thumb, it.index.toInt()) },

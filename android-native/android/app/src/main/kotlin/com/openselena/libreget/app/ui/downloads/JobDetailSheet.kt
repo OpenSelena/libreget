@@ -355,7 +355,7 @@ private fun SaveAs(item: DownloadItem, macName: String?) {
         " · " in j.fmt -> j.fmt.substringAfter(" · ")
         else -> null
       }
-      Text(dotJoin(to, quality), style = LibreGetType.subheadline.weight(FontWeight.SemiBold))
+      Text(dotJoin(to, quality, j.mediaCount?.takeIf { it > 1 }?.let { str(R.string.nami_files_count, it) }), style = LibreGetType.subheadline.weight(FontWeight.SemiBold))
       val where = if (item.where == Where.Computer && macName != null) "${saveDirOf(item)} · $macName" else saveDirOf(item)
       Text(where, style = LibreGetType.footnote, color = Palette.ink3)
     }

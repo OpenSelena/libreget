@@ -454,6 +454,7 @@ impl Core {
             merge: 0.0,
             path: None,
             asset_id: None,
+            media_count: None,
             tmp: None,
             section: req.section,
             req,
@@ -677,6 +678,30 @@ impl Core {
         self.persist_queue();
         self.wake.notify_one();
         removed_ids.len()
+    }
+
+    /// Clears `asset_id` and local `path` on completed jobs referencing a deleted library asset.
+    pub fn unlink_asset(&self, asset_id: i64) {
+        let updated: Vec<Job> = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut changed = Vec::new();
+            for j in jobs.values_mut() {
+                if j.asset_id == Some(asset_id) {
+                    j.asset_id = None;
+                    if j.state == JobState::Done {
+                        j.path = None;
+                    }
+                    changed.push(j.clone());
+                }
+            }
+            changed
+        };
+        if !updated.is_empty() {
+            for job in updated {
+                self.emit(Event::Job { job: Box::new(job) });
+            }
+            self.persist_queue();
+        }
     }
 
     /// 录直播「停止并保存」：界面马上换成「正在保存录到的部分」（不等引擎反应过来），引擎收到以后让录制的进程收尾，
@@ -1302,6 +1327,7 @@ impl Core {
                                 j.boost = false;
                                 j.speed = 0.0;
                                 j.choose = true;
+                                j.media_count = Some(n.min(u32::MAX as usize) as u32);
                                 j.thumb = entries.iter().find_map(|e| e.thumb.clone());
                                 j.entries = entries;
                                 j.title =
@@ -1319,43 +1345,80 @@ impl Core {
                             playlist,
                             extra,
                         }) => {
-                            // 下载时用 --load-info-json，不再重新解析网页。存盘前去掉我们带进去的登录 cookie（下载时会重新带上）
-                            ytdlp::strip_auth_cookies(&mut raw, &ctx.auth);
-                            ytdlp::prepare_info(&mut raw);
-                            // 单张图片（picsum、Truth Social 引用帖）：照原样存成图片（FIXES 第 8 项）
-                            let image = ytdlp::Shape::of(Some(&info)).image;
-                            if let Ok(b) = serde_json::to_vec(&raw) {
-                                let _ = tokio::fs::write(&info_json, b).await;
-                            }
-                            let title = ytdlp::title_or(&info, &d.host);
-                            h.update(|j| {
-                                j.title = title;
-                                j.untitled = false;
-                                j.dur = ytdlp::dur_label(&info);
-                                j.thumb = info.thumbnail.clone();
-                                if let Some(sz) = info.filesize {
-                                    j.size = mb(sz as f64);
-                                }
-                                if image {
-                                    j.fmt = tr!("{ext} 图片", ext = info.ext.clone().unwrap_or_default().to_uppercase());
-                                    j.log(tr!("这是一张图片，照原样保存"));
-                                }
-                                if let Some(p) = &playlist {
-                                    if ytdlp::bilibili_set_of(&j.url).is_some() {
-                                        j.log(match (p.index, p.count) {
-                                            (Some(i), Some(n)) => tr!("这是分 P 视频里的第 {index} P（共 {n} P），只下载这一 P（全部分 P：{url}）", index = i, n = n, url = p.url),
-                                            _ => tr!("这是分 P 视频里的一 P，只下载这一 P（全部分 P：{url}）", url = p.url),
+                            let mut use_ig_carousel = false;
+                            if crate::probe::is_instagram_post(&job.url)
+                                && !req.audio_only
+                                && ctx.tools.has(crate::tools::Tool::GalleryDl)
+                                && playlist.as_ref().and_then(|p| p.count).unwrap_or(1) <= 1
+                            {
+                                if let Ok(gdl) =
+                                    crate::probe::gallery_dl_probe(&ctx.tools, &job.url, &ctx.auth)
+                                        .await
+                                {
+                                    if gdl.item_count.unwrap_or(0) > 1 {
+                                        use_ig_carousel = true;
+                                        gallery_dl_post = true;
+                                        gallery_dl_image_only = false;
+                                        kind_hint = "image";
+                                        let fallback_title = ytdlp::title_or(&info, &d.host);
+                                        let title = gdl
+                                            .title
+                                            .filter(|t| !t.trim().is_empty())
+                                            .unwrap_or(fallback_title);
+                                        let thumb = gdl.thumb.or_else(|| info.thumbnail.clone());
+                                        let count = gdl.item_count;
+                                        h.update(|j| {
+                                            j.title = title;
+                                            j.untitled = false;
+                                            j.thumb = thumb;
+                                            j.media_count = count;
+                                            j.log("Mixed Instagram carousel detected; downloading all items via gallery-dl");
                                         });
-                                    } else {
-                                        j.log(tr!("这是播放列表里的一个视频，只下载这一个（整个列表：{url}）", url = p.url));
                                     }
                                 }
-                                j.playlist = playlist;
-                                j.probe_args = extra;
-                                // 正在直播、要从现在开始录（ytdlp::probe_url 认出来的会标成 is_live）
-                                j.live = j.req.record_live && info.live_status.as_deref() == Some("is_live");
-                                j.meta = Some(info);
-                            });
+                            }
+                            if !use_ig_carousel {
+                                // 下载时用 --load-info-json，不再重新解析网页。存盘前去掉我们带进去的登录 cookie（下载时会重新带上）
+                                ytdlp::strip_auth_cookies(&mut raw, &ctx.auth);
+                                ytdlp::prepare_info(&mut raw);
+                                // 单张图片（picsum、Truth Social 引用帖）：照原样存成图片（FIXES 第 8 项）
+                                let image = ytdlp::Shape::of(Some(&info)).image;
+                                if let Ok(b) = serde_json::to_vec(&raw) {
+                                    let _ = tokio::fs::write(&info_json, b).await;
+                                }
+                                let title = ytdlp::title_or(&info, &d.host);
+                                h.update(|j| {
+                                    j.title = title;
+                                    j.untitled = false;
+                                    j.dur = ytdlp::dur_label(&info);
+                                    j.thumb = info.thumbnail.clone();
+                                    if j.media_count.is_none() {
+                                        j.media_count = Some(1);
+                                    }
+                                    if let Some(sz) = info.filesize {
+                                        j.size = mb(sz as f64);
+                                    }
+                                    if image {
+                                        j.fmt = tr!("{ext} 图片", ext = info.ext.clone().unwrap_or_default().to_uppercase());
+                                        j.log(tr!("这是一张图片，照原样保存"));
+                                    }
+                                    if let Some(p) = &playlist {
+                                        if ytdlp::bilibili_set_of(&j.url).is_some() {
+                                            j.log(match (p.index, p.count) {
+                                                (Some(i), Some(n)) => tr!("这是分 P 视频里的第 {index} P（共 {n} P），只下载这一 P（全部分 P：{url}）", index = i, n = n, url = p.url),
+                                                _ => tr!("这是分 P 视频里的一 P，只下载这一 P（全部分 P：{url}）", url = p.url),
+                                            });
+                                        } else {
+                                            j.log(tr!("这是播放列表里的一个视频，只下载这一个（整个列表：{url}）", url = p.url));
+                                        }
+                                    }
+                                    j.playlist = playlist;
+                                    j.probe_args = extra;
+                                    // 正在直播、要从现在开始录（ytdlp::probe_url 认出来的会标成 is_live）
+                                    j.live = j.req.record_live && info.live_status.as_deref() == Some("is_live");
+                                    j.meta = Some(info);
+                                });
+                            }
                         }
                         Err(ref f)
                             if should_try_gallery_dl(
@@ -1810,16 +1873,7 @@ impl Core {
             tmp_dir.to_string_lossy().to_string(),
             "--no-part".to_string(),
             "-o".to_string(),
-            format!("user-agent={ua}"),
-            "-o".to_string(),
             "cookies-update=false".to_string(),
-            "-o".to_string(),
-            "headers.sec-ch-ua=\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\""
-                .to_string(),
-            "-o".to_string(),
-            "headers.sec-ch-ua-mobile=?0".to_string(),
-            "-o".to_string(),
-            "headers.sec-ch-ua-platform=\"Windows\"".to_string(),
             "--retries".to_string(),
             "3".to_string(),
             "--sleep-429".to_string(),
@@ -1827,6 +1881,7 @@ impl Core {
             "--Print".to_string(),
             "after:FILE_OK:{_path}".to_string(),
         ];
+        crate::nami::push_gallery_dl_client_headers(&mut args, ua);
         if plat == Some("tiktok") && image_only {
             // TikTok photo carousels bundle an audio track unless skipped.
             args.push("-o".to_string());
@@ -1890,6 +1945,11 @@ impl Core {
         }
         let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
 
+        let total_items = moved.len().min(u32::MAX as usize) as u32;
+        let total_bytes: u64 = moved
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+            .sum();
         let mut iter = moved.into_iter();
         let Some(first) = iter.next() else {
             let err_msg = stderr.trim();
@@ -1935,6 +1995,11 @@ impl Core {
             }
             if !first_ext.is_empty() {
                 j.fmt = first_ext.clone();
+            }
+            j.media_count = Some(total_items);
+            if total_bytes > 0 {
+                j.size = mb(total_bytes as f64);
+                j.got = j.size;
             }
             j.path = Some(first.clone());
         });
@@ -2505,6 +2570,43 @@ impl Core {
         n
     }
 
+    /// Resolve stored auth credentials for a URL before a probe or preflight check.
+    pub async fn auth_for_url(&self, url: &str) -> login::Auth {
+        let browser = self.settings().cookies_from_browser;
+        let plan = {
+            let l = self.logins.lock().unwrap();
+            login::plan(url, None, false, false, &l, &browser)
+        };
+        let dir = login::auth_dir(&self.paths);
+        let tools = self.toolbox();
+        match plan {
+            login::Plan::Store(key) => {
+                let store = self.login_store.read().unwrap().clone();
+                let Some(store) = store else {
+                    return login::Auth::default();
+                };
+                let how = self
+                    .logins
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .map(|r| r.how)
+                    .unwrap_or(login::How::Login);
+                match store.cookies(login::key_domains(&key)).await {
+                    Ok(c) if !c.is_empty() => login::store_auth(&key, how, c, &tools, dir).await,
+                    _ => login::Auth::default(),
+                }
+            }
+            login::Plan::Browser(b) => login::Auth {
+                browser: Some(b.into()),
+                from: tr!("{browser} 里的登录状态", browser = login::browser_name(b)),
+                dir,
+                ..Default::default()
+            },
+            _ => login::Auth::default(),
+        }
+    }
+
     /// 这个任务这次要带的登录状态（规则见 `login::plan`）。`needed`：报过要登录 / 要验证（YouTube 只有这时才带）
     pub async fn auth_for(&self, job: &Job, needed: bool) -> login::Auth {
         let req = &job.req;
@@ -2755,6 +2857,7 @@ impl Core {
                         j.audio = saved["audio"].as_bool().unwrap_or(false);
                         j.path = s("path").map(PathBuf::from);
                         j.asset_id = saved["assetId"].as_i64();
+                        j.media_count = saved["mediaCount"].as_u64().map(|n| n as u32);
                         j.done_at = saved["doneAt"].as_i64();
                         j.fail = serde_json::from_value(saved["fail"].clone()).ok();
                         j.needs_login =
@@ -2936,7 +3039,15 @@ const GALLERY_FALLBACK_HOSTS: &[&str] = &[
     "dribbble.com",
     "pexels.com",
     "lemon8-app.com",
+    "facebook.com",
+    "fb.watch",
+    "m.facebook.com",
+    "mbasic.facebook.com",
 ];
+
+pub(crate) fn platform_of_probe_url(url: &str) -> Option<&'static str> {
+    detect::detect(url).and_then(|d| d.plat)
+}
 
 fn is_gallery_fallback_host(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url.trim()) else {
@@ -2957,7 +3068,7 @@ fn is_image_post_like(url: &str, f: &crate::errors::Failure) -> bool {
     f.reason.as_deref() == Some("image_post") || crate::errors::is_image_post(url)
 }
 
-fn should_try_gallery_dl(
+pub(crate) fn should_try_gallery_dl(
     url: &str,
     plat: Option<&str>,
     audio_only: bool,
@@ -2970,16 +3081,22 @@ fn should_try_gallery_dl(
     let eligible_err = f.reason.as_deref() == Some("image_post")
         || matches!(
             f.code,
-            crate::errors::ErrorCode::NoMedia | crate::errors::ErrorCode::Unsupported
-        );
+            crate::errors::ErrorCode::NoMedia
+                | crate::errors::ErrorCode::Unsupported
+                | crate::errors::ErrorCode::Unavailable
+        )
+        || (crate::probe::is_instagram_post(url) && f.code == crate::errors::ErrorCode::NeedLogin);
     if !eligible_err {
         return false;
     }
     is_image_post_like(url, f)
-        || matches!(plat, Some("instagram") | Some("tiktok") | Some("x"))
+        || matches!(
+            plat,
+            Some("instagram") | Some("tiktok") | Some("x") | Some("facebook")
+        )
         || matches!(
             crate::errors::site_name(url),
-            Some("小红书" | "Instagram" | "TikTok" | "X")
+            Some("小红书" | "Instagram" | "TikTok" | "X" | "Facebook")
         )
         || is_gallery_fallback_host(url)
 }
@@ -3382,6 +3499,7 @@ mod tests {
             merge: 0.0,
             path: None,
             asset_id: None,
+            media_count: None,
             tmp: None,
             section: None,
             req: AddRequest::default(),
@@ -4565,6 +4683,20 @@ mod tests {
             "https://x.com/user/status/1",
             Some("x"),
             true,
+            true,
+            &no_media,
+        ));
+        assert!(should_try_gallery_dl(
+            "https://www.instagram.com/p/C9xYzAbCdEf/",
+            Some("instagram"),
+            false,
+            true,
+            &need_login,
+        ));
+        assert!(should_try_gallery_dl(
+            "https://www.facebook.com/share/p/1AbCdEf/",
+            Some("facebook"),
+            false,
             true,
             &no_media,
         ));

@@ -49,16 +49,19 @@ class MainActivity : ComponentActivity() {
   private val demo = mutableStateOf(false)
   private var pendingLoginSiteKey: String? = null
   private var pendingLoginVerify: Boolean = false
+  private var pendingLoginRetryWaiting: Boolean = false
   private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
   private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
     val siteKey = pendingLoginSiteKey
     val verify = pendingLoginVerify
+    val retryWaiting = pendingLoginRetryWaiting
     pendingLoginSiteKey = null
+    pendingLoginRetryWaiting = false
     if (result.resultCode == Activity.RESULT_OK && !siteKey.isNullOrBlank()) {
       val payload = result.data?.getStringExtra(AuthWebViewActivity.EXTRA_RESULT_JSON) ?: return@registerForActivityResult
       val ua = result.data?.getStringExtra(AuthWebViewActivity.EXTRA_USER_AGENT_RESULT).orEmpty()
       lifecycleScope.launch {
-        LibreGetRuntime.saveWebViewCookies(siteKey, payload, ua, verify)
+        LibreGetRuntime.saveWebViewCookies(siteKey, payload, ua, verify, retryWaiting)
       }
     }
   }
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity() {
         LibreGetRuntime.loginRequests.collect { req ->
           pendingLoginSiteKey = req.siteKey
           pendingLoginVerify = req.verify
+          pendingLoginRetryWaiting = req.retryWaiting
           val cls = if (req.incognito) AuthWebViewIncognitoActivity::class.java else AuthWebViewActivity::class.java
           val i = Intent(this@MainActivity, cls)
             .putExtra(AuthWebViewActivity.EXTRA_URL, req.url)

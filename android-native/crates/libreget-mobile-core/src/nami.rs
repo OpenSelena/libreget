@@ -677,16 +677,13 @@ fn platform_sleep(platform: &str) -> &'static str {
     }
 }
 
-pub fn build_gallery_dl_args(opts: &GalleryDlArgsOptions) -> Vec<String> {
-    let effective_ua = opts.user_agent.unwrap_or(DEFAULT_UA);
-    let mut args = vec![
-        "-D".to_string(),
-        opts.dest_dir.to_string_lossy().to_string(),
+pub(crate) fn push_gallery_dl_client_headers(args: &mut Vec<String>, effective_ua: &str) {
+    args.extend([
         "-o".to_string(),
         format!("user-agent={effective_ua}"),
         "-o".to_string(),
         "cookies-update=false".to_string(),
-    ];
+    ]);
     if is_windows_chrome_ua(effective_ua) {
         args.extend([
             "-o".to_string(),
@@ -704,6 +701,15 @@ pub fn build_gallery_dl_args(opts: &GalleryDlArgsOptions) -> Vec<String> {
             "headers.sec-ch-ua-platform=\"Android\"".to_string(),
         ]);
     }
+}
+
+pub fn build_gallery_dl_args(opts: &GalleryDlArgsOptions) -> Vec<String> {
+    let effective_ua = opts.user_agent.unwrap_or(DEFAULT_UA);
+    let mut args = vec![
+        "-D".to_string(),
+        opts.dest_dir.to_string_lossy().to_string(),
+    ];
+    push_gallery_dl_client_headers(&mut args, effective_ua);
     args.extend([
         "--download-archive".to_string(),
         opts.dest_dir
@@ -980,6 +986,19 @@ pub async fn import_downloaded_file_with_caption(
     uploader: &str,
     caption: Option<&str>,
 ) -> Result<(i64, Option<String>)> {
+    import_downloaded_file_with_details(core, path, None, page_url, platform, uploader, caption)
+        .await
+}
+
+pub async fn import_downloaded_file_with_details(
+    core: &Core,
+    path: &Path,
+    item_url: Option<&str>,
+    page_url: &str,
+    platform: &str,
+    uploader: &str,
+    caption: Option<&str>,
+) -> Result<(i64, Option<String>)> {
     let tools = core.toolbox();
     let probe = ffmpeg::probe(&tools, path).await.ok();
     let ext = path
@@ -1021,7 +1040,7 @@ pub async fn import_downloaded_file_with_caption(
         kind,
         title,
         description: caption.unwrap_or("").to_string(),
-        source_url: page_url.to_string(),
+        source_url: item_url.unwrap_or(page_url).to_string(),
         page_url: page_url.to_string(),
         site: platform_display_name(platform),
         uploader: uploader.to_string(),
@@ -1121,6 +1140,7 @@ impl Tier1Hooks for AndroidTier1Hooks {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         let path = path.to_path_buf();
         let caption = item.caption.clone();
+        let item_url = item.url.clone();
         Box::pin(async move {
             if self.cancel.is_cancelled() {
                 return;
@@ -1128,9 +1148,10 @@ impl Tier1Hooks for AndroidTier1Hooks {
             let imported = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => return,
-                res = import_downloaded_file_with_caption(
+                res = import_downloaded_file_with_details(
                     &self.core,
                     &path,
+                    Some(item_url.as_str()),
                     &self.page_url,
                     &self.platform,
                     &self.username,
@@ -1869,11 +1890,10 @@ async fn run_tool_stage(
                 g.push_back(trimmed.to_string());
             }
             let lower = trimmed.to_ascii_lowercase();
-            if !cancel_err.is_cancelled() {
+            let is_debug = lower.starts_with("[debug]") || lower.contains("][debug]");
+            if !cancel_err.is_cancelled() && !is_debug {
                 let cur = count_err.load(Ordering::SeqCst);
-                let is_noisy = lower.starts_with("[debug]")
-                    || lower.contains("][debug]")
-                    || lower.contains("sleeping");
+                let is_noisy = lower.contains("sleeping") || lower.contains("[info]");
                 progress_err(DownloadProgress {
                     download_id: id_err.clone(),
                     url: page_err.clone(),
@@ -1897,9 +1917,12 @@ async fn run_tool_stage(
                 crate::tools::kill_process_group(pid);
                 crate::tools::kill_tree(pid);
             }
-            let _ = child.kill().await;
+            let _ = child.start_kill();
             out_task.abort();
             err_task.abort();
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
             let ids = imported_ids.lock().unwrap_or_else(|p| p.into_inner()).clone();
             return Ok(DownloadResult {
                 success: false,

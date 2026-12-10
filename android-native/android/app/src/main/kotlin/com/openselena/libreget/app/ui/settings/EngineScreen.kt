@@ -128,7 +128,11 @@ fun EngineScreen(onBack: () -> Unit, demo: Boolean = false) {
       GroupedSection(header = str(R.string.engine_runtime_stack)) {
         GroupedRow("Python", value = if (demo) "3.14.10" else bundledInfo?.python)
         GroupedDivider()
-        GroupedRow("gallery-dl", value = if (demo) "1.32.22" else bundledInfo?.gallerydl)
+        GroupedRow(
+          "gallery-dl",
+          value = if (demo) "1.32.22" else status?.gallerydlVersion ?: bundledInfo?.gallerydl,
+          subtitle = if (demo) null else status?.gallerydlActive?.let { str(R.string.engine_source_managed) },
+        )
         GroupedDivider()
         GroupedRow("FFmpeg", value = if (demo) "9.1" else bundledInfo?.ffmpeg)
         GroupedDivider()

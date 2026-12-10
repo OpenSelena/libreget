@@ -31,9 +31,8 @@ import com.openselena.libreget.app.R
 import com.openselena.libreget.app.core.LibreGetRuntime
 import com.openselena.libreget.app.ui.parts.dotJoin
 import com.openselena.libreget.app.ui.parts.str
-import com.openselena.libreget.app.ui.settings.SettingsPage
+import com.openselena.libreget.app.ui.settings.SettingsLazyPage
 import com.openselena.libreget.glass.R as GlassR
-import com.openselena.libreget.glass.controls.Card
 import com.openselena.libreget.glass.controls.GroupedDivider
 import com.openselena.libreget.glass.controls.GroupedRow
 import com.openselena.libreget.glass.controls.GroupedSection
@@ -41,7 +40,6 @@ import com.openselena.libreget.glass.controls.LinkButton
 import com.openselena.libreget.glass.controls.PlainIconButton
 import com.openselena.libreget.glass.controls.PrimaryButton
 import com.openselena.libreget.glass.controls.ProgressBar
-import com.openselena.libreget.glass.controls.RadioDot
 import com.openselena.libreget.glass.controls.SecondaryButton
 import com.openselena.libreget.glass.controls.Segmented
 import com.openselena.libreget.glass.icons.Sym
@@ -56,8 +54,6 @@ import kotlinx.coroutines.launch
 import uniffi.libreget_mobile.NamiProfile
 
 private val platformFilterOptions = listOf("all", "instagram", "tiktok", "facebook", "x")
-private val dateRangeOptions = listOf("", "7d", "30d", "365d")
-private val itemLimitOptions = listOf(0, 25, 50, 100)
 
 @Composable
 fun NamiScreen(
@@ -72,13 +68,8 @@ fun NamiScreen(
   val cancelling by LibreGetRuntime.namiCancelling.collectAsState()
   val progress by LibreGetRuntime.namiProgress.collectAsState()
   val status by LibreGetRuntime.namiStatus.collectAsState()
-  val logs by LibreGetRuntime.namiLogs.collectAsState()
 
   var selectedFilter by rememberSaveable { mutableStateOf("all") }
-  var sinceFilter by rememberSaveable { mutableStateOf("") }
-  var limitFilter by rememberSaveable { mutableStateOf(0) }
-  var resumeCheckpoint by rememberSaveable { mutableStateOf(true) }
-  var writeMetadata by rememberSaveable { mutableStateOf(false) }
   var showLogs by rememberSaveable { mutableStateOf(false) }
   var showAddDialog by rememberSaveable { mutableStateOf(false) }
   var addPlatform by rememberSaveable { mutableStateOf("auto") }
@@ -91,225 +82,143 @@ fun NamiScreen(
     else profiles.filter { it.platform.equals(selectedFilter, ignoreCase = true) }
   }
 
-  SettingsPage(str(R.string.nami_title), onBack) {
-    GroupedSection(
-      header = str(R.string.nami_platform_header),
-      footer = str(R.string.nami_platform_footer),
-    ) {
-      Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+  SettingsLazyPage(str(R.string.nami_title), onBack) {
+    item(key = "platform") {
+      GroupedSection(
+        header = str(R.string.nami_platform_header),
+        footer = str(R.string.nami_platform_footer),
       ) {
-        val allLabel = str(R.string.nami_filter_all)
-        Segmented(
-          options = platformFilterOptions,
-          selected = selectedFilter,
-          label = { plat -> if (plat == "all") allLabel else platformTitle(plat) },
-          onSelect = { selectedFilter = it },
-        )
-        Row(
-          Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          SecondaryButton(
-            title = str(R.string.nami_add_creator),
-            sf = Sym.plus,
-            onClick = {
-              addPlatform = if (selectedFilter == "all") "auto" else selectedFilter
-              addInput = ""
-              showAddDialog = true
-            },
-            modifier = Modifier.weight(1f),
-          )
-          PrimaryButton(
-            title = str(R.string.nami_pull_all),
-            sf = Sym.arrowDownCircle,
-            enabled = !demo && !busy && filteredProfiles.isNotEmpty(),
-            onClick = {
-              val plat = selectedFilter.takeIf { it != "all" }
-              LibreGetRuntime.pullAllNami(
-                platform = plat,
-                since = sinceFilter.takeIf { it.isNotEmpty() },
-                limit = limitFilter.takeIf { it > 0 }?.toUInt(),
-                resume = resumeCheckpoint,
-                writeMetadata = writeMetadata,
-              )
-            },
-            modifier = Modifier.weight(1f),
-          )
-        }
-        LinkButton(str(R.string.nami_open_accounts), onClick = onAccounts)
-      }
-    }
-
-    GroupedSection(header = str(R.string.nami_options_header)) {
-      Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        val allFilterLabel = str(R.string.nami_filter_all)
-        val range7dLabel = str(R.string.nami_range_7d)
-        val range30dLabel = str(R.string.nami_range_30d)
-        val range1yLabel = str(R.string.nami_range_1y)
-        Text(str(R.string.nami_date_range), style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink3)
-        Segmented(
-          options = dateRangeOptions,
-          selected = sinceFilter,
-          label = { raw ->
-            when (raw) {
-              "7d" -> range7dLabel
-              "30d" -> range30dLabel
-              "365d" -> range1yLabel
-              else -> allFilterLabel
-            }
-          },
-          onSelect = { sinceFilter = it },
-          enabled = !demo && !busy,
-        )
-        Text(str(R.string.nami_limit_label), style = LibreGetType.footnote.weight(FontWeight.Medium), color = Palette.ink3)
-        Segmented(
-          options = itemLimitOptions,
-          selected = limitFilter,
-          label = { n -> if (n == 0) allFilterLabel else n.toString() },
-          onSelect = { limitFilter = it },
-          enabled = !demo && !busy,
-        )
-      }
-      GroupedDivider()
-      GroupedRow(
-        title = str(R.string.nami_resume_label),
-        subtitle = str(R.string.nami_resume_sub),
-        trailing = { RadioDot(resumeCheckpoint) },
-        onClick = { if (!demo && !busy) resumeCheckpoint = !resumeCheckpoint },
-      )
-      GroupedDivider()
-      GroupedRow(
-        title = str(R.string.nami_metadata_label),
-        subtitle = str(R.string.nami_metadata_sub),
-        trailing = { RadioDot(writeMetadata) },
-        onClick = { if (!demo && !busy) writeMetadata = !writeMetadata },
-      )
-    }
-
-    if (busy || !status.isNullOrBlank() || logs.isNotEmpty()) {
-      GroupedSection(header = str(R.string.nami_progress_header)) {
         Column(
-          Modifier.fillMaxWidth().padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          val p = progress
+          val allLabel = str(R.string.nami_filter_all)
+          Segmented(
+            options = platformFilterOptions,
+            selected = selectedFilter,
+            label = { plat -> if (plat == "all") allLabel else platformTitle(plat) },
+            onSelect = { selectedFilter = it },
+          )
           Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                p?.stage ?: platformTitle(p?.platform.orEmpty()),
-                style = LibreGetType.subheadline.weight(FontWeight.SemiBold),
-                color = Palette.ink,
-              )
-              Text(
-                status ?: p?.message.orEmpty(),
-                style = LibreGetType.footnote,
-                color = Palette.ink3,
-                maxLines = 2,
-              )
-            }
-            if (p != null && p.filesDownloaded > 0u) {
-              Text(
-                str(R.string.nami_files_count, p.filesDownloaded.toInt()),
-                style = LibreGetType.footnote.weight(FontWeight.SemiBold),
-                color = Palette.accentInk,
-              )
-            }
-          }
-          if (busy) {
-            ProgressBar(0f, indeterminate = true)
-          }
-          Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            LinkButton(
-              if (showLogs) str(R.string.nami_logs_hide) else "${str(R.string.nami_logs_show)} (${logs.size})",
-              onClick = { showLogs = !showLogs },
+            SecondaryButton(
+              title = str(R.string.nami_add_creator),
+              sf = Sym.plus,
+              onClick = {
+                addPlatform = if (selectedFilter == "all") "auto" else selectedFilter
+                addInput = ""
+                showAddDialog = true
+              },
+              modifier = Modifier.weight(1f),
             )
-            if (busy) {
-              SecondaryButton(
-                title = if (cancelling) str(R.string.nami_cancelling) else str(R.string.job_cancel),
-                sf = Sym.xmark,
-                compact = true,
-                enabled = !cancelling,
-                onClick = { LibreGetRuntime.cancelNami() },
-              )
-            }
+            PrimaryButton(
+              title = str(R.string.nami_pull_all),
+              sf = Sym.arrowDownCircle,
+              enabled = !demo && !busy && filteredProfiles.isNotEmpty(),
+              onClick = {
+                val plat = selectedFilter.takeIf { it != "all" }
+                LibreGetRuntime.pullAllNami(platform = plat)
+              },
+              modifier = Modifier.weight(1f),
+            )
           }
-          if (showLogs) {
-            val logScroll = rememberScrollState()
-            LaunchedEffect(logs.size) {
-              if (logs.isNotEmpty()) logScroll.scrollTo(logScroll.maxValue)
-            }
-            Column(
-              Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(Radius.md))
-                .background(Palette.well)
-                .padding(10.dp)
-                .heightIn(max = 180.dp)
-                .verticalScroll(logScroll),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
+          LinkButton(str(R.string.nami_open_accounts), onClick = onAccounts)
+        }
+      }
+    }
+
+    if (busy || !status.isNullOrBlank()) {
+      item(key = "progress") {
+        GroupedSection(header = str(R.string.nami_progress_header)) {
+          Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            val p = progress
+            Row(
+              Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              if (logs.isEmpty()) {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                  str(R.string.nami_logs_empty),
-                  style = LibreGetType.caption.monospaced(),
-                  color = Palette.ink4,
+                  p?.stage ?: platformTitle(p?.platform.orEmpty()),
+                  style = LibreGetType.subheadline.weight(FontWeight.SemiBold),
+                  color = Palette.ink,
                 )
-              } else {
-                logs.forEach { entry ->
-                  Text(
-                    entry,
-                    style = LibreGetType.caption.monospaced(),
-                    color = Palette.ink2,
-                  )
-                }
+                Text(
+                  status ?: p?.message.orEmpty(),
+                  style = LibreGetType.footnote,
+                  color = Palette.ink3,
+                  maxLines = 2,
+                )
+              }
+              if (p != null && p.filesDownloaded > 0u) {
+                Text(
+                  str(R.string.nami_files_count, p.filesDownloaded.toInt()),
+                  style = LibreGetType.footnote.weight(FontWeight.SemiBold),
+                  color = Palette.accentInk,
+                )
               }
             }
+            if (busy) {
+              ProgressBar(0f, indeterminate = true)
+            }
+            Row(
+              Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              LinkButton(
+                if (showLogs) str(R.string.nami_logs_hide) else str(R.string.nami_logs_show),
+                onClick = { showLogs = !showLogs },
+              )
+              if (busy) {
+                SecondaryButton(
+                  title = if (cancelling) str(R.string.nami_cancelling) else str(R.string.job_cancel),
+                  sf = Sym.xmark,
+                  compact = true,
+                  enabled = !cancelling,
+                  onClick = { LibreGetRuntime.cancelNami() },
+                )
+              }
+            }
+            if (showLogs) {
+              NamiLogBox()
+            }
           }
         }
       }
     }
 
-    GroupedSection(header = str(R.string.nami_saved_header)) {
-      if (filteredProfiles.isEmpty()) {
-        GroupedRow(
-          title = str(R.string.nami_none_saved),
-          subtitle = str(R.string.nami_none_sub),
-          chevron = false,
-        )
-      } else {
-        filteredProfiles.forEachIndexed { idx, profile ->
-          if (idx > 0) GroupedDivider()
-          val hasCookies = accounts.any { it.siteKey.equals(profile.platform, ignoreCase = true) }
-          CreatorRow(
-            profile = profile,
-            hasCookies = hasCookies,
-            busy = busy || demo,
-            onPull = { type ->
-              LibreGetRuntime.runNamiCreator(
-                url = profile.url,
-                platform = profile.platform,
-                contentType = type,
-                since = sinceFilter.takeIf { it.isNotEmpty() },
-                limit = limitFilter.takeIf { it > 0 }?.toUInt(),
-                resume = resumeCheckpoint,
-                writeMetadata = writeMetadata,
-              )
-            },
-            onDelete = { confirmDelete = profile },
+    item(key = "saved") {
+      GroupedSection(header = str(R.string.nami_saved_header)) {
+        if (filteredProfiles.isEmpty()) {
+          GroupedRow(
+            title = str(R.string.nami_none_saved),
+            subtitle = str(R.string.nami_none_sub),
+            chevron = false,
           )
+        } else {
+          filteredProfiles.forEachIndexed { idx, profile ->
+            if (idx > 0) GroupedDivider()
+            val hasCookies = accounts.any { it.siteKey.equals(profile.platform, ignoreCase = true) }
+            CreatorRow(
+              profile = profile,
+              hasCookies = hasCookies,
+              busy = busy || demo,
+              onPull = { type ->
+                LibreGetRuntime.runNamiCreator(
+                  url = profile.url,
+                  platform = profile.platform,
+                  contentType = type,
+                )
+              },
+              onDelete = { confirmDelete = profile },
+            )
+          }
         }
       }
     }
@@ -361,6 +270,38 @@ fun NamiScreen(
     message = errorMsg,
     buttons = listOf(DialogAction(str(GlassR.string.glass_ok)) { errorMsg = null }),
   )
+}
+
+@Composable
+private fun NamiLogBox() {
+  val logs by LibreGetRuntime.namiLogs.collectAsState()
+  val logScroll = rememberScrollState()
+  LaunchedEffect(logs.size) {
+    if (logs.isNotEmpty()) logScroll.scrollTo(logScroll.maxValue)
+  }
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(Radius.md))
+      .background(Palette.well)
+      .padding(10.dp)
+      .heightIn(max = 180.dp)
+      .verticalScroll(logScroll),
+  ) {
+    if (logs.isEmpty()) {
+      Text(
+        str(R.string.nami_logs_empty),
+        style = LibreGetType.caption.monospaced(),
+        color = Palette.ink4,
+      )
+    } else {
+      Text(
+        logs.joinToString("\n"),
+        style = LibreGetType.caption.monospaced(),
+        color = Palette.ink2,
+      )
+    }
+  }
 }
 
 @Composable

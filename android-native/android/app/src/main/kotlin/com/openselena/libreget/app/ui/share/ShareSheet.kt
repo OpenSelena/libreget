@@ -126,7 +126,11 @@ fun ShareSheet(sheet: Sheet.Share?, mac: Computer?, demo: Boolean, onDismiss: ()
     var fmt by rememberSaveable { mutableStateOf(FmtChoice.Best) }
     val info = if (demo) DemoData.bbb.let { LinkInfo(it.title, it.thumb, "YouTube", it.dur, it.plat) } else probe?.let { p ->
       val site = p.site ?: url?.substringAfter("://")?.substringBefore('/')?.removePrefix("www.").orEmpty()
-      LinkInfo(p.title ?: url.orEmpty(), p.thumbnail, site, clock(p.duration), platOf(url.orEmpty()))
+      val meta = dotJoin(
+        clock(p.duration).takeIf { it.isNotEmpty() },
+        p.itemCount?.toInt()?.takeIf { it > 1 }?.let { str(R.string.nami_files_count, it) },
+      )
+      LinkInfo(p.title ?: url.orEmpty(), p.thumbnail, site, meta, platOf(url.orEmpty()))
     } ?: LinkInfo(url.orEmpty(), null, url?.substringAfter("://")?.substringBefore('/')?.removePrefix("www.").orEmpty(), "", platOf(url.orEmpty()))
     Column(
       Modifier
