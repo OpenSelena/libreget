@@ -186,4 +186,84 @@ class MediaSaverTest {
     )
     assertEquals("download", MediaSaver.safeMediaDisplayName("...   .  "))
   }
+
+  @Test
+  fun classifyAssetVerification_missingUriStillMissingWhenLegacyInternalCopyExists() {
+    assertEquals(
+      MediaSaver.VerifyOutcome.Missing,
+      MediaSaver.classifyAssetVerification(
+        hasUri = true,
+        uriCheck = MediaSaver.VerifyOutcome.Missing,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+        legacyPathExists = true,
+        ageMs = 60_000L,
+      ),
+    )
+  }
+
+  @Test
+  fun decideCatchUpAction_neverResurrectsDeletedGalleryOrLegacyExports() {
+    assertEquals(
+      MediaSaver.CatchUpAction.Export,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = false,
+        uriOutcome = null,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+      ),
+    )
+    assertEquals(
+      MediaSaver.CatchUpAction.DeleteInternalOnly,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = true,
+        uriOutcome = MediaSaver.VerifyOutcome.Present,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+      ),
+    )
+    assertEquals(
+      MediaSaver.CatchUpAction.DeleteInternalAndPrune,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = true,
+        uriOutcome = MediaSaver.VerifyOutcome.Missing,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+      ),
+    )
+    assertEquals(
+      MediaSaver.CatchUpAction.KeepInternal,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = true,
+        uriOutcome = MediaSaver.VerifyOutcome.Unreadable,
+        hasFile = false,
+        fileExists = false,
+        fileStorageMounted = true,
+      ),
+    )
+    assertEquals(
+      MediaSaver.CatchUpAction.KeepInternal,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = true,
+        uriOutcome = null,
+        hasFile = true,
+        fileExists = false,
+        fileStorageMounted = false,
+      ),
+    )
+    assertEquals(
+      MediaSaver.CatchUpAction.DeleteInternalAndPrune,
+      MediaSaver.decideCatchUpAction(
+        wasSaved = true,
+        uriOutcome = null,
+        hasFile = true,
+        fileExists = false,
+        fileStorageMounted = true,
+      ),
+    )
+  }
 }

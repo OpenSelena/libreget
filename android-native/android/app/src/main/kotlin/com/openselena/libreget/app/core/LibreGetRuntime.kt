@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -140,17 +141,39 @@ object LibreGetRuntime {
   private val _namiCancelling = MutableStateFlow(false)
   val namiCancelling: StateFlow<Boolean> = _namiCancelling.asStateFlow()
 
-  private val _namiLogs = MutableStateFlow<List<String>>(emptyList())
-  val namiLogs: StateFlow<List<String>> = _namiLogs.asStateFlow()
+  data class NamiLogEntry(val id: Long, val text: String)
+
+  private val _namiLogs = MutableStateFlow<List<NamiLogEntry>>(emptyList())
+  val namiLogs: StateFlow<List<NamiLogEntry>> = _namiLogs.asStateFlow()
+  private val namiLogSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
   private var namiCancel: CancelToken? = null
+  private var namiLibRefreshJob: Job? = null
+
+  private fun bumpLibraryCoalesced(delayMs: Long = 1200L) {
+    if (!_namiBusy.value) {
+      _libraryVersion.update { it + 1 }
+      return
+    }
+    if (namiLibRefreshJob?.isActive == true) return
+    namiLibRefreshJob = scope.launch {
+      delay(delayMs)
+      _libraryVersion.update { it + 1 }
+    }
+  }
+
+  private fun flushLibraryAfterNami() {
+    namiLibRefreshJob?.cancel()
+    namiLibRefreshJob = null
+    _libraryVersion.update { it + 1 }
+  }
 
   private fun appendNamiLog(line: String) {
     val clean = line.trim()
     if (clean.isEmpty()) return
     _namiLogs.update { prev ->
-      if (prev.lastOrNull() == clean) prev
-      else (prev + clean).takeLast(150)
+      if (prev.lastOrNull()?.text == clean) prev
+      else (prev + NamiLogEntry(namiLogSeq.incrementAndGet(), clean)).takeLast(150)
     }
   }
 
@@ -265,7 +288,7 @@ object LibreGetRuntime {
       scope.launch {
         val c = core ?: return@launch
         MediaSaver.save(c, assetId, thumb)
-        _libraryVersion.update { it + 1 }
+        bumpLibraryCoalesced()
       }
     }
   }
@@ -317,7 +340,7 @@ object LibreGetRuntime {
       scope.launch {
         val c = core ?: return@launch
         MediaSaver.save(c, assetId, thumb)
-        _libraryVersion.update { it + 1 }
+        bumpLibraryCoalesced()
       }
     }
   }
@@ -342,7 +365,7 @@ object LibreGetRuntime {
     }
 
     override fun onLibrary() {
-      _libraryVersion.update { it + 1 }
+      bumpLibraryCoalesced()
     }
 
     override fun onNotice(key: String, title: String, text: String) {
@@ -525,6 +548,13 @@ object LibreGetRuntime {
 
   suspend fun exportAssetNow(id: Long): Boolean = withContext(Dispatchers.IO) {
     val c = core ?: return@withContext false
+    if (MediaSaver.saved(id)) {
+      val asset = runCatching { c.asset(id) }.getOrNull()
+      if (asset != null && MediaSaver.pruneIfMissing(c, asset)) {
+        _libraryVersion.update { it + 1 }
+      }
+      return@withContext false
+    }
     MediaSaver.save(c, id, null)
     val ok = MediaSaver.saved(id)
     if (ok) _libraryVersion.update { it + 1 }
@@ -743,6 +773,7 @@ object LibreGetRuntime {
       _namiProgress.value = null
       namiCancel = null
       refreshNamiProfiles()
+      flushLibraryAfterNami()
       val msg = result.fold(
         onSuccess = { it.message },
         onFailure = { it.message ?: "Nami download failed" },
@@ -787,6 +818,7 @@ object LibreGetRuntime {
       _namiProgress.value = null
       namiCancel = null
       refreshNamiProfiles()
+      flushLibraryAfterNami()
       val msg = result.fold(
         onSuccess = { it.message },
         onFailure = { it.message ?: "Batch pull failed" },

@@ -1,22 +1,24 @@
 package com.openselena.libreget.app.ui.tools
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import com.openselena.libreget.glass.controls.Radius
 import com.openselena.libreget.glass.theme.monospaced
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +52,8 @@ import com.openselena.libreget.glass.theme.LibreGetType
 import com.openselena.libreget.glass.theme.Palette
 import com.openselena.libreget.glass.theme.Text
 import com.openselena.libreget.glass.theme.weight
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import uniffi.libreget_mobile.NamiProfile
 
@@ -65,9 +69,13 @@ fun NamiScreen(
   val profiles by LibreGetRuntime.namiProfiles.collectAsState()
   val accounts by LibreGetRuntime.accounts.collectAsState()
   val busy by LibreGetRuntime.namiBusy.collectAsState()
-  val cancelling by LibreGetRuntime.namiCancelling.collectAsState()
-  val progress by LibreGetRuntime.namiProgress.collectAsState()
-  val status by LibreGetRuntime.namiStatus.collectAsState()
+  val showProgress by remember {
+    combine(LibreGetRuntime.namiBusy, LibreGetRuntime.namiStatus) { b, s ->
+      b || !s.isNullOrBlank()
+    }.distinctUntilChanged()
+  }.collectAsState(
+    initial = LibreGetRuntime.namiBusy.value || !LibreGetRuntime.namiStatus.value.isNullOrBlank(),
+  )
 
   var selectedFilter by rememberSaveable { mutableStateOf("all") }
   var showLogs by rememberSaveable { mutableStateOf(false) }
@@ -129,67 +137,12 @@ fun NamiScreen(
       }
     }
 
-    if (busy || !status.isNullOrBlank()) {
+    if (showProgress) {
       item(key = "progress") {
-        GroupedSection(header = str(R.string.nami_progress_header)) {
-          Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            val p = progress
-            Row(
-              Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                  p?.stage ?: platformTitle(p?.platform.orEmpty()),
-                  style = LibreGetType.subheadline.weight(FontWeight.SemiBold),
-                  color = Palette.ink,
-                )
-                Text(
-                  status ?: p?.message.orEmpty(),
-                  style = LibreGetType.footnote,
-                  color = Palette.ink3,
-                  maxLines = 2,
-                )
-              }
-              if (p != null && p.filesDownloaded > 0u) {
-                Text(
-                  str(R.string.nami_files_count, p.filesDownloaded.toInt()),
-                  style = LibreGetType.footnote.weight(FontWeight.SemiBold),
-                  color = Palette.accentInk,
-                )
-              }
-            }
-            if (busy) {
-              ProgressBar(0f, indeterminate = true)
-            }
-            Row(
-              Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              LinkButton(
-                if (showLogs) str(R.string.nami_logs_hide) else str(R.string.nami_logs_show),
-                onClick = { showLogs = !showLogs },
-              )
-              if (busy) {
-                SecondaryButton(
-                  title = if (cancelling) str(R.string.nami_cancelling) else str(R.string.job_cancel),
-                  sf = Sym.xmark,
-                  compact = true,
-                  enabled = !cancelling,
-                  onClick = { LibreGetRuntime.cancelNami() },
-                )
-              }
-            }
-            if (showLogs) {
-              NamiLogBox()
-            }
-          }
-        }
+        NamiProgressSection(
+          showLogs = showLogs,
+          onToggleLogs = { showLogs = !showLogs },
+        )
       }
     }
 
@@ -273,33 +226,123 @@ fun NamiScreen(
 }
 
 @Composable
+private fun NamiProgressSection(
+  showLogs: Boolean,
+  onToggleLogs: () -> Unit,
+) {
+  val busy by LibreGetRuntime.namiBusy.collectAsState()
+  val cancelling by LibreGetRuntime.namiCancelling.collectAsState()
+  val progress by LibreGetRuntime.namiProgress.collectAsState()
+  val status by LibreGetRuntime.namiStatus.collectAsState()
+
+  GroupedSection(header = str(R.string.nami_progress_header)) {
+    Column(
+      Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val p = progress
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            p?.stage ?: platformTitle(p?.platform.orEmpty()),
+            style = LibreGetType.subheadline.weight(FontWeight.SemiBold),
+            color = Palette.ink,
+          )
+          Text(
+            status ?: p?.message.orEmpty(),
+            style = LibreGetType.footnote,
+            color = Palette.ink3,
+            maxLines = 2,
+          )
+        }
+        if (p != null && p.filesDownloaded > 0u) {
+          Text(
+            str(R.string.nami_files_count, p.filesDownloaded.toInt()),
+            style = LibreGetType.footnote.weight(FontWeight.SemiBold),
+            color = Palette.accentInk,
+          )
+        }
+      }
+      if (busy) {
+        ProgressBar(0f, indeterminate = true)
+      }
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        LinkButton(
+          if (showLogs) str(R.string.nami_logs_hide) else str(R.string.nami_logs_show),
+          onClick = onToggleLogs,
+        )
+        if (busy) {
+          SecondaryButton(
+            title = if (cancelling) str(R.string.nami_cancelling) else str(R.string.job_cancel),
+            sf = Sym.xmark,
+            compact = true,
+            enabled = !cancelling,
+            onClick = { LibreGetRuntime.cancelNami() },
+          )
+        }
+      }
+      if (showLogs) {
+        NamiLogBox()
+      }
+    }
+  }
+}
+
+@Composable
 private fun NamiLogBox() {
   val logs by LibreGetRuntime.namiLogs.collectAsState()
-  val logScroll = rememberScrollState()
-  LaunchedEffect(logs.size) {
-    if (logs.isNotEmpty()) logScroll.scrollTo(logScroll.maxValue)
+  val listState = rememberLazyListState()
+  val followTail by remember {
+    derivedStateOf {
+      val info = listState.layoutInfo
+      val total = info.totalItemsCount
+      if (total == 0) true
+      else {
+        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        lastVisible >= total - 2
+      }
+    }
   }
-  Column(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(Radius.md))
-      .background(Palette.well)
-      .padding(10.dp)
-      .heightIn(max = 180.dp)
-      .verticalScroll(logScroll),
-  ) {
-    if (logs.isEmpty()) {
+  LaunchedEffect(logs.lastOrNull()?.id) {
+    if (logs.isNotEmpty() && !listState.isScrollInProgress && followTail) {
+      listState.scrollToItem(logs.lastIndex)
+    }
+  }
+  val boxModifier = Modifier
+    .fillMaxWidth()
+    .clip(RoundedCornerShape(Radius.md))
+    .background(Palette.well)
+    .heightIn(max = 180.dp)
+  if (logs.isEmpty()) {
+    Column(boxModifier.padding(10.dp)) {
       Text(
         str(R.string.nami_logs_empty),
         style = LibreGetType.caption.monospaced(),
         color = Palette.ink4,
       )
-    } else {
-      Text(
-        logs.joinToString("\n"),
-        style = LibreGetType.caption.monospaced(),
-        color = Palette.ink2,
-      )
+    }
+  } else {
+    LazyColumn(
+      state = listState,
+      modifier = boxModifier,
+      contentPadding = PaddingValues(10.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      items(logs, key = { it.id }) { entry ->
+        Text(
+          entry.text,
+          style = LibreGetType.caption.monospaced(),
+          color = Palette.ink2,
+        )
+      }
     }
   }
 }

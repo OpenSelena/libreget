@@ -33,8 +33,8 @@ impl MobileCore {
     }
 
     pub fn nami_delete_profile(&self, platform: String, url: String) -> Result<bool, MobileError> {
-        Ok(nami::delete_profile(
-            &self.core.paths.data,
+        Ok(nami::delete_profile_and_cleanup(
+            &self.core.paths,
             &platform,
             &url,
         )?)

@@ -5,6 +5,7 @@
 //! from [`crate::login::FileStore`] via ephemeral mode-0600 Netscape files, and imports
 //! downloaded items directly into the SQLite [`crate::library::Library`].
 
+use crate::config::Paths;
 use crate::ffmpeg;
 use crate::library::NewAsset;
 use crate::login::{self, CookieFile, FileStore};
@@ -530,25 +531,94 @@ pub fn save_profile(data_dir: &Path, platform: Option<&str>, raw_input: &str) ->
     Ok(profile)
 }
 
-pub fn delete_profile(data_dir: &Path, platform: &str, profile_url: &str) -> Result<bool> {
-    let plat = normalize_platform(platform)?;
-    let normalized_target = normalize_profile_url(&plat, profile_url);
+fn collect_removed_usernames(
+    arr: &[serde_json::Value],
+    plat: &str,
+    profile_url: &str,
+    normalized_target: &str,
+) -> Vec<String> {
+    arr.iter()
+        .filter_map(|entry| {
+            let u = entry.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            if u == profile_url || normalize_profile_url(plat, u) == normalized_target {
+                entry
+                    .get("username")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| extract_username(&normalized_target))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn delete_profile_entries(data_dir: &Path, plat: &str, profile_url: &str) -> Result<Vec<String>> {
+    let normalized_target = normalize_profile_url(plat, profile_url);
     let _g = STORAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = profiles_path(data_dir);
     let mut map = read_profiles_map(&path)?;
-    let Some(arr) = map.get_mut(&plat).and_then(|v| v.as_array_mut()) else {
-        return Ok(false);
+    let Some(arr) = map.get_mut(plat).and_then(|v| v.as_array_mut()) else {
+        return Ok(Vec::new());
     };
-    let before = arr.len();
+    let removed_users = collect_removed_usernames(arr, plat, profile_url, &normalized_target);
+    if removed_users.is_empty() {
+        return Ok(Vec::new());
+    }
     arr.retain(|entry| {
         let u = entry.get("url").and_then(|v| v.as_str()).unwrap_or("");
-        u != profile_url && normalize_profile_url(&plat, u) != normalized_target
+        u != profile_url && normalize_profile_url(plat, u) != normalized_target
     });
-    let removed = arr.len() != before;
-    if removed {
-        atomic_write(&path, &serde_json::to_string_pretty(&map)?)?;
+    atomic_write(&path, &serde_json::to_string_pretty(&map)?)?;
+    Ok(removed_users)
+}
+
+fn purge_profile_state_dirs(data_dir: &Path, plat: &str, usernames: &[String]) {
+    for username in usernames {
+        let safe_user = sanitize_path_component(username);
+        let state_dir = data_dir
+            .join("nami")
+            .join("state")
+            .join(plat)
+            .join(&safe_user);
+        if state_dir.exists() {
+            let _ = std::fs::remove_dir_all(&state_dir);
+        }
     }
-    Ok(removed)
+}
+
+pub fn delete_profile(data_dir: &Path, platform: &str, profile_url: &str) -> Result<bool> {
+    let plat = normalize_platform(platform)?;
+    let removed_users = delete_profile_entries(data_dir, &plat, profile_url)?;
+    if removed_users.is_empty() {
+        return Ok(false);
+    }
+    purge_profile_state_dirs(data_dir, &plat, &removed_users);
+    Ok(true)
+}
+
+pub fn delete_profile_and_cleanup(
+    paths: &Paths,
+    platform: &str,
+    profile_url: &str,
+) -> Result<bool> {
+    let plat = normalize_platform(platform)?;
+    let removed_users = delete_profile_entries(&paths.data, &plat, profile_url)?;
+    if removed_users.is_empty() {
+        return Ok(false);
+    }
+    purge_profile_state_dirs(&paths.data, &plat, &removed_users);
+    let plat_display = platform_display_name(&plat);
+    for username in &removed_users {
+        let safe_user = sanitize_path_component(username);
+        for base in [&paths.pictures, &paths.movies] {
+            let dir = base.join("Nami").join(&plat_display).join(&safe_user);
+            if dir.exists() {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn update_profile_last_pulled(data_dir: &Path, platform: &str, profile_url: &str) {
@@ -671,7 +741,7 @@ fn extract_meta_content(html: &str, property: &str) -> Option<String> {
 fn platform_sleep(platform: &str) -> &'static str {
     match platform.to_ascii_lowercase().as_str() {
         "tiktok" => "0.6-1.2",
-        "instagram" => "2.0-2.8",
+        "instagram" => "0.8-1.4",
         "facebook" => "1.5-2.5",
         _ => "0.8-1.5",
     }
@@ -990,7 +1060,8 @@ pub async fn import_downloaded_file_with_caption(
         .await
 }
 
-pub async fn import_downloaded_file_with_details(
+#[allow(clippy::too_many_arguments)]
+async fn import_downloaded_file_inner(
     core: &Core,
     path: &Path,
     item_url: Option<&str>,
@@ -998,6 +1069,7 @@ pub async fn import_downloaded_file_with_details(
     platform: &str,
     uploader: &str,
     caption: Option<&str>,
+    emit_library_event: bool,
 ) -> Result<(i64, Option<String>)> {
     let tools = core.toolbox();
     let probe = ffmpeg::probe(&tools, path).await.ok();
@@ -1058,8 +1130,25 @@ pub async fn import_downloaded_file_with_details(
     };
     let id = core.lib.add(&asset)?;
     crate::categorize::on_added(core, id);
-    core.emit_library();
+    if emit_library_event {
+        core.emit_library();
+    }
     Ok((id, thumb_str))
+}
+
+pub async fn import_downloaded_file_with_details(
+    core: &Core,
+    path: &Path,
+    item_url: Option<&str>,
+    page_url: &str,
+    platform: &str,
+    uploader: &str,
+    caption: Option<&str>,
+) -> Result<(i64, Option<String>)> {
+    import_downloaded_file_inner(
+        core, path, item_url, page_url, platform, uploader, caption, true,
+    )
+    .await
 }
 
 pub async fn import_downloaded_file(
@@ -1148,7 +1237,7 @@ impl Tier1Hooks for AndroidTier1Hooks {
             let imported = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => return,
-                res = import_downloaded_file_with_details(
+                res = import_downloaded_file_inner(
                     &self.core,
                     &path,
                     Some(item_url.as_str()),
@@ -1156,6 +1245,7 @@ impl Tier1Hooks for AndroidTier1Hooks {
                     &self.platform,
                     &self.username,
                     caption.as_deref(),
+                    false,
                 ) => res,
             };
             if let Ok((asset_id, thumb)) = imported {
@@ -1811,7 +1901,16 @@ async fn run_tool_stage(
                     let imported = tokio::select! {
                         biased;
                         _ = cancel_out.cancelled() => break,
-                        res = import_downloaded_file(&core_out, &resolved, &page_out, &plat_out, &user_out) => res,
+                        res = import_downloaded_file_inner(
+                            &core_out,
+                            &resolved,
+                            None,
+                            &page_out,
+                            &plat_out,
+                            &user_out,
+                            None,
+                            false,
+                        ) => res,
                     };
                     if let Ok((asset_id, thumb)) = imported {
                         ids_out
@@ -1842,6 +1941,9 @@ async fn run_tool_stage(
                     });
                 }
             } else {
+                if is_redundant_tool_path_line(trimmed, &dest_out) {
+                    continue;
+                }
                 let cur = count_out.load(Ordering::SeqCst);
                 progress_out(DownloadProgress {
                     download_id: id_out.clone(),
@@ -1920,8 +2022,10 @@ async fn run_tool_stage(
             let _ = child.start_kill();
             out_task.abort();
             err_task.abort();
+            let dest_clean = dest_dir.to_path_buf();
             tokio::spawn(async move {
                 let _ = child.wait().await;
+                cleanup_partial_files(&dest_clean);
             });
             let ids = imported_ids.lock().unwrap_or_else(|p| p.into_inner()).clone();
             return Ok(DownloadResult {
@@ -1972,6 +2076,33 @@ async fn run_tool_stage(
             cancelled: false,
             asset_ids: ids,
         })
+    }
+}
+
+fn is_redundant_tool_path_line(trimmed: &str, dest_dir: &Path) -> bool {
+    let raw = trimmed.strip_prefix("# ").unwrap_or(trimmed).trim();
+    let dest = dest_dir.to_string_lossy();
+    (!dest.is_empty() && raw.starts_with(dest.as_ref())) || raw.contains("/files/downloads/Nami/")
+}
+
+fn cleanup_partial_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            cleanup_partial_files(&path);
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(ext.as_str(), "part" | "ytdl" | "tmp") {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -2271,5 +2402,69 @@ mod tests {
 
         assert!(delete_profile(dir.path(), "instagram", "https://instagram.com/alice").unwrap());
         assert!(load_profiles(dir.path(), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn delete_profile_and_cleanup_removes_state_and_staging_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let dl = tmp.path().join("downloads");
+        let thumbs = tmp.path().join("thumbs");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let paths = Paths {
+            data: data.clone(),
+            downloads: dl.clone(),
+            movies: dl.clone(),
+            music: dl.clone(),
+            pictures: dl.clone(),
+            thumbs,
+        };
+
+        save_profile(&data, Some("instagram"), "@Alice").unwrap();
+        let state_dir = data
+            .join("nami")
+            .join("state")
+            .join("instagram")
+            .join("alice");
+        let staging_dir = dl
+            .join("Nami")
+            .join("Instagram")
+            .join("alice")
+            .join("photos");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&staging_dir).unwrap();
+        std::fs::write(state_dir.join("checkpoint.json"), "{}").unwrap();
+        std::fs::write(staging_dir.join("leftover.jpg"), "data").unwrap();
+
+        assert!(
+            delete_profile_and_cleanup(&paths, "instagram", "https://instagram.com/alice").unwrap()
+        );
+        assert!(!state_dir.exists());
+        assert!(!dl.join("Nami").join("Instagram").join("alice").exists());
+    }
+
+    #[test]
+    fn redundant_tool_paths_and_partial_files_clean_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("photos");
+        std::fs::create_dir_all(&dest).unwrap();
+        let raw_line = dest.join("403010.jpg").to_string_lossy().to_string();
+        let skipped_line = format!("# {}", dest.join("403011.jpg").display());
+        assert!(is_redundant_tool_path_line(&raw_line, &dest));
+        assert!(is_redundant_tool_path_line(&skipped_line, &dest));
+        assert!(!is_redundant_tool_path_line(
+            "Downloading 403010.jpg",
+            &dest
+        ));
+
+        let part = dest.join("video.mp4.part");
+        let keep = dest.join("video.mp4");
+        std::fs::write(&part, "partial").unwrap();
+        std::fs::write(&keep, "complete").unwrap();
+        cleanup_partial_files(&dest);
+        assert!(!part.exists());
+        assert!(keep.exists());
     }
 }

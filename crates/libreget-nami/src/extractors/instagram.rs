@@ -364,6 +364,45 @@ fn user_id_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r#""(?:profile_id|user_id)":"([^"]+)""#).unwrap())
 }
 
+fn is_mobile_ua(ua: &str) -> bool {
+    let lower = ua.to_ascii_lowercase();
+    lower.contains("android")
+        || lower.contains("iphone")
+        || lower.contains("ipad")
+        || lower.contains("; wv")
+        || lower.contains("mobile")
+}
+
+fn effective_ig_web_user_agent(ua: Option<&str>) -> Option<&str> {
+    ua.map(str::trim)
+        .filter(|u| !u.is_empty() && !is_mobile_ua(u))
+}
+
+struct LazyWebTokens<'a> {
+    http: &'a NamiHttpClient,
+    username: &'a str,
+    ctx: &'a ExtractContext<'a>,
+    loaded: Option<WebTokens>,
+}
+
+impl<'a> LazyWebTokens<'a> {
+    fn new(http: &'a NamiHttpClient, username: &'a str, ctx: &'a ExtractContext<'a>) -> Self {
+        Self {
+            http,
+            username,
+            ctx,
+            loaded: None,
+        }
+    }
+
+    async fn get(&mut self) -> &WebTokens {
+        if self.loaded.is_none() {
+            self.loaded = Some(fetch_web_tokens(self.http, self.username, self.ctx).await);
+        }
+        self.loaded.as_ref().expect("web tokens initialized")
+    }
+}
+
 async fn fetch_web_tokens(
     http: &NamiHttpClient,
     username: &str,
@@ -389,6 +428,8 @@ async fn fetch_web_tokens(
             RequestConfig {
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 4500,
                 headers: vec![(
                     "Accept",
                     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -448,7 +489,7 @@ async fn fetch_user_profile(
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
                 retries: 0,
-                timeout_ms: 4000,
+                timeout_ms: 3500,
                 dyn_headers: vec![
                     ("X-IG-App-ID".into(), IG_APP_ID.into()),
                     ("Referer".into(), referer),
@@ -571,6 +612,8 @@ async fn fetch_posts_tab_graphql(
                 body: Some(body),
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 5000,
                 dyn_headers: headers,
                 ..Default::default()
             },
@@ -653,6 +696,8 @@ async fn fetch_next_posts_page(
                     RequestConfig {
                         cookie_path: ctx.cookie_path,
                         cookie_domain: Some("instagram.com"),
+                        retries: 0,
+                        timeout_ms: 5000,
                         dyn_headers: hdrs,
                         ..Default::default()
                     },
@@ -710,6 +755,8 @@ async fn fetch_next_posts_page(
                     RequestConfig {
                         cookie_path: ctx.cookie_path,
                         cookie_domain: Some("instagram.com"),
+                        retries: 0,
+                        timeout_ms: 5000,
                         dyn_headers: hdrs,
                         ..Default::default()
                     },
@@ -850,6 +897,8 @@ async fn fetch_highlights_tray(
                 body: Some(body),
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 5000,
                 dyn_headers: headers,
                 ..Default::default()
             },
@@ -968,6 +1017,8 @@ async fn fetch_reels_media(
                 body: Some(body),
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 5000,
                 dyn_headers: headers,
                 ..Default::default()
             },
@@ -1045,7 +1096,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
     let username = ctx.profile.username.as_str();
     let http = NamiHttpClient::with_user_agent(
         client,
-        ctx.user_agent,
+        effective_ig_web_user_agent(ctx.user_agent),
         vec![
             ("X-IG-App-ID", IG_APP_ID),
             ("Referer", "https://www.instagram.com/"),
@@ -1079,21 +1130,21 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         return Err(anyhow!("Aborted"));
     }
 
-    let web_tokens = fetch_web_tokens(&http, username, ctx).await;
-    if ctx.cancel.is_cancelled() {
-        return Err(anyhow!("Aborted"));
-    }
+    let mut web_tokens = LazyWebTokens::new(&http, username, ctx);
     let mut user_id = user
         .as_ref()
-        .and_then(|u| str_field(u, "id").map(ToString::to_string))
-        .or_else(|| web_tokens.user_id.clone());
+        .and_then(|u| str_field(u, "id").map(ToString::to_string));
 
     if user_id.as_deref().is_none_or(|s| s == "[object Object]")
         && matches!(ctx.sub_dir, SubDir::Stories | SubDir::Highlights)
     {
-        if let Ok(probe) = fetch_posts_tab_graphql(&http, username, None, &web_tokens, ctx).await {
-            if let Some(uid) = probe.user_id {
-                user_id = Some(uid);
+        let tokens = web_tokens.get().await;
+        user_id = tokens.user_id.clone();
+        if user_id.as_deref().is_none_or(|s| s == "[object Object]") {
+            if let Ok(probe) = fetch_posts_tab_graphql(&http, username, None, tokens, ctx).await {
+                if let Some(uid) = probe.user_id {
+                    user_id = Some(uid);
+                }
             }
         }
         if ctx.cancel.is_cancelled() {
@@ -1108,14 +1159,14 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             ));
         };
         ctx.progress("Stories", 0, format!("Fetching stories for @{username}..."));
-        let reels =
-            match fetch_reels_media(&http, std::slice::from_ref(uid), &web_tokens, ctx).await {
-                Ok(r) => r,
-                Err(e) => {
-                    report.auth_error = Some(e.to_string());
-                    return Err(e);
-                }
-            };
+        let tokens = web_tokens.get().await;
+        let reels = match fetch_reels_media(&http, std::slice::from_ref(uid), tokens, ctx).await {
+            Ok(r) => r,
+            Err(e) => {
+                report.auth_error = Some(e.to_string());
+                return Err(e);
+            }
+        };
         for reel in reels {
             if let Some(items) = reel.get("items").and_then(|i| i.as_array()) {
                 for raw in items {
@@ -1150,7 +1201,8 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             0,
             format!("Fetching highlights tray for @{username}..."),
         );
-        let tray = match fetch_highlights_tray(&http, uid, &web_tokens, ctx).await {
+        let tokens = web_tokens.get().await.clone();
+        let tray = match fetch_highlights_tray(&http, uid, &tokens, ctx).await {
             Ok(t) => t,
             Err(e) => {
                 report.auth_error = Some(e.to_string());
@@ -1169,7 +1221,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             if ctx.cancel.is_cancelled() {
                 break;
             }
-            let reels = match fetch_reels_media(&http, chunk, &web_tokens, ctx).await {
+            let reels = match fetch_reels_media(&http, chunk, &tokens, ctx).await {
                 Ok(r) => r,
                 Err(e) => {
                     report.auth_error = Some(e.to_string());
@@ -1224,12 +1276,13 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         .map(ToString::to_string);
 
     if let Some(resume_cursor) = ctx.initial_cursor("timeline") {
+        let tokens = web_tokens.get().await;
         let resumed = fetch_next_posts_page(
             &http,
             user_id.as_deref().unwrap_or(""),
             username,
             resume_cursor,
-            &web_tokens,
+            tokens,
             ctx,
         )
         .await;
@@ -1242,7 +1295,11 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             report.items_emitted,
             format!("Loading Instagram posts feed for @{username}..."),
         );
-        match fetch_posts_tab_graphql(&http, username, None, &web_tokens, ctx).await {
+        let tokens = web_tokens.get().await;
+        if user_id.is_none() {
+            user_id = tokens.user_id.clone();
+        }
+        match fetch_posts_tab_graphql(&http, username, None, tokens, ctx).await {
             Ok(first_page) => {
                 current_edges = first_page.edges;
                 has_next_page = first_page.has_next_page;
@@ -1322,12 +1379,13 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         if !ctx.skip_sleep {
             sleep_jitter(1500, Some(2500), ctx.cancel).await?;
         }
+        let tokens = web_tokens.get().await;
         let next_page = fetch_next_posts_page(
             &http,
             user_id.as_deref().unwrap_or(""),
             username,
             end_cursor.as_deref().unwrap_or(""),
-            &web_tokens,
+            tokens,
             ctx,
         )
         .await;
@@ -1507,5 +1565,14 @@ mod tests {
         let recovered = parse_ig_node_to_media_items(&static_vid, "natgeo");
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].media_type, MediaType::Photo);
+    }
+
+    #[test]
+    fn ig_web_ua_strips_mobile_webview_but_keeps_desktop() {
+        let android_wv = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36";
+        assert_eq!(effective_ig_web_user_agent(Some(android_wv)), None);
+        let desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        assert_eq!(effective_ig_web_user_agent(Some(desktop)), Some(desktop));
+        assert_eq!(effective_ig_web_user_agent(Some("   ")), None);
     }
 }

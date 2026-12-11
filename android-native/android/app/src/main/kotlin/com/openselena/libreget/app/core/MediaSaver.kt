@@ -218,14 +218,22 @@ object MediaSaver {
         val a = runCatching { core.asset(id) }.getOrNull() ?: return@withLock
         val src = File(a.path)
         if (saved(id)) {
-          val staleMediaUri = prefs.getString("uri:$id", null)
-            ?.let { verifyUri(Uri.parse(it)) == VerifyOutcome.Missing }
-            ?: false
-          val staleFile = prefs.getString("file:$id", null)
-            ?.let { !File(it).isFile }
-            ?: false
-          if ((!staleMediaUri && !staleFile) || !src.isFile) return@withLock
-          clearLocalMeta(id)
+          val rawUri = prefs.getString("uri:$id", null)
+          val rawFile = prefs.getString("file:$id", null)
+          val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
+          val fileObj = rawFile?.let(::File)
+          val action = decideCatchUpAction(
+            wasSaved = true,
+            uriOutcome = uriOutcome,
+            hasFile = fileObj != null,
+            fileExists = fileObj?.isFile == true,
+            fileStorageMounted = fileObj?.let(::isPathVolumeMounted) ?: true,
+          )
+          // Never re-export an already-exported asset when the Gallery/SAF copy was deleted by the user.
+          if (src.isFile && action != CatchUpAction.KeepInternal) {
+            src.delete()
+          }
+          return@withLock
         }
         if (!src.isFile) return@withLock
         makeThumb(a, src)
@@ -323,24 +331,49 @@ object MediaSaver {
 
   suspend fun catchUp(core: MobileCore): Int = withContext(Dispatchers.IO) {
     var exported = 0
-    val page = runCatching { core.library(LibraryQuery(kind = null, search = null, limit = 1000u, offset = 0u)) }.getOrNull() ?: return@withContext 0
-    for (a in page.items) {
-      val f = File(a.path)
-      if (!f.isFile) continue
-      if (saved(a.id)) {
-        val uriOutcome = prefs.getString("uri:${a.id}", null)?.let { verifyUri(Uri.parse(it)) }
-        val fileExists = prefs.getString("file:${a.id}", null)?.let { File(it).isFile } ?: false
-        if (uriOutcome == VerifyOutcome.Present || fileExists) {
-          f.delete()
-        } else if (uriOutcome == VerifyOutcome.Missing || (!fileExists && uriOutcome == null)) {
-          clearLocalMeta(a.id)
-          save(core, a.id, a.thumb)
-          if (saved(a.id)) exported++
+    var offset = 0
+    val batchSize = 200
+    while (true) {
+      val page = runCatching {
+        core.library(LibraryQuery(kind = null, search = null, limit = batchSize.toUInt(), offset = offset.toUInt()))
+      }.getOrNull() ?: break
+      if (page.items.isEmpty()) break
+      for (a in page.items) {
+        val f = File(a.path)
+        if (!f.isFile) continue
+        if (saved(a.id)) {
+          val rawUri = prefs.getString("uri:${a.id}", null)
+          val rawFile = prefs.getString("file:${a.id}", null)
+          val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
+          val fileObj = rawFile?.let(::File)
+          when (
+            decideCatchUpAction(
+              wasSaved = true,
+              uriOutcome = uriOutcome,
+              hasFile = fileObj != null,
+              fileExists = fileObj?.isFile == true,
+              fileStorageMounted = fileObj?.let(::isPathVolumeMounted) ?: true,
+            )
+          ) {
+            CatchUpAction.DeleteInternalOnly, CatchUpAction.DeleteInternalAndPrune -> f.delete()
+            CatchUpAction.KeepInternal, CatchUpAction.Export -> Unit
+          }
+        } else {
+          val existingUri = findInMediaStore(f.name, a.title, a.kind)
+          if (existingUri != null && verifyUri(existingUri) == VerifyOutcome.Present) {
+            prefs.edit(commit = true) {
+              putString("uri:${a.id}", existingUri.toString())
+              putString("place:${a.id}", placeFor(a.kind).name)
+            }
+            f.delete()
+          } else {
+            save(core, a.id, a.thumb)
+            if (saved(a.id)) exported++
+          }
         }
-      } else {
-        save(core, a.id, null)
-        if (saved(a.id)) exported++
       }
+      if (page.items.size < batchSize) break
+      offset += page.items.size
     }
     exported
   }
@@ -413,6 +446,30 @@ object MediaSaver {
     return if (ageMs >= ORPHAN_GRACE_MS) VerifyOutcome.Missing else VerifyOutcome.Unreadable
   }
 
+  internal enum class CatchUpAction {
+    DeleteInternalOnly,
+    DeleteInternalAndPrune,
+    KeepInternal,
+    Export,
+  }
+
+  internal fun decideCatchUpAction(
+    wasSaved: Boolean,
+    uriOutcome: VerifyOutcome?,
+    hasFile: Boolean,
+    fileExists: Boolean,
+    fileStorageMounted: Boolean,
+  ): CatchUpAction {
+    if (!wasSaved) return CatchUpAction.Export
+    if (uriOutcome == VerifyOutcome.Present || fileExists) return CatchUpAction.DeleteInternalOnly
+    if (uriOutcome == VerifyOutcome.Missing) return CatchUpAction.DeleteInternalAndPrune
+    if (uriOutcome == VerifyOutcome.Unreadable) return CatchUpAction.KeepInternal
+    if (hasFile) {
+      return if (fileStorageMounted) CatchUpAction.DeleteInternalAndPrune else CatchUpAction.KeepInternal
+    }
+    return CatchUpAction.DeleteInternalAndPrune
+  }
+
   internal fun classifyMediaStoreCursor(
     hasCursor: Boolean,
     hasRow: Boolean,
@@ -474,7 +531,6 @@ object MediaSaver {
     val rawUri = prefs.getString("uri:${a.id}", null)
     val rawFile = prefs.getString("file:${a.id}", null)
     val legacyExists = a.path.isNotBlank() && File(a.path).isFile
-    if (legacyExists) return VerifyOutcome.Present
     val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
     val fileObj = rawFile?.let(::File)
     return classifyAssetVerification(
@@ -483,7 +539,7 @@ object MediaSaver {
       hasFile = fileObj != null,
       fileExists = fileObj?.isFile == true,
       fileStorageMounted = fileObj?.let(::isPathVolumeMounted) ?: true,
-      legacyPathExists = false,
+      legacyPathExists = legacyExists,
       ageMs = (nowMs - a.createdAt).coerceAtLeast(0L),
     )
   }
@@ -500,7 +556,7 @@ object MediaSaver {
       if (!saved(asset.id) && asset.path.isNotBlank() && File(asset.path).isFile) return@withContext false
       if (checkAssetOutcome(asset) != VerifyOutcome.Missing) return@withContext false
       clearLocalMeta(asset.id)
-      runCatching { core.deleteAsset(asset.id, false) }
+      runCatching { core.deleteAsset(asset.id, true) }
         .onFailure { Log.w(TAG, "Failed pruning missing asset ${asset.id}", it) }
         .isSuccess
     }

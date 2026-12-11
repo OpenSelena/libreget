@@ -22,7 +22,7 @@ tokio.workspace = true
 tracing.workspace = true
 # socks：手动填 socks5 代理。rustls-tls 默认用 webpki-roots 编进程序的根证书（桌面端一直是它）；
 # iOS、Android 上换成系统的证书校验（rustls-platform-verifier，见下面和 net.rs 的 build_with）
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "gzip", "brotli", "deflate", "stream", "json", "socks"] }
 # 验证 yt-dlp 官方发布的 SHA2-256SUMS.sig（OpenPGP 签名），MIT OR Apache-2.0
 pgp = { version = "0.21", default-features = false }
 sha2 = "0.10"
