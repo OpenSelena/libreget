@@ -2415,11 +2415,13 @@ mod tests {
         std::fs::create_dir_all(&thumbs).unwrap();
         let paths = Paths {
             data: data.clone(),
-            downloads: dl.clone(),
+            work: dl.clone(),
             movies: dl.clone(),
             music: dl.clone(),
             pictures: dl.clone(),
+            documents: dl.clone(),
             thumbs,
+            shares: dl.clone(),
         };
 
         save_profile(&data, Some("instagram"), "@Alice").unwrap();
