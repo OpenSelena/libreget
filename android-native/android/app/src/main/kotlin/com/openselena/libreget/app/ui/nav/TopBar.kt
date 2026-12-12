@@ -160,9 +160,9 @@ fun MoreButton(
   }
   MenuButton(
     sections,
-    modifier = Modifier.size(44.dp).glassEffect(GlassEffect.Regular.interactive(), GlassShapes.circle),
+    modifier = Modifier.size(44.dp),
     contentDescription = str(R.string.more),
   ) {
-    Icon(Sym.ellipsis, size = NavIconSize)
+    Icon(Sym.ellipsis, size = NavIconSize, tint = Palette.ink)
   }
 }
