@@ -1,7 +1,9 @@
 package com.openselena.libreget.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaSaverTest {
@@ -144,7 +146,7 @@ class MediaSaverTest {
   }
 
   @Test
-  fun classifyMediaStoreCursor_missingOnlyWhenCursorOrRowAbsentOrTrashed() {
+  fun classifyMediaStoreCursor_missingOnlyWhenRowAbsentOrTrashed() {
     assertNull(
       MediaSaver.classifyMediaStoreCursor(
         hasCursor = true,
@@ -152,8 +154,7 @@ class MediaSaverTest {
         isTrashed = false,
       ),
     )
-    assertEquals(
-      MediaSaver.VerifyOutcome.Missing,
+    assertNull(
       MediaSaver.classifyMediaStoreCursor(
         hasCursor = false,
         hasRow = false,
@@ -265,5 +266,20 @@ class MediaSaverTest {
         fileStorageMounted = true,
       ),
     )
+  }
+
+  @Test
+  fun shouldReuseSavedMeta_rejectsCollidingPrefsOnNewAssetAndAcceptsMatch() {
+    val sig = MediaSaver.assetSignature(1_700_000_000_000L, "/data/downloads/video.mp4")
+    assertFalse(MediaSaver.shouldReuseSavedMeta(storedSig = null, currentSig = sig, ageMs = 1_500L))
+    assertTrue(MediaSaver.shouldReuseSavedMeta(storedSig = null, currentSig = sig, ageMs = 180_000L))
+    assertFalse(
+      MediaSaver.shouldReuseSavedMeta(
+        storedSig = "1600000000000:/data/downloads/old.mp4",
+        currentSig = sig,
+        ageMs = 500_000L,
+      ),
+    )
+    assertTrue(MediaSaver.shouldReuseSavedMeta(storedSig = sig, currentSig = sig, ageMs = 1_500L))
   }
 }

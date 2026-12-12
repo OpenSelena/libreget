@@ -9,9 +9,10 @@ use std::sync::OnceLock;
 use url::{form_urlencoded, Url};
 
 pub const IG_APP_ID: &str = "936619743392459";
+pub const IG_ASBD_ID: &str = "129477";
 pub const IG_TIMELINE_QUERY_HASH: &str = "69cba40317214236af40e7efa697781d";
 
-pub const DOC_POSTS_TAB: &str = "39229011733413759";
+pub const DOC_POSTS_TAB: &str = "29992045333816371";
 pub const DOC_REELS_TAB: &str = "28989741540630190";
 pub const DOC_HIGHLIGHTS_TRAY: &str = "38168009559465141";
 pub const DOC_STORIES_GALLERY: &str = "28262315486766731";
@@ -53,7 +54,7 @@ fn str_field<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 }
 
 fn any_id_string(node: &serde_json::Value) -> String {
-    for key in ["shortcode", "id", "pk"] {
+    for key in ["shortcode", "code", "id", "pk"] {
         if let Some(v) = node.get(key) {
             if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
                 return s.to_string();
@@ -361,7 +362,45 @@ fn dtsg_re() -> &'static Regex {
 
 fn user_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#""(?:profile_id|user_id)":"([^"]+)""#).unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r#"(?:"(?:profile_id|user_id|target_id)":"(\d+)"|profilePage_(\d+))"#).unwrap()
+    })
+}
+
+fn extract_user_id_from_html(html: &str) -> Option<String> {
+    user_id_re().captures(html).and_then(|caps| {
+        caps.get(1)
+            .or_else(|| caps.get(2))
+            .map(|m| m.as_str().to_string())
+    })
+}
+
+fn ig_rest_headers(referer: &str, csrf_token: &str) -> Vec<(String, String)> {
+    vec![
+        ("Accept".into(), "*/*".into()),
+        ("X-CSRFToken".into(), csrf_token.to_string()),
+        ("X-IG-App-ID".into(), IG_APP_ID.into()),
+        ("X-ASBD-ID".into(), IG_ASBD_ID.into()),
+        ("X-IG-WWW-Claim".into(), "0".into()),
+        ("X-Requested-With".into(), "XMLHttpRequest".into()),
+        ("Referer".into(), referer.to_string()),
+        ("Sec-Fetch-Dest".into(), "empty".into()),
+        ("Sec-Fetch-Mode".into(), "cors".into()),
+        ("Sec-Fetch-Site".into(), "same-origin".into()),
+    ]
+}
+
+async fn init_ig_csrf_token(http: &NamiHttpClient, ctx: &ExtractContext<'_>) -> String {
+    if let Some(cp) = ctx.cookie_path {
+        let cookies = load_cookies_from_path(cp, Some("instagram.com")).await;
+        if let Some(tok) = cookies.get("csrftoken").filter(|s| !s.is_empty()) {
+            return tok.clone();
+        }
+    }
+    let generated = format!("{:016x}{:016x}", next_random_u64(), next_random_u64());
+    // Ensure Cookie: csrftoken=... matches X-CSRFToken when the Netscape file omits it.
+    http.set_cookie("csrftoken", &generated);
+    generated
 }
 
 fn is_mobile_ua(ua: &str) -> bool {
@@ -381,15 +420,22 @@ fn effective_ig_web_user_agent(ua: Option<&str>) -> Option<&str> {
 struct LazyWebTokens<'a> {
     http: &'a NamiHttpClient,
     username: &'a str,
+    csrf_token: &'a str,
     ctx: &'a ExtractContext<'a>,
     loaded: Option<WebTokens>,
 }
 
 impl<'a> LazyWebTokens<'a> {
-    fn new(http: &'a NamiHttpClient, username: &'a str, ctx: &'a ExtractContext<'a>) -> Self {
+    fn new(
+        http: &'a NamiHttpClient,
+        username: &'a str,
+        csrf_token: &'a str,
+        ctx: &'a ExtractContext<'a>,
+    ) -> Self {
         Self {
             http,
             username,
+            csrf_token,
             ctx,
             loaded: None,
         }
@@ -397,7 +443,8 @@ impl<'a> LazyWebTokens<'a> {
 
     async fn get(&mut self) -> &WebTokens {
         if self.loaded.is_none() {
-            self.loaded = Some(fetch_web_tokens(self.http, self.username, self.ctx).await);
+            self.loaded =
+                Some(fetch_web_tokens(self.http, self.username, self.csrf_token, self.ctx).await);
         }
         self.loaded.as_ref().expect("web tokens initialized")
     }
@@ -406,20 +453,13 @@ impl<'a> LazyWebTokens<'a> {
 async fn fetch_web_tokens(
     http: &NamiHttpClient,
     username: &str,
+    csrf_token: &str,
     ctx: &ExtractContext<'_>,
 ) -> WebTokens {
-    let mut tokens = WebTokens::default();
-    if let Some(cp) = ctx.cookie_path {
-        let cookies = load_cookies_from_path(cp, Some("instagram.com")).await;
-        tokens.csrf_token = cookies.get("csrftoken").cloned();
-    }
-    if tokens.csrf_token.is_none() {
-        tokens.csrf_token = Some(format!(
-            "{:016x}{:016x}",
-            next_random_u64(),
-            next_random_u64()
-        ));
-    }
+    let mut tokens = WebTokens {
+        csrf_token: Some(csrf_token.to_string()),
+        ..Default::default()
+    };
 
     let url = format!("https://www.instagram.com/{username}/");
     let Ok(html) = http
@@ -429,11 +469,17 @@ async fn fetch_web_tokens(
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
                 retries: 0,
-                timeout_ms: 4500,
-                headers: vec![(
-                    "Accept",
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                )],
+                timeout_ms: 4000,
+                headers: vec![
+                    (
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    ),
+                    ("Accept-Language", "en-US,en;q=0.5"),
+                    ("Sec-Fetch-Dest", "document"),
+                    ("Sec-Fetch-Mode", "navigate"),
+                    ("Sec-Fetch-Site", "none"),
+                ],
                 ..Default::default()
             },
             ctx.cancel,
@@ -465,47 +511,11 @@ async fn fetch_web_tokens(
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().to_string());
     }
-    tokens.user_id = user_id_re()
-        .captures(&html)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string());
+    tokens.user_id = extract_user_id_from_html(&html);
     tokens
 }
 
-async fn fetch_user_profile(
-    http: &NamiHttpClient,
-    username: &str,
-    ctx: &ExtractContext<'_>,
-) -> Result<serde_json::Value> {
-    let url = Url::parse_with_params(
-        "https://www.instagram.com/api/v1/users/web_profile_info/",
-        &[("username", username)],
-    )?;
-    let referer = format!("https://www.instagram.com/{username}/");
-    let res = http
-        .fetch_json(
-            url.as_str(),
-            RequestConfig {
-                cookie_path: ctx.cookie_path,
-                cookie_domain: Some("instagram.com"),
-                retries: 0,
-                timeout_ms: 3500,
-                dyn_headers: vec![
-                    ("X-IG-App-ID".into(), IG_APP_ID.into()),
-                    ("Referer".into(), referer),
-                ],
-                ..Default::default()
-            },
-            ctx.cancel,
-        )
-        .await?;
-
-    let Some(user) = res.get("data").and_then(|d| d.get("user")).cloned() else {
-        return Err(anyhow!(
-            "Instagram user not found or private profile: {username}"
-        ));
-    };
-
+fn check_private_access(user: &serde_json::Value, username: &str) -> Result<()> {
     if user
         .get("is_private")
         .and_then(|v| v.as_bool())
@@ -523,7 +533,96 @@ async fn fetch_user_profile(
             ));
         }
     }
+    Ok(())
+}
+
+async fn fetch_user_profile(
+    http: &NamiHttpClient,
+    username: &str,
+    csrf_token: &str,
+    ctx: &ExtractContext<'_>,
+) -> Result<serde_json::Value> {
+    let url = Url::parse_with_params(
+        "https://www.instagram.com/api/v1/users/web_profile_info/",
+        &[("username", username)],
+    )?;
+    let referer = format!("https://www.instagram.com/{username}/");
+    let res = http
+        .fetch_json(
+            url.as_str(),
+            RequestConfig {
+                cookie_path: ctx.cookie_path,
+                cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 3000,
+                dyn_headers: ig_rest_headers(&referer, csrf_token),
+                ..Default::default()
+            },
+            ctx.cancel,
+        )
+        .await?;
+
+    let Some(user) = res.get("data").and_then(|d| d.get("user")).cloned() else {
+        return Err(anyhow!(
+            "Instagram user not found or private profile: {username}"
+        ));
+    };
+
+    check_private_access(&user, username)?;
     Ok(user)
+}
+
+async fn fetch_user_id_topsearch(
+    http: &NamiHttpClient,
+    username: &str,
+    csrf_token: &str,
+    ctx: &ExtractContext<'_>,
+) -> Result<Option<String>> {
+    let url = Url::parse_with_params(
+        "https://www.instagram.com/web/search/topsearch/",
+        &[("query", username)],
+    )?;
+    let referer = format!("https://www.instagram.com/{username}/");
+    let Ok(res) = http
+        .fetch_json(
+            url.as_str(),
+            RequestConfig {
+                cookie_path: ctx.cookie_path,
+                cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 3000,
+                dyn_headers: ig_rest_headers(&referer, csrf_token),
+                ..Default::default()
+            },
+            ctx.cancel,
+        )
+        .await
+    else {
+        return Ok(None);
+    };
+
+    let Some(users) = res.get("users").and_then(|u| u.as_array()) else {
+        return Ok(None);
+    };
+    for entry in users {
+        let Some(user) = entry.get("user") else {
+            continue;
+        };
+        let uname = str_field(user, "username").unwrap_or("");
+        if uname.eq_ignore_ascii_case(username) {
+            check_private_access(user, username)?;
+            let uid = str_field(user, "pk")
+                .or_else(|| str_field(user, "id"))
+                .map(ToString::to_string)
+                .or_else(|| {
+                    json_i64(user.get("pk").or_else(|| user.get("id"))).map(|n| n.to_string())
+                });
+            if uid.is_some() {
+                return Ok(uid);
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Default)]
@@ -532,6 +631,7 @@ struct PageResult {
     has_next_page: bool,
     next_cursor: Option<String>,
     user_id: Option<String>,
+    from_rest: bool,
 }
 
 fn resolve_owner_id_from_edges(edges: &[serde_json::Value]) -> Option<String> {
@@ -644,6 +744,7 @@ async fn fetch_posts_tab_graphql(
                         .and_then(|p| p.get("end_cursor"))
                         .and_then(|v| v.as_str())
                         .map(ToString::to_string),
+                    from_rest: false,
                 });
             }
         }
@@ -657,21 +758,90 @@ async fn fetch_posts_tab_graphql(
     Ok(PageResult::default())
 }
 
+async fn fetch_rest_user_feed_page(
+    http: &NamiHttpClient,
+    user_id: &str,
+    username: &str,
+    cursor: Option<&str>,
+    csrf_token: &str,
+    ctx: &ExtractContext<'_>,
+) -> PageResult {
+    if user_id.is_empty() {
+        return PageResult::default();
+    }
+    let mut pairs: Vec<(&str, &str)> = vec![("count", "30")];
+    if let Some(c) = cursor.filter(|s| !s.is_empty()) {
+        pairs.push(("max_id", c));
+    }
+    let Ok(rest_url) = Url::parse_with_params(
+        &format!("https://www.instagram.com/api/v1/feed/user/{user_id}/"),
+        &pairs,
+    ) else {
+        return PageResult::default();
+    };
+    let referer = format!("https://www.instagram.com/{username}/");
+    let Ok(res) = http
+        .fetch_json(
+            rest_url.as_str(),
+            RequestConfig {
+                cookie_path: ctx.cookie_path,
+                cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 5000,
+                dyn_headers: ig_rest_headers(&referer, csrf_token),
+                ..Default::default()
+            },
+            ctx.cancel,
+        )
+        .await
+    else {
+        return PageResult::default();
+    };
+    if let Some(items) = res.get("items").and_then(|i| i.as_array()) {
+        if !items.is_empty() {
+            let edges = items
+                .iter()
+                .map(|item| serde_json::json!({ "node": item }))
+                .collect();
+            return PageResult {
+                edges,
+                has_next_page: res
+                    .get("more_available")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                next_cursor: res.get("next_max_id").and_then(|v| {
+                    v.as_str()
+                        .map(ToString::to_string)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                }),
+                user_id: Some(user_id.to_string()),
+                from_rest: true,
+            };
+        }
+    }
+    PageResult::default()
+}
+
+fn is_rest_max_id(cursor: &str) -> bool {
+    !cursor.is_empty() && cursor.chars().all(|c| c.is_ascii_digit() || c == '_')
+}
+
 async fn fetch_next_posts_page(
     http: &NamiHttpClient,
     user_id: &str,
     username: &str,
     cursor: &str,
+    prefer_rest: bool,
     tokens: &WebTokens,
+    csrf_token: &str,
     ctx: &ExtractContext<'_>,
 ) -> PageResult {
-    if let Ok(page) = fetch_posts_tab_graphql(http, username, Some(cursor), tokens, ctx).await {
-        if !page.edges.is_empty() {
-            return page;
+    if prefer_rest && !user_id.is_empty() {
+        let rest_page =
+            fetch_rest_user_feed_page(http, user_id, username, Some(cursor), csrf_token, ctx).await;
+        if !rest_page.edges.is_empty() || ctx.cancel.is_cancelled() {
+            return rest_page;
         }
-    }
-    if ctx.cancel.is_cancelled() {
-        return PageResult::default();
     }
 
     if !user_id.is_empty() {
@@ -680,16 +850,7 @@ async fn fetch_next_posts_page(
             "https://www.instagram.com/graphql/query/",
             &[("query_hash", IG_TIMELINE_QUERY_HASH), ("variables", &vars)],
         ) {
-            let mut hdrs = vec![
-                ("X-IG-App-ID".into(), IG_APP_ID.into()),
-                (
-                    "Referer".into(),
-                    format!("https://www.instagram.com/{username}/"),
-                ),
-            ];
-            if let Some(ref csrf) = tokens.csrf_token {
-                hdrs.push(("X-CSRFToken".into(), csrf.clone()));
-            }
+            let referer = format!("https://www.instagram.com/{username}/");
             if let Ok(res) = http
                 .fetch_json(
                     url.as_str(),
@@ -697,8 +858,8 @@ async fn fetch_next_posts_page(
                         cookie_path: ctx.cookie_path,
                         cookie_domain: Some("instagram.com"),
                         retries: 0,
-                        timeout_ms: 5000,
-                        dyn_headers: hdrs,
+                        timeout_ms: 4000,
+                        dyn_headers: ig_rest_headers(&referer, csrf_token),
                         ..Default::default()
                     },
                     ctx.cancel,
@@ -725,6 +886,7 @@ async fn fetch_next_posts_page(
                                     .and_then(|v| v.as_str())
                                     .map(ToString::to_string),
                                 user_id: None,
+                                from_rest: false,
                             };
                         }
                     }
@@ -734,70 +896,123 @@ async fn fetch_next_posts_page(
         if ctx.cancel.is_cancelled() {
             return PageResult::default();
         }
+    }
 
-        if let Ok(rest_url) = Url::parse_with_params(
-            &format!("https://www.instagram.com/api/v1/feed/user/{user_id}/"),
-            &[("count", "12"), ("max_id", cursor)],
-        ) {
-            let mut hdrs = vec![
-                ("X-IG-App-ID".into(), IG_APP_ID.into()),
-                (
-                    "Referer".into(),
-                    format!("https://www.instagram.com/{username}/"),
-                ),
-            ];
-            if let Some(ref csrf) = tokens.csrf_token {
-                hdrs.push(("X-CSRFToken".into(), csrf.clone()));
-            }
-            if let Ok(res) = http
-                .fetch_json(
-                    rest_url.as_str(),
-                    RequestConfig {
-                        cookie_path: ctx.cookie_path,
-                        cookie_domain: Some("instagram.com"),
-                        retries: 0,
-                        timeout_ms: 5000,
-                        dyn_headers: hdrs,
-                        ..Default::default()
-                    },
-                    ctx.cancel,
-                )
-                .await
-            {
-                if let Some(items) = res.get("items").and_then(|i| i.as_array()) {
-                    if !items.is_empty() {
-                        let edges = items
-                            .iter()
-                            .map(|item| serde_json::json!({ "node": item }))
-                            .collect();
-                        return PageResult {
-                            edges,
-                            has_next_page: res
-                                .get("more_available")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false),
-                            next_cursor: res.get("next_max_id").and_then(|v| {
-                                v.as_str()
-                                    .map(ToString::to_string)
-                                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-                            }),
-                            user_id: None,
-                        };
-                    }
-                }
-            }
+    if let Ok(page) = fetch_posts_tab_graphql(http, username, Some(cursor), tokens, ctx).await {
+        if !page.edges.is_empty() || ctx.cancel.is_cancelled() {
+            return page;
+        }
+    }
+
+    if !prefer_rest && !user_id.is_empty() {
+        let rest_cursor = is_rest_max_id(cursor).then_some(cursor);
+        let rest_page =
+            fetch_rest_user_feed_page(http, user_id, username, rest_cursor, csrf_token, ctx).await;
+        if !rest_page.edges.is_empty() {
+            return rest_page;
         }
     }
 
     PageResult::default()
 }
 
-async fn fetch_next_reels_page(
+fn parse_clips_response(res: &serde_json::Value) -> PageResult {
+    let Some(items) = res.get("items").and_then(|i| i.as_array()) else {
+        return PageResult::default();
+    };
+    if items.is_empty() {
+        return PageResult::default();
+    }
+    let edges: Vec<serde_json::Value> = items
+        .iter()
+        .map(|item| {
+            let node = item.get("media").unwrap_or(item);
+            serde_json::json!({ "node": node })
+        })
+        .collect();
+    let paging = res.get("paging_info");
+    PageResult {
+        edges,
+        has_next_page: paging
+            .and_then(|p| p.get("more_available"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        next_cursor: paging.and_then(|p| p.get("max_id")).and_then(|v| {
+            v.as_str()
+                .map(ToString::to_string)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        }),
+        user_id: None,
+        from_rest: true,
+    }
+}
+
+async fn fetch_rest_clips_page(
     http: &NamiHttpClient,
     user_id: &str,
     cursor: &str,
+    username: &str,
+    csrf_token: &str,
     ctx: &ExtractContext<'_>,
 ) -> PageResult {
+    if user_id.is_empty() {
+        return PageResult::default();
+    }
+    let body = {
+        let mut ser = form_urlencoded::Serializer::new(String::new());
+        ser.append_pair("target_user_id", user_id);
+        ser.append_pair("page_size", "50");
+        ser.append_pair("include_feed_video", "true");
+        if !cursor.is_empty() {
+            ser.append_pair("max_id", cursor);
+        }
+        ser.finish()
+    };
+    let referer = format!("https://www.instagram.com/{username}/reels/");
+    let mut headers = ig_rest_headers(&referer, csrf_token);
+    headers.push((
+        "Content-Type".into(),
+        "application/x-www-form-urlencoded".into(),
+    ));
+    let Ok(res) = http
+        .fetch_json(
+            "https://www.instagram.com/api/v1/clips/user/",
+            RequestConfig {
+                method: Method::POST,
+                body: Some(body),
+                cookie_path: ctx.cookie_path,
+                cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 5000,
+                dyn_headers: headers,
+                ..Default::default()
+            },
+            ctx.cancel,
+        )
+        .await
+    else {
+        return PageResult::default();
+    };
+    parse_clips_response(&res)
+}
+
+async fn fetch_next_reels_page(
+    http: &NamiHttpClient,
+    user_id: &str,
+    username: &str,
+    cursor: &str,
+    prefer_rest: bool,
+    csrf_token: &str,
+    ctx: &ExtractContext<'_>,
+) -> PageResult {
+    if prefer_rest || cursor.is_empty() {
+        let rest_page =
+            fetch_rest_clips_page(http, user_id, cursor, username, csrf_token, ctx).await;
+        if !rest_page.edges.is_empty() || ctx.cancel.is_cancelled() || prefer_rest {
+            return rest_page;
+        }
+    }
+
     let vars = serde_json::json!({
         "after": cursor,
         "first": 12,
@@ -815,6 +1030,16 @@ async fn fetch_next_reels_page(
         ser.append_pair("variables", &vars);
         ser.finish()
     };
+    let referer = format!("https://www.instagram.com/{username}/reels/");
+    let mut headers = ig_rest_headers(&referer, csrf_token);
+    headers.push((
+        "Content-Type".into(),
+        "application/x-www-form-urlencoded".into(),
+    ));
+    headers.push((
+        "X-FB-Friendly-Name".into(),
+        "PolarisProfileReelsTabContentQuery_connection".into(),
+    ));
 
     let Ok(res) = http
         .fetch_json(
@@ -824,15 +1049,9 @@ async fn fetch_next_reels_page(
                 body: Some(body),
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
-                headers: vec![
-                    ("Content-Type", "application/x-www-form-urlencoded"),
-                    ("X-IG-App-ID", IG_APP_ID),
-                    (
-                        "X-FB-Friendly-Name",
-                        "PolarisProfileReelsTabContentQuery_connection",
-                    ),
-                    ("Referer", "https://www.instagram.com/"),
-                ],
+                retries: 0,
+                timeout_ms: 4500,
+                dyn_headers: headers,
                 ..Default::default()
             },
             ctx.cancel,
@@ -866,6 +1085,7 @@ async fn fetch_next_reels_page(
                         .and_then(|v| v.as_str())
                         .map(ToString::to_string),
                     user_id: None,
+                    from_rest: false,
                 };
             }
         }
@@ -877,9 +1097,50 @@ async fn fetch_highlights_tray(
     http: &NamiHttpClient,
     user_id: &str,
     tokens: &WebTokens,
+    csrf_token: &str,
     ctx: &ExtractContext<'_>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut auth_err: Option<anyhow::Error> = None;
+    let url = format!("https://www.instagram.com/api/v1/highlights/{user_id}/highlights_tray/");
+    match http
+        .fetch_json(
+            &url,
+            RequestConfig {
+                cookie_path: ctx.cookie_path,
+                cookie_domain: Some("instagram.com"),
+                retries: 0,
+                timeout_ms: 4500,
+                dyn_headers: ig_rest_headers("https://www.instagram.com/", csrf_token),
+                ..Default::default()
+            },
+            ctx.cancel,
+        )
+        .await
+    {
+        Ok(res) => {
+            if matches!(
+                res.get("message").and_then(|m| m.as_str()),
+                Some("login_required" | "checkpoint_required")
+            ) {
+                return Err(anyhow!(ig_auth_error_msg("Highlights")));
+            }
+            if let Some(tray) = res.get("tray").and_then(|t| t.as_array()) {
+                return Ok(tray.clone());
+            }
+        }
+        Err(e) => {
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
+            if is_explicit_auth_error(&e.to_string()) {
+                auth_err = Some(anyhow!(ig_auth_error_msg("Highlights")));
+            }
+        }
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
+    }
+
     let vars = serde_json::json!({ "user_id": user_id }).to_string();
     let (body, headers) = relay_graphql_body_and_headers(
         "ProfileStoryHighlightsTrayContentQuery_connection",
@@ -898,7 +1159,7 @@ async fn fetch_highlights_tray(
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
                 retries: 0,
-                timeout_ms: 5000,
+                timeout_ms: 4500,
                 dyn_headers: headers,
                 ..Default::default()
             },
@@ -925,34 +1186,48 @@ async fn fetch_highlights_tray(
                     .collect::<Vec<_>>()
                     .join("; ");
                 if is_explicit_auth_error(&joined) {
-                    auth_err = Some(anyhow!(ig_auth_error_msg("Highlights")));
+                    return Err(anyhow!(ig_auth_error_msg("Highlights")));
                 }
             }
         }
         Err(e) => {
-            if ctx.cancel.is_cancelled() {
-                return Err(anyhow!("Aborted"));
-            }
             if is_explicit_auth_error(&e.to_string()) {
-                auth_err = Some(anyhow!(ig_auth_error_msg("Highlights")));
+                return Err(anyhow!(ig_auth_error_msg("Highlights")));
             }
         }
     }
-    if ctx.cancel.is_cancelled() {
-        return Err(anyhow!("Aborted"));
+    if let Some(ae) = auth_err {
+        return Err(ae);
+    }
+    Ok(Vec::new())
+}
+
+async fn fetch_reels_media(
+    http: &NamiHttpClient,
+    reel_ids: &[String],
+    tokens: &WebTokens,
+    csrf_token: &str,
+    ctx: &ExtractContext<'_>,
+) -> Result<Vec<serde_json::Value>> {
+    if reel_ids.is_empty() {
+        return Ok(Vec::new());
     }
 
-    let url = format!("https://www.instagram.com/api/v1/highlights/{user_id}/highlights_tray/");
+    let mut auth_err: Option<anyhow::Error> = None;
+    let params: Vec<(&str, &str)> = reel_ids.iter().map(|r| ("reel_ids", r.as_str())).collect();
+    let url = Url::parse_with_params(
+        "https://www.instagram.com/api/v1/feed/reels_media/",
+        &params,
+    )?;
     match http
         .fetch_json(
-            &url,
+            url.as_str(),
             RequestConfig {
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
-                headers: vec![
-                    ("X-IG-App-ID", IG_APP_ID),
-                    ("Referer", "https://www.instagram.com/"),
-                ],
+                retries: 0,
+                timeout_ms: 5000,
+                dyn_headers: ig_rest_headers("https://www.instagram.com/", csrf_token),
                 ..Default::default()
             },
             ctx.cancel,
@@ -964,35 +1239,32 @@ async fn fetch_highlights_tray(
                 res.get("message").and_then(|m| m.as_str()),
                 Some("login_required" | "checkpoint_required")
             ) {
-                return Err(anyhow!(ig_auth_error_msg("Highlights")));
+                return Err(anyhow!(ig_auth_error_msg("Stories")));
             }
-            Ok(res
-                .get("tray")
-                .and_then(|t| t.as_array())
-                .cloned()
-                .unwrap_or_default())
+            if let Some(rm) = res.get("reels_media").and_then(|r| r.as_array()) {
+                if !rm.is_empty() {
+                    return Ok(rm.clone());
+                }
+            }
+            if let Some(map) = res.get("reels").and_then(|r| r.as_object()) {
+                if !map.is_empty() {
+                    return Ok(map.values().cloned().collect());
+                }
+            }
         }
         Err(e) => {
+            if ctx.cancel.is_cancelled() {
+                return Err(anyhow!("Aborted"));
+            }
             if is_explicit_auth_error(&e.to_string()) {
-                return Err(anyhow!(ig_auth_error_msg("Highlights")));
+                auth_err = Some(anyhow!(ig_auth_error_msg("Stories")));
             }
-            if let Some(ae) = auth_err {
-                return Err(ae);
-            }
-            Ok(Vec::new())
         }
     }
-}
-
-async fn fetch_reels_media(
-    http: &NamiHttpClient,
-    reel_ids: &[String],
-    tokens: &WebTokens,
-    ctx: &ExtractContext<'_>,
-) -> Result<Vec<serde_json::Value>> {
-    if reel_ids.is_empty() {
-        return Ok(Vec::new());
+    if ctx.cancel.is_cancelled() {
+        return Err(anyhow!("Aborted"));
     }
+
     let vars = serde_json::json!({
         "initial_reel_id": reel_ids[0],
         "reel_ids": reel_ids,
@@ -1009,7 +1281,7 @@ async fn fetch_reels_media(
         tokens,
     );
 
-    if let Ok(res) = http
+    match http
         .fetch_json(
             "https://www.instagram.com/api/graphql",
             RequestConfig {
@@ -1018,7 +1290,7 @@ async fn fetch_reels_media(
                 cookie_path: ctx.cookie_path,
                 cookie_domain: Some("instagram.com"),
                 retries: 0,
-                timeout_ms: 5000,
+                timeout_ms: 4500,
                 dyn_headers: headers,
                 ..Default::default()
             },
@@ -1026,59 +1298,31 @@ async fn fetch_reels_media(
         )
         .await
     {
-        if let Some(edges) = res
-            .get("data")
-            .and_then(|d| d.get("xdt_api__v1__feed__reels_media__connection"))
-            .and_then(|c| c.get("edges"))
-            .and_then(|e| e.as_array())
-        {
-            let nodes: Vec<serde_json::Value> = edges
-                .iter()
-                .filter_map(|e| e.get("node").cloned())
-                .collect();
-            if !nodes.is_empty() {
-                return Ok(nodes);
-            }
-        }
-    }
-    if ctx.cancel.is_cancelled() {
-        return Err(anyhow!("Aborted"));
-    }
-
-    let url = Url::parse_with_params(
-        "https://www.instagram.com/api/v1/feed/reels_media/",
-        &[("reel_ids", &reel_ids.join(","))],
-    )?;
-    match http
-        .fetch_json(
-            url.as_str(),
-            RequestConfig {
-                cookie_path: ctx.cookie_path,
-                cookie_domain: Some("instagram.com"),
-                headers: vec![
-                    ("X-IG-App-ID", IG_APP_ID),
-                    ("Referer", "https://www.instagram.com/"),
-                ],
-                ..Default::default()
-            },
-            ctx.cancel,
-        )
-        .await
-    {
         Ok(res) => {
-            if matches!(
-                res.get("message").and_then(|m| m.as_str()),
-                Some("login_required" | "checkpoint_required")
-            ) {
-                return Err(anyhow!(ig_auth_error_msg("Stories")));
+            if let Some(edges) = res
+                .get("data")
+                .and_then(|d| d.get("xdt_api__v1__feed__reels_media__connection"))
+                .and_then(|c| c.get("edges"))
+                .and_then(|e| e.as_array())
+            {
+                let nodes: Vec<serde_json::Value> = edges
+                    .iter()
+                    .filter_map(|e| e.get("node").cloned())
+                    .collect();
+                if !nodes.is_empty() {
+                    return Ok(nodes);
+                }
             }
-            if let Some(rm) = res.get("reels_media").and_then(|r| r.as_array()) {
-                return Ok(rm.clone());
+            if let Some(errors) = res.get("errors").and_then(|e| e.as_array()) {
+                let joined = errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if is_explicit_auth_error(&joined) {
+                    return Err(anyhow!(ig_auth_error_msg("Stories")));
+                }
             }
-            if let Some(map) = res.get("reels").and_then(|r| r.as_object()) {
-                return Ok(map.values().cloned().collect());
-            }
-            Ok(Vec::new())
         }
         Err(e) => {
             if ctx.cancel.is_cancelled() {
@@ -1087,9 +1331,12 @@ async fn fetch_reels_media(
             if is_explicit_auth_error(&e.to_string()) {
                 return Err(anyhow!(ig_auth_error_msg("Stories")));
             }
-            Ok(Vec::new())
         }
     }
+    if let Some(ae) = auth_err {
+        return Err(ae);
+    }
+    Ok(Vec::new())
 }
 
 pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Result<ExtractReport> {
@@ -1103,6 +1350,8 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         ],
     );
     let mut report = ExtractReport::default();
+    let has_cookies = ctx.cookie_path.is_some();
+    let csrf_token = init_ig_csrf_token(&http, ctx).await;
 
     ctx.progress(
         "Profile",
@@ -1111,7 +1360,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
     );
 
     let mut profile_err: Option<String> = None;
-    let user = match fetch_user_profile(&http, username, ctx).await {
+    let user = match fetch_user_profile(&http, username, &csrf_token, ctx).await {
         Ok(u) => Some(u),
         Err(e) => {
             if ctx.cancel.is_cancelled() {
@@ -1130,17 +1379,39 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         return Err(anyhow!("Aborted"));
     }
 
-    let mut web_tokens = LazyWebTokens::new(&http, username, ctx);
+    if user.is_none() && !has_cookies {
+        let err = profile_err.unwrap_or_else(|| "Instagram session cookies required".to_string());
+        return Err(anyhow!("Instagram Tier-1 failed for @{username}: {err}"));
+    }
+
+    let mut web_tokens = LazyWebTokens::new(&http, username, &csrf_token, ctx);
     let mut user_id = user
         .as_ref()
         .and_then(|u| str_field(u, "id").map(ToString::to_string));
 
-    if user_id.as_deref().is_none_or(|s| s == "[object Object]")
-        && matches!(ctx.sub_dir, SubDir::Stories | SubDir::Highlights)
-    {
+    if user_id.as_deref().is_none_or(|s| s == "[object Object]") {
+        match fetch_user_id_topsearch(&http, username, &csrf_token, ctx).await {
+            Ok(Some(uid)) => user_id = Some(uid),
+            Ok(None) => {}
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("is private") {
+                    report.auth_error = Some(msg.clone());
+                    return Err(anyhow!(msg));
+                }
+            }
+        }
+        if ctx.cancel.is_cancelled() {
+            return Err(anyhow!("Aborted"));
+        }
+    }
+
+    if user_id.as_deref().is_none_or(|s| s == "[object Object]") {
         let tokens = web_tokens.get().await;
         user_id = tokens.user_id.clone();
-        if user_id.as_deref().is_none_or(|s| s == "[object Object]") {
+        if user_id.as_deref().is_none_or(|s| s == "[object Object]")
+            && matches!(ctx.sub_dir, SubDir::Stories | SubDir::Highlights)
+        {
             if let Ok(probe) = fetch_posts_tab_graphql(&http, username, None, tokens, ctx).await {
                 if let Some(uid) = probe.user_id {
                     user_id = Some(uid);
@@ -1160,13 +1431,16 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         };
         ctx.progress("Stories", 0, format!("Fetching stories for @{username}..."));
         let tokens = web_tokens.get().await;
-        let reels = match fetch_reels_media(&http, std::slice::from_ref(uid), tokens, ctx).await {
-            Ok(r) => r,
-            Err(e) => {
-                report.auth_error = Some(e.to_string());
-                return Err(e);
-            }
-        };
+        let reels =
+            match fetch_reels_media(&http, std::slice::from_ref(uid), tokens, &csrf_token, ctx)
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    report.auth_error = Some(e.to_string());
+                    return Err(e);
+                }
+            };
         for reel in reels {
             if let Some(items) = reel.get("items").and_then(|i| i.as_array()) {
                 for raw in items {
@@ -1202,7 +1476,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             format!("Fetching highlights tray for @{username}..."),
         );
         let tokens = web_tokens.get().await.clone();
-        let tray = match fetch_highlights_tray(&http, uid, &tokens, ctx).await {
+        let tray = match fetch_highlights_tray(&http, uid, &tokens, &csrf_token, ctx).await {
             Ok(t) => t,
             Err(e) => {
                 report.auth_error = Some(e.to_string());
@@ -1221,7 +1495,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             if ctx.cancel.is_cancelled() {
                 break;
             }
-            let reels = match fetch_reels_media(&http, chunk, &tokens, ctx).await {
+            let reels = match fetch_reels_media(&http, chunk, &tokens, &csrf_token, ctx).await {
                 Ok(r) => r,
                 Err(e) => {
                     report.auth_error = Some(e.to_string());
@@ -1274,46 +1548,64 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
         .and_then(|p| p.get("end_cursor"))
         .and_then(|v| v.as_str())
         .map(ToString::to_string);
+    let mut posts_from_rest = false;
 
     if let Some(resume_cursor) = ctx.initial_cursor("timeline") {
         let tokens = web_tokens.get().await;
+        let prefer_rest = is_rest_max_id(resume_cursor);
         let resumed = fetch_next_posts_page(
             &http,
             user_id.as_deref().unwrap_or(""),
             username,
             resume_cursor,
+            prefer_rest,
             tokens,
+            &csrf_token,
             ctx,
         )
         .await;
         current_edges = resumed.edges;
         has_next_page = resumed.has_next_page;
         end_cursor = resumed.next_cursor;
-    } else if user.is_none() {
+        posts_from_rest = resumed.from_rest;
+    } else if current_edges.is_empty() {
         ctx.progress(
             ctx.sub_dir.stage_label(),
             report.items_emitted,
             format!("Loading Instagram posts feed for @{username}..."),
         );
-        let tokens = web_tokens.get().await;
-        if user_id.is_none() {
-            user_id = tokens.user_id.clone();
-        }
-        match fetch_posts_tab_graphql(&http, username, None, tokens, ctx).await {
-            Ok(first_page) => {
-                current_edges = first_page.edges;
-                has_next_page = first_page.has_next_page;
-                end_cursor = first_page.next_cursor;
-                if user_id.is_none() {
-                    user_id = first_page.user_id;
-                }
+        if let Some(ref uid) = user_id {
+            let rest_page =
+                fetch_rest_user_feed_page(&http, uid, username, None, &csrf_token, ctx).await;
+            if !rest_page.edges.is_empty() {
+                current_edges = rest_page.edges;
+                has_next_page = rest_page.has_next_page;
+                end_cursor = rest_page.next_cursor;
+                posts_from_rest = rest_page.from_rest;
             }
-            Err(e) => {
-                if ctx.cancel.is_cancelled() {
-                    return Err(anyhow!("Aborted"));
+        }
+        if current_edges.is_empty() && !ctx.cancel.is_cancelled() {
+            let tokens = web_tokens.get().await;
+            if user_id.is_none() {
+                user_id = tokens.user_id.clone();
+            }
+            match fetch_posts_tab_graphql(&http, username, None, tokens, ctx).await {
+                Ok(first_page) => {
+                    current_edges = first_page.edges;
+                    has_next_page = first_page.has_next_page;
+                    end_cursor = first_page.next_cursor;
+                    posts_from_rest = first_page.from_rest;
+                    if user_id.is_none() {
+                        user_id = first_page.user_id;
+                    }
                 }
-                if profile_err.is_none() {
-                    profile_err = Some(e.to_string());
+                Err(e) => {
+                    if ctx.cancel.is_cancelled() {
+                        return Err(anyhow!("Aborted"));
+                    }
+                    if profile_err.is_none() {
+                        profile_err = Some(e.to_string());
+                    }
                 }
             }
         }
@@ -1385,7 +1677,9 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             user_id.as_deref().unwrap_or(""),
             username,
             end_cursor.as_deref().unwrap_or(""),
+            posts_from_rest,
             tokens,
+            &csrf_token,
             ctx,
         )
         .await;
@@ -1393,8 +1687,9 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             ctx.set_checkpoint("timeline", None).await;
             break;
         }
+        posts_from_rest = next_page.from_rest;
         current_edges = next_page.edges;
-        has_next_page = next_page.has_next_page;
+        has_next_page = next_page.has_next_page && next_page.next_cursor != end_cursor;
         end_cursor = next_page.next_cursor;
     }
 
@@ -1442,6 +1737,7 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
             }
 
             let mut reels_cursor = String::new();
+            let mut reels_from_rest = false;
             let mut emitted_reels_header = false;
             while !ctx.cancel.is_cancelled() {
                 if let Some(lim) = ctx.limit {
@@ -1457,13 +1753,23 @@ pub async fn extract(client: reqwest::Client, ctx: &ExtractContext<'_>) -> Resul
                         format!("Fetching Instagram reels for @{username}..."),
                     );
                 }
-                let reels_page = fetch_next_reels_page(&http, uid, &reels_cursor, ctx).await;
+                let reels_page = fetch_next_reels_page(
+                    &http,
+                    uid,
+                    username,
+                    &reels_cursor,
+                    reels_from_rest,
+                    &csrf_token,
+                    ctx,
+                )
+                .await;
                 if ctx.cancel.is_cancelled() {
                     return Err(anyhow!("Aborted"));
                 }
                 if reels_page.edges.is_empty() {
                     break;
                 }
+                reels_from_rest = reels_page.from_rest;
                 let mut reached_since = false;
                 for edge in &reels_page.edges {
                     let Some(node) = edge.get("node") else {
@@ -1574,5 +1880,63 @@ mod tests {
         let desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
         assert_eq!(effective_ig_web_user_agent(Some(desktop)), Some(desktop));
         assert_eq!(effective_ig_web_user_agent(Some("   ")), None);
+    }
+
+    #[test]
+    fn extracts_user_id_from_profile_page_and_json_html() {
+        let html_page = r#"{"props":{"pageProps":{"id":"profilePage_123456789"}}}"#;
+        assert_eq!(
+            extract_user_id_from_html(html_page).as_deref(),
+            Some("123456789")
+        );
+        let html_target = r#"{"viewer":null,"target_id":"987654321"}"#;
+        assert_eq!(
+            extract_user_id_from_html(html_target).as_deref(),
+            Some("987654321")
+        );
+    }
+
+    #[test]
+    fn ig_rest_headers_include_required_ajax_and_csrf_headers() {
+        let hdrs = ig_rest_headers("https://www.instagram.com/momo/", "csrf_abc");
+        let get = |name: &str| {
+            hdrs.iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(get("X-CSRFToken"), Some("csrf_abc"));
+        assert_eq!(get("X-IG-App-ID"), Some(IG_APP_ID));
+        assert_eq!(get("X-ASBD-ID"), Some(IG_ASBD_ID));
+        assert_eq!(get("X-IG-WWW-Claim"), Some("0"));
+        assert_eq!(get("X-Requested-With"), Some("XMLHttpRequest"));
+        assert_eq!(get("Sec-Fetch-Dest"), Some("empty"));
+        assert_eq!(get("Sec-Fetch-Mode"), Some("cors"));
+        assert_eq!(get("Sec-Fetch-Site"), Some("same-origin"));
+    }
+
+    #[test]
+    fn clips_items_unwrap_media_wrapper_and_code_ids() {
+        let res = serde_json::json!({
+            "items": [{
+                "media": {
+                    "code": "C9REEL123",
+                    "taken_at": 1700000100,
+                    "video_versions": [{"url": "https://cdn/reel.mp4", "width": 720, "height": 1280}]
+                }
+            }],
+            "paging_info": {
+                "more_available": true,
+                "max_id": "CURSOR_NEXT"
+            }
+        });
+        let page = parse_clips_response(&res);
+        assert!(page.from_rest);
+        assert!(page.has_next_page);
+        assert_eq!(page.next_cursor.as_deref(), Some("CURSOR_NEXT"));
+        let items = parse_ig_node_to_media_items(page.edges[0].get("node").unwrap(), "momo");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "C9REEL123");
+        assert_eq!(items[0].media_type, MediaType::Video);
+        assert_eq!(items[0].url, "https://cdn/reel.mp4");
     }
 }

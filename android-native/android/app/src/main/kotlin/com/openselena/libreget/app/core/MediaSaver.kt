@@ -114,8 +114,10 @@ object MediaSaver {
   }
 
   fun mediaSourceFor(a: MobileAsset): String? {
-    prefs.getString("uri:${a.id}", null)?.let { return it }
-    prefs.getString("file:${a.id}", null)?.takeIf { File(it).isFile }?.let { return it }
+    if (hasValidSavedMeta(a)) {
+      prefs.getString("uri:${a.id}", null)?.let { return it }
+      prefs.getString("file:${a.id}", null)?.takeIf { File(it).isFile }?.let { return it }
+    }
     return a.path.takeIf { it.isNotBlank() && File(it).isFile }
   }
 
@@ -127,14 +129,16 @@ object MediaSaver {
 
   /** Content or FileProvider URI for opening/sharing the asset. */
   fun uriFor(a: MobileAsset): Uri? {
-    prefs.getString("uri:${a.id}", null)?.let { raw ->
-      val u = Uri.parse(raw)
-      return if (verifyUri(u) == VerifyOutcome.Missing) null else u
+    if (hasValidSavedMeta(a)) {
+      prefs.getString("uri:${a.id}", null)?.let { raw ->
+        val u = Uri.parse(raw)
+        return if (verifyUri(u) == VerifyOutcome.Missing) null else u
+      }
+      val f = prefs.getString("file:${a.id}", null)?.let(::File)
+      if (f != null && f.isFile) return uriForFile(f)
     }
-    val f = prefs.getString("file:${a.id}", null)?.let(::File)
-      ?: File(a.path).takeIf { it.isFile }
-      ?: return null
-    return uriForFile(f)
+    val local = File(a.path).takeIf { it.isFile } ?: return null
+    return uriForFile(local)
   }
 
   fun uriForFile(path: String): Uri? =
@@ -210,6 +214,28 @@ object MediaSaver {
 
   fun saved(id: Long): Boolean = prefs.contains("uri:$id") || prefs.contains("file:$id")
 
+  fun savedForAsset(a: MobileAsset): Boolean = hasValidSavedMeta(a)
+
+  internal fun assetSignature(createdAt: Long, path: String): String = "$createdAt:$path"
+
+  internal fun shouldReuseSavedMeta(
+    storedSig: String?,
+    currentSig: String,
+    ageMs: Long,
+  ): Boolean {
+    if (storedSig != null) return storedSig == currentSig
+    // Pre-sig prefs entry: never skip a fresh download if SQLite IDs restarted after an empty table rebuild.
+    return ageMs >= ORPHAN_GRACE_MS
+  }
+
+  private fun hasValidSavedMeta(a: MobileAsset, nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (!saved(a.id)) return false
+    val currentSig = assetSignature(a.createdAt, a.path)
+    val storedSig = prefs.getString("sig:${a.id}", null)
+    val ageMs = (nowMs - a.createdAt).coerceAtLeast(0L)
+    return shouldReuseSavedMeta(storedSig = storedSig, currentSig = currentSig, ageMs = ageMs)
+  }
+
   suspend fun save(core: MobileCore, id: Long, jobThumb: String?, remoteKey: String? = null) = withContext(Dispatchers.IO) {
     activeAssetIds.add(id)
     _activeExports.update { it + 1 }
@@ -218,22 +244,26 @@ object MediaSaver {
         val a = runCatching { core.asset(id) }.getOrNull() ?: return@withLock
         val src = File(a.path)
         if (saved(id)) {
-          val rawUri = prefs.getString("uri:$id", null)
-          val rawFile = prefs.getString("file:$id", null)
-          val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
-          val fileObj = rawFile?.let(::File)
-          val action = decideCatchUpAction(
-            wasSaved = true,
-            uriOutcome = uriOutcome,
-            hasFile = fileObj != null,
-            fileExists = fileObj?.isFile == true,
-            fileStorageMounted = fileObj?.let(::isPathVolumeMounted) ?: true,
-          )
-          // Never re-export an already-exported asset when the Gallery/SAF copy was deleted by the user.
-          if (src.isFile && action != CatchUpAction.KeepInternal) {
-            src.delete()
+          if (!hasValidSavedMeta(a)) {
+            clearLocalMeta(id)
+          } else {
+            val rawUri = prefs.getString("uri:$id", null)
+            val rawFile = prefs.getString("file:$id", null)
+            val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
+            val fileObj = rawFile?.let(::File)
+            val action = decideCatchUpAction(
+              wasSaved = true,
+              uriOutcome = uriOutcome,
+              hasFile = fileObj != null,
+              fileExists = fileObj?.isFile == true,
+              fileStorageMounted = fileObj?.let(::isPathVolumeMounted) ?: true,
+            )
+            // Never re-export an already-exported asset when the Gallery/SAF copy was deleted by the user.
+            if (src.isFile && action != CatchUpAction.KeepInternal) {
+              src.delete()
+            }
+            return@withLock
           }
-          return@withLock
         }
         if (!src.isFile) return@withLock
         makeThumb(a, src)
@@ -244,20 +274,25 @@ object MediaSaver {
             LibreGetRuntime.postNotice("Save to library failed", "Could not export ${a.title} to device storage.")
             return@withLock
           }
+          val readable = outcome.filePath != null || (outcome.uri != null && verifyUri(outcome.uri) != VerifyOutcome.Missing)
+          if (!readable) {
+            // Keep internal source intact and avoid recording an unverified URI so pruneIfMissing does not delete the asset.
+            Log.w(TAG, "Exported URI missing right after save for $id; keeping internal file")
+            LibreGetRuntime.postNotice("Save to library delayed", "${a.title} kept in app library folder.")
+            return@withLock
+          }
           prefs.edit(commit = true) {
             if (outcome.uri != null) putString("uri:$id", outcome.uri.toString())
             if (outcome.filePath != null) putString("file:$id", outcome.filePath)
             if (outcome.customLabel != null) putString("custom_label:$id", outcome.customLabel)
             putString("place:$id", place.name)
+            putString("sig:$id", assetSignature(a.createdAt, a.path))
             if (remoteKey != null) {
               val remoteVal = outcome.uri?.toString() ?: outcome.filePath?.let { Uri.fromFile(File(it)).toString() }
               if (remoteVal != null) putString(remoteKey, remoteVal)
             }
           }
-          val readable = outcome.filePath != null || (outcome.uri != null && verifyUri(outcome.uri) != VerifyOutcome.Missing)
-          if (readable) {
-            src.delete()
-          }
+          src.delete()
           Log.i(TAG, "Saved to ${outcome.customLabel ?: place}: ${a.title}")
         } catch (e: Exception) {
           Log.e(TAG, "Failed exporting ${a.path}", e)
@@ -326,7 +361,13 @@ object MediaSaver {
 
   private fun clearLocalMeta(id: Long) {
     File(thumbs, "$id.jpg").delete()
-    prefs.edit(commit = true) { remove("uri:$id"); remove("file:$id"); remove("place:$id"); remove("custom_label:$id") }
+    prefs.edit(commit = true) {
+      remove("uri:$id")
+      remove("file:$id")
+      remove("place:$id")
+      remove("custom_label:$id")
+      remove("sig:$id")
+    }
   }
 
   suspend fun catchUp(core: MobileCore): Int = withContext(Dispatchers.IO) {
@@ -341,6 +382,9 @@ object MediaSaver {
       for (a in page.items) {
         val f = File(a.path)
         if (!f.isFile) continue
+        if (saved(a.id) && !hasValidSavedMeta(a)) {
+          clearLocalMeta(a.id)
+        }
         if (saved(a.id)) {
           val rawUri = prefs.getString("uri:${a.id}", null)
           val rawFile = prefs.getString("file:${a.id}", null)
@@ -364,11 +408,12 @@ object MediaSaver {
             prefs.edit(commit = true) {
               putString("uri:${a.id}", existingUri.toString())
               putString("place:${a.id}", placeFor(a.kind).name)
+              putString("sig:${a.id}", assetSignature(a.createdAt, a.path))
             }
             f.delete()
           } else {
             save(core, a.id, a.thumb)
-            if (saved(a.id)) exported++
+            if (savedForAsset(a)) exported++
           }
         }
       }
@@ -474,8 +519,11 @@ object MediaSaver {
     hasCursor: Boolean,
     hasRow: Boolean,
     isTrashed: Boolean,
-  ): VerifyOutcome? =
-    if (!hasCursor || !hasRow || isTrashed) VerifyOutcome.Missing else null
+  ): VerifyOutcome? {
+    // Null cursor indicates a provider query glitch/timeout; defer to openAssetFileDescriptor instead of pruning.
+    if (!hasCursor) return null
+    return if (!hasRow || isTrashed) VerifyOutcome.Missing else null
+  }
 
   private fun verifyUri(uri: Uri): VerifyOutcome {
     val resolver = app.contentResolver
@@ -528,8 +576,9 @@ object MediaSaver {
   }
 
   private fun checkAssetOutcome(a: MobileAsset, nowMs: Long = System.currentTimeMillis()): VerifyOutcome {
-    val rawUri = prefs.getString("uri:${a.id}", null)
-    val rawFile = prefs.getString("file:${a.id}", null)
+    val validMeta = hasValidSavedMeta(a, nowMs)
+    val rawUri = if (validMeta) prefs.getString("uri:${a.id}", null) else null
+    val rawFile = if (validMeta) prefs.getString("file:${a.id}", null) else null
     val legacyExists = a.path.isNotBlank() && File(a.path).isFile
     val uriOutcome = rawUri?.let { verifyUri(Uri.parse(it)) }
     val fileObj = rawFile?.let(::File)
@@ -546,14 +595,14 @@ object MediaSaver {
 
   suspend fun pruneIfMissing(core: MobileCore, asset: MobileAsset): Boolean = withContext(Dispatchers.IO) {
     if (!::app.isInitialized || !::prefs.isInitialized || isExportingAsset(asset.id)) return@withContext false
-    if (!saved(asset.id) && asset.path.isNotBlank() && File(asset.path).isFile) {
+    if (!hasValidSavedMeta(asset) && asset.path.isNotBlank() && File(asset.path).isFile) {
       save(core, asset.id, asset.thumb)
       return@withContext false
     }
     if (checkAssetOutcome(asset) != VerifyOutcome.Missing) return@withContext false
     lock.withLock {
       if (isExportingAsset(asset.id)) return@withContext false
-      if (!saved(asset.id) && asset.path.isNotBlank() && File(asset.path).isFile) return@withContext false
+      if (!hasValidSavedMeta(asset) && asset.path.isNotBlank() && File(asset.path).isFile) return@withContext false
       if (checkAssetOutcome(asset) != VerifyOutcome.Missing) return@withContext false
       clearLocalMeta(asset.id)
       runCatching { core.deleteAsset(asset.id, true) }

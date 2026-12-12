@@ -548,15 +548,15 @@ object LibreGetRuntime {
 
   suspend fun exportAssetNow(id: Long): Boolean = withContext(Dispatchers.IO) {
     val c = core ?: return@withContext false
-    if (MediaSaver.saved(id)) {
-      val asset = runCatching { c.asset(id) }.getOrNull()
-      if (asset != null && MediaSaver.pruneIfMissing(c, asset)) {
+    val asset = runCatching { c.asset(id) }.getOrNull() ?: return@withContext false
+    if (MediaSaver.savedForAsset(asset)) {
+      if (MediaSaver.pruneIfMissing(c, asset)) {
         _libraryVersion.update { it + 1 }
       }
       return@withContext false
     }
     MediaSaver.save(c, id, null)
-    val ok = MediaSaver.saved(id)
+    val ok = MediaSaver.savedForAsset(asset)
     if (ok) _libraryVersion.update { it + 1 }
     ok
   }
