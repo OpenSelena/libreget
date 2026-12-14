@@ -59,7 +59,7 @@ open = "5"
 # PDF: o PDFium só lê e renderiza; escrever estrutura (senha, marca d'água,
 # CropBox, sumário) é o lopdf, MIT e Rust puro.
 lopdf = { version = "0.45", default-features = false, features = ["chrono"] }
-libloading = "0.8"
+libloading = "0.9"
 walkdir = "2"
 trash = "5"
 enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
