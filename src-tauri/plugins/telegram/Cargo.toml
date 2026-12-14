@@ -17,7 +17,7 @@ chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
 grammers-client = "0.8"
 grammers-session = "0.8"
-grammers-tl-types = "0.8"
+grammers-tl-types = "0.12"
 grammers-mtsender = "0.8"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dirs = "6"
