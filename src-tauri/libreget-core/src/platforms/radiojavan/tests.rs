@@ -145,25 +145,44 @@ async fn spawn_raw_stream_server(
     chunk: Vec<u8>,
     repeat: usize,
 ) -> (String, tokio::task::JoinHandle<()>) {
+    let (base, _hits, handle) =
+        spawn_raw_stream_server_counting(header_override, chunk, repeat).await;
+    (base, handle)
+}
+
+async fn spawn_raw_stream_server_counting(
+    header_override: &'static str,
+    chunk: Vec<u8>,
+    repeat: usize,
+) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base = format!("http://{addr}");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
 
     let handle = tokio::spawn(async move {
-        if let Ok((mut socket, _)) = listener.accept().await {
-            let mut buf = [0u8; 1024];
-            let _ = socket.read(&mut buf).await;
-            let _ = socket.write_all(header_override.as_bytes()).await;
-            for _ in 0..repeat {
-                if socket.write_all(&chunk).await.is_err() {
-                    break;
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            let chunk = chunk.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket.write_all(header_override.as_bytes()).await;
+                for _ in 0..repeat {
+                    if socket.write_all(&chunk).await.is_err() {
+                        break;
+                    }
                 }
-            }
-            let _ = socket.shutdown().await;
+                let _ = socket.shutdown().await;
+            });
         }
     });
 
-    (base, handle)
+    (base, hits, handle)
 }
 
 fn synthetic_flac() -> Vec<u8> {
@@ -754,6 +773,34 @@ fn sanitize_stem_guards_reserved_names_after_truncation_and_max_path() {
         utf16_len(&emoji_parent.to_string_lossy()) + 1 + utf16_len(&emoji_stem) + 4 + 6
             <= MAX_WINDOWS_PATH_CHARS
     );
+
+    // POSIX NAME_MAX counts UTF-8 bytes: 85 CJK chars = 255 bytes / 85 UTF-16 units.
+    let cjk = "中".repeat(85);
+    let cjk_bytes = utf8_stem_budget("mp3", 6);
+    let cjk_stem = sanitize_stem_with_limits(&cjk, MAX_FILENAME_STEM_CHARS, cjk_bytes);
+    let cjk_name = format!("{cjk_stem}.mp3.part");
+    assert!(
+        cjk_name.len() <= MAX_FILENAME_BYTES,
+        "len={}",
+        cjk_name.len()
+    );
+    let mut used_cjk = HashSet::new();
+    let u1 = unique_filename_with_bytes(
+        &cjk,
+        "mp3",
+        MAX_FILENAME_STEM_CHARS,
+        cjk_bytes,
+        &mut used_cjk,
+    );
+    let u2 = unique_filename_with_bytes(
+        &cjk,
+        "mp3",
+        MAX_FILENAME_STEM_CHARS,
+        cjk_bytes,
+        &mut used_cjk,
+    );
+    assert_ne!(u1, u2);
+    assert!(format!("{u2}.part").len() <= MAX_FILENAME_BYTES);
 }
 
 #[test]
@@ -828,7 +875,7 @@ fn write_tags_atomic_handles_round_trip_cancel_and_null_id3_lang() {
     write_tags_atomic(
         &mp3_path,
         &mp3_meta,
-        Some((Arc::from(jpeg.clone()), mime)),
+        Some((Arc::from(jpeg.clone()), mime.clone())),
         None,
     )
     .unwrap();
@@ -846,6 +893,32 @@ fn write_tags_atomic_handles_round_trip_cancel_and_null_id3_lang() {
         after_tag.get_locators(ItemKey::AudioFileUrl).next(),
         Some("https://rj.app/m/zE1gnaal")
     );
+
+    // Cover-only write (embed_metadata = false, embed_thumbnail = true) must not add title/artist/lyrics.
+    let cover_only = dir.join("cover_only.flac");
+    std::fs::write(&cover_only, &flac_bytes).unwrap();
+    super::tagging::write_tags_atomic_opts(
+        &cover_only,
+        None,
+        Some((Arc::from(jpeg.clone()), mime)),
+        None,
+    )
+    .unwrap();
+    let co_after = lofty::read_from_path(&cover_only).unwrap();
+    let co_tag = co_after.primary_tag().unwrap();
+    assert!(co_tag.title().is_none());
+    assert!(co_tag.artist().is_none());
+    assert_eq!(co_tag.picture_count(), 1);
+
+    // Copy error must not leave any stray .rj_* sibling temp file behind.
+    let missing = dir.join("does_not_exist.flac");
+    assert!(super::tagging::write_tags_atomic_opts(&missing, Some(&mp3_meta), None, None).is_err());
+    let stray: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".rj_"))
+        .collect();
+    assert!(stray.is_empty(), "left stray temp files: {stray:?}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -915,6 +988,12 @@ async fn mock_http_cloudflare_html_and_single_encoding() {
             MockResponse::text("403 Forbidden", "text/plain", "denied")
         } else if path.contains("html-200") {
             MockResponse::text("200 OK", "text/html", "<html><body>oops</body></html>")
+        } else if path.contains("cf-200") {
+            MockResponse::text(
+                "200 OK",
+                "text/html",
+                "<html><title>Just a moment...</title>Cloudflare</html>",
+            )
         } else if path.starts_with("/mp3?id=my%20song") {
             MockResponse::json(
                 r#"{"id":1,"artist":"A","song":"My Song","permlink":"my song","link":"https://host.media-rj.com/media/mp3/mp3-256/1.mp3"}"#,
@@ -963,8 +1042,19 @@ async fn mock_http_cloudflare_html_and_single_encoding() {
         .await
         .unwrap_err()
         .to_string();
-    assert_eq!(
+    assert_ne!(
         crate::core::errors::classify_download_error(&err_html).0,
+        "blocked_source",
+        "generic HTML 200 without CF markers must not be classified as Cloudflare: {err_html}"
+    );
+
+    let err_cf_200 = dl
+        .get_media_info("https://play.radiojavan.com/song/cf-200")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        crate::core::errors::classify_download_error(&err_cf_200).0,
         "blocked_source"
     );
 
@@ -1129,7 +1219,7 @@ async fn mock_http_auto_playlist_fallback_and_error_propagation() {
 
 #[tokio::test]
 async fn mock_http_streaming_caps_reject_oversized_api_and_cover_bodies() {
-    // 1. Lied Content-Length smaller than actual streamed API response (> MAX_API_BYTES).
+    // 1. Omitted Content-Length on oversized API response (> MAX_API_BYTES).
     let (api_base, _h1) = spawn_raw_stream_server(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
         vec![b'x'; 64 * 1024],
@@ -1144,26 +1234,77 @@ async fn mock_http_streaming_caps_reject_oversized_api_and_cover_bodies() {
         .to_string();
     assert!(err.contains("limit"), "unexpected error: {err}");
 
-    // 2. Omitted Content-Length on cover art (> MAX_COVER_BYTES).
-    let (cover_base, _h2) = spawn_raw_stream_server(
+    // 2. Omitted Content-Length on oversized cover art (> MAX_COVER_BYTES).
+    let (cover_base, cover_hits, _h2) = spawn_raw_stream_server_counting(
         "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nConnection: close\r\n\r\n",
         vec![0xFFu8; 64 * 1024],
         (MAX_COVER_BYTES / (64 * 1024)) + 2,
     )
     .await;
     assert!(dl.api.fetch_cover_bytes(&cover_base, None).await.is_none());
+    assert_eq!(cover_hits.load(Ordering::SeqCst), 1);
 
-    // 3. Direct unit check of read_body_capped when header lies smaller than body.
-    let (lie_base, _h3) = spawn_raw_stream_server(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n",
-        vec![b'a'; 1024],
-        4,
+    // 3. Direct unit check of read_body_capped streaming loop via Transfer-Encoding: chunked (no Content-Length).
+    let mut chunked_body = Vec::new();
+    for _ in 0..4 {
+        chunked_body.extend_from_slice(b"400\r\n");
+        chunked_body.extend_from_slice(&[b'a'; 1024]);
+        chunked_body.extend_from_slice(b"\r\n");
+    }
+    chunked_body.extend_from_slice(b"0\r\n\r\n");
+    let (chunked_base, _h3) = spawn_raw_stream_server(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        chunked_body,
+        1,
     )
     .await;
-    let resp = reqwest::get(&lie_base).await.unwrap();
-    assert!(read_body_capped(resp, 2048, Duration::from_secs(5), "test")
+    let resp = reqwest::get(&chunked_base).await.unwrap();
+    assert_eq!(resp.content_length(), None);
+    let cap_err = read_body_capped(resp, 2048, Duration::from_secs(5), "test")
         .await
-        .is_err());
+        .unwrap_err();
+    assert!(
+        cap_err.to_string().contains("limit"),
+        "expected streaming cap limit error, got: {cap_err}"
+    );
+
+    // 4. Oversized cover served by a LIVE server IS cached as None (hit count increases by exactly 1 across 2 calls);
+    //    transient truncated body is NOT cached.
+    let mut cache = CoverCache::new();
+    let oversized_url = format!("{cover_base}/oversized");
+    assert!(dl
+        .api
+        .fetch_cover_bytes(&oversized_url, Some(&mut cache))
+        .await
+        .is_none());
+    assert!(dl
+        .api
+        .fetch_cover_bytes(&oversized_url, Some(&mut cache))
+        .await
+        .is_none());
+    assert!(cache.contains_key(&oversized_url));
+    assert_eq!(
+        cover_hits.load(Ordering::SeqCst),
+        2,
+        "oversized server must be hit once for step 2 and once (cached) for step 4"
+    );
+
+    let (trunc_url, _h4) = spawn_raw_stream_server(
+        "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n",
+        vec![0xFFu8, 0xD8, 0xFF, 0xE0],
+        1,
+    )
+    .await;
+    let mut cache2 = CoverCache::new();
+    assert!(dl
+        .api
+        .fetch_cover_bytes(&trunc_url, Some(&mut cache2))
+        .await
+        .is_none());
+    assert!(
+        !cache2.contains_key(&trunc_url),
+        "transient truncated cover body must not be cached"
+    );
 }
 
 #[tokio::test]
@@ -1438,8 +1579,12 @@ async fn mock_http_large_cf_bodies_transient_503_and_proxy_routing() {
         .unwrap_err()
         .to_string();
     assert!(
-        err_pl.contains("No downloadable items"),
-        "expected mp3 playlist error, got: {err_pl}"
+        err_pl.contains("requires a Radio Javan Premium account"),
+        "expected mp3 playlist premium error, got: {err_pl}"
+    );
+    assert_eq!(
+        crate::core::errors::classify_download_error(&err_pl).0,
+        "blocked_source"
     );
     assert!(!seen
         .lock()
@@ -1484,7 +1629,7 @@ async fn mock_http_large_cf_bodies_transient_503_and_proxy_routing() {
         }
     });
 
-    let _ = dl.api.clients_for(&ProxySettings::default()).await;
+    let _ = dl.api.clients_for(&ProxySettings::default()).await.unwrap();
     assert_eq!(dl.api.cached_proxy_key().await, None);
     let proxy_cfg = ProxySettings {
         enabled: true,
@@ -1493,7 +1638,8 @@ async fn mock_http_large_cf_bodies_transient_503_and_proxy_routing() {
         port: proxy_addr.port(),
         ..Default::default()
     };
-    let (proxied_client, _) = dl.api.clients_for(&proxy_cfg).await;
+    let (proxied_client, _media_client, _no_redirect_client) =
+        dl.api.clients_for(&proxy_cfg).await.unwrap();
     assert_eq!(
         dl.api.cached_proxy_key().await.as_deref(),
         Some(format!("http://127.0.0.1:{}", proxy_addr.port()).as_str())
@@ -1807,4 +1953,737 @@ async fn live_radiojavan_all_sample_urls() {
         .await
         .expect("short song");
     assert!(short_song.title.contains("Jorm"));
+}
+
+#[test]
+fn url_trailing_dot_decoded_discriminators_and_malformed_percent() {
+    assert!(RadioJavanDownloader::is_radiojavan_url(
+        "https://play.radiojavan.com./song/ahllam-jorm"
+    ));
+    assert!(RadioJavanDownloader::is_radiojavan_url(
+        "https://rj.app./m/zE1gnaal"
+    ));
+    assert!(!RadioJavanDownloader::is_radiojavan_url(
+        "https://play.radiojavan.com../song/ahllam-jorm"
+    ));
+    assert_eq!(
+        parse_target("https://www.radiojavan.com./mp3s/%61lbum/Sami-Beigi-Padeshah"),
+        Some(RjTarget::Album("Sami-Beigi-Padeshah".into()))
+    );
+    assert_eq!(
+        parse_target("https://play.radiojavan.com/%73ong/ahllam-jorm"),
+        Some(RjTarget::Song("ahllam-jorm".into()))
+    );
+    assert_eq!(
+        parse_target("https://play.radiojavan.com/artist/sami+beigi/%76ideos"),
+        Some(RjTarget::Artist {
+            name: "sami beigi".into(),
+            tab: ArtistTab::Videos,
+        })
+    );
+    for bad in [
+        "https://play.radiojavan.com/song/%ZZ",
+        "https://play.radiojavan.com/song/abc%2",
+        "https://play.radiojavan.com/song/%FF",
+        "https://play.radiojavan.com/song/foo%00bar",
+        "https://play.radiojavan.com/artist/foo/%ZZ",
+        "https://play.radiojavan.com../song/foo",
+    ] {
+        assert_eq!(parse_target(bad), None, "expected None for {bad}");
+    }
+}
+
+#[test]
+fn target_audio_ext_and_short_temp_path_and_duration_and_premium_collections() {
+    assert_eq!(current_embed_prefs(), EmbedPrefs::default());
+    assert_eq!(target_audio_ext(None).unwrap(), "m4a");
+    assert_eq!(target_audio_ext(Some("  ")).unwrap(), "m4a");
+    for (input, expected) in [
+        ("mp3", "mp3"),
+        ("MP3", "mp3"),
+        ("aac", "m4a"),
+        ("m4a", "m4a"),
+        ("flac", "flac"),
+        ("wav", "wav"),
+        ("opus", "opus"),
+        ("ogg", "ogg"),
+    ] {
+        assert_eq!(target_audio_ext(Some(input)).unwrap(), expected);
+    }
+    assert!(target_audio_ext(Some("bogus")).is_err());
+
+    let normal_tmp = short_temp_path(Path::new("C:\\music"), ".rj_v_", ".v", "mp4");
+    assert!(normal_tmp
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".rj_v_"));
+    let long_dir = PathBuf::from(format!("C:\\{}", "a".repeat(245)));
+    let compact_tmp = short_temp_path(&long_dir, ".rj_v_", ".v", "mp4");
+    assert!(compact_tmp
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".v"));
+
+    // parse_duration accepts numeric and string durations, rejects non-positive / non-finite.
+    assert_eq!(
+        super::api::parse_duration(Some(&serde_json::json!(123.5))),
+        Some(123.5)
+    );
+    assert_eq!(
+        super::api::parse_duration(Some(&serde_json::json!(" 210.25 "))),
+        Some(210.25)
+    );
+    for bad in [
+        serde_json::json!(0),
+        serde_json::json!(-12),
+        serde_json::json!("0"),
+        serde_json::json!("-3.5"),
+        serde_json::json!("NaN"),
+        serde_json::json!("inf"),
+        serde_json::json!("abc"),
+        serde_json::json!(null),
+    ] {
+        assert_eq!(super::api::parse_duration(Some(&bad)), None, "{bad}");
+    }
+
+    // All-premium collections classify as blocked_source.
+    let prem_track = serde_json::json!({"id": 1, "artist": "A", "song": "P", "premium_only": true});
+    let bad_track = serde_json::json!({"id": 2, "artist": "A", "song": "B"});
+    let alb_err = parse_album_collection(
+        &serde_json::json!({"id": 10, "album": "VIP", "album_tracks": [prem_track.clone()]}),
+        "vip",
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        crate::core::errors::classify_download_error(&alb_err).0,
+        "blocked_source"
+    );
+    let show_err = parse_podcast_show_collection(
+        &serde_json::json!({"title": "VIP Show", "podcasts": [prem_track.clone()]}),
+        "vip-show",
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        crate::core::errors::classify_download_error(&show_err).0,
+        "blocked_source"
+    );
+    let pl_err = parse_playlist_collection(
+        &serde_json::json!([prem_track.clone()]),
+        "vip-pl",
+        RjItemKind::Song,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        crate::core::errors::classify_download_error(&pl_err).0,
+        "blocked_source"
+    );
+    let mixed_pl_err = parse_playlist_collection(
+        &serde_json::json!([prem_track.clone(), bad_track]),
+        "mixed-pl",
+        RjItemKind::Song,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_ne!(
+        crate::core::errors::classify_download_error(&mixed_pl_err).0,
+        "blocked_source"
+    );
+    let artist_err = parse_artist_collection(
+        &serde_json::json!({"artist": "VIP Artist", "mp3s": [prem_track]}),
+        "vip-artist",
+        ArtistTab::Songs,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        crate::core::errors::classify_download_error(&artist_err).0,
+        "blocked_source"
+    );
+}
+
+#[test]
+fn write_tags_atomic_supports_flac_vorbis_comments_and_cover() {
+    let dir = std::env::temp_dir().join(format!("libreget_rj_flac_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let flac_path = dir.join("track.flac");
+    std::fs::write(&flac_path, synthetic_flac()).unwrap();
+
+    let meta = RjAudioMeta {
+        title: "Mirage".into(),
+        artist: "Test Artist".into(),
+        album: Some("Test Album".into()),
+        album_artist: Some("Album Artist".into()),
+        track_number: Some(2),
+        track_total: Some(9),
+        year: Some(2026),
+        comment: Some("Tracklist".into()),
+        lyrics: Some("Sample lyrics".into()),
+        source_url: Some("https://play.radiojavan.com/song/mirage".into()),
+        cover_url: None,
+    };
+    write_tags_atomic(
+        &flac_path,
+        &meta,
+        Some((Arc::from(fake_jpeg()), MimeType::Jpeg)),
+        None,
+    )
+    .expect("flac tagging succeeds");
+
+    let tagged = lofty::read_from_path(&flac_path).unwrap();
+    let tag = tagged.primary_tag().unwrap();
+    assert_eq!(tag.title().as_deref(), Some("Mirage"));
+    assert_eq!(tag.artist().as_deref(), Some("Test Artist"));
+    assert_eq!(tag.album().as_deref(), Some("Test Album"));
+    assert_eq!(tag.track(), Some(2));
+    assert_eq!(tag.track_total(), Some(9));
+    assert_eq!(tag.pictures().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn mock_http_short_link_encoding_location_rules_and_cover_transient_statuses() {
+    let transient_hits = Arc::new(AtomicUsize::new(0));
+    let transient_hits_srv = Arc::clone(&transient_hits);
+    let (short_base, seen_short, _short_srv) = spawn_mock_server(move |path| match path {
+        "/ma/root-rel" => MockResponse::text("302 Found", "text/plain", "")
+            .with_header("Location", "/album/ok-album"),
+        "/ma/proto-rel" => MockResponse::text("302 Found", "text/plain", "")
+            .with_header("Location", "//evil.example/album/bad"),
+        "/ma/ok-with-loc" => MockResponse::text("200 OK", "text/html", "<html>not redirect</html>")
+            .with_header("Location", "https://play.radiojavan.com/album/ok-album"),
+        p if p.starts_with("/ma/") => MockResponse::text("404 Not Found", "text/plain", "gone"),
+        "/cov-403" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("403 Forbidden", "text/plain", "denied")
+        }
+        "/cov-407" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("407 Proxy Authentication Required", "text/plain", "auth")
+        }
+        "/cov-408" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("408 Request Timeout", "text/plain", "timeout")
+        }
+        "/cov-425" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("425 Too Early", "text/plain", "early")
+        }
+        "/cov-429" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("429 Too Many Requests", "text/plain", "slow down")
+        }
+        "/cov-404" => {
+            transient_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::text("404 Not Found", "text/plain", "missing")
+        }
+        _ => MockResponse::text("404 Not Found", "text/plain", "nope"),
+    })
+    .await;
+
+    let dl = RadioJavanDownloader::with_bases(short_base.clone(), short_base.clone());
+
+    // Code containing reserved characters must be percent-encoded (no path/query injection).
+    let _ = dl
+        .api
+        .resolve_short_target(RjTarget::ShortAlbum("../admin?x=1#f".into()))
+        .await;
+    let paths = seen_short.lock().unwrap().clone();
+    assert!(
+        paths.iter().any(|p| p == "/ma/..%2Fadmin%3Fx%3D1%23f"),
+        "expected percent-encoded code in {paths:?}"
+    );
+
+    // Root-relative Location resolves against PLAY_BASE.
+    assert_eq!(
+        dl.api
+            .resolve_short_target(RjTarget::ShortAlbum("root-rel".into()))
+            .await
+            .unwrap(),
+        RjTarget::Album("ok-album".into())
+    );
+
+    // Protocol-relative Location must NOT resolve against PLAY_BASE.
+    assert!(dl
+        .api
+        .resolve_short_target(RjTarget::ShortAlbum("proto-rel".into()))
+        .await
+        .is_err());
+
+    // Non-3xx response carrying Location must NOT be followed.
+    assert!(dl
+        .api
+        .resolve_short_target(RjTarget::ShortAlbum("ok-with-loc".into()))
+        .await
+        .is_err());
+
+    // Transient cover HTTP statuses (403, 407, 408, 425, 429) must NOT be permanently cached; 404 MUST be.
+    let mut cache = CoverCache::new();
+    for code in ["403", "407", "408", "425", "429"] {
+        let url = format!("{short_base}/cov-{code}");
+        assert!(dl
+            .api
+            .fetch_cover_bytes(&url, Some(&mut cache))
+            .await
+            .is_none());
+        assert!(
+            !cache.contains_key(&url),
+            "HTTP {code} cover miss must not be permanently cached"
+        );
+    }
+    let url_404 = format!("{short_base}/cov-404");
+    assert!(dl
+        .api
+        .fetch_cover_bytes(&url_404, Some(&mut cache))
+        .await
+        .is_none());
+    assert!(dl
+        .api
+        .fetch_cover_bytes(&url_404, Some(&mut cache))
+        .await
+        .is_none());
+    assert!(cache.contains_key(&url_404));
+    assert_eq!(transient_hits.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test]
+async fn extract_audio_preserves_existing_mp4_and_embed_prefs_gates_enrich_and_cancel() {
+    let enrich_hits = Arc::new(AtomicUsize::new(0));
+    let enrich_hits_srv = Arc::clone(&enrich_hits);
+    let flac = synthetic_flac();
+    let (base, _, _srv) = spawn_mock_server(move |path| {
+        if path.starts_with("/mp3?id=song1") {
+            enrich_hits_srv.fetch_add(1, Ordering::SeqCst);
+            MockResponse::json(
+                r#"{"id":1,"artist":"A","song":"S","permlink":"song1","lyric":"hello","link":"https://x.invalid/1.mp3"}"#,
+            )
+        } else if path == "/audio.flac" {
+            MockResponse::bytes("200 OK", "audio/flac", flac.clone())
+        } else if path == "/vid.mp4" {
+            // Return invalid bytes so extraction fails; pre-existing user .mp4 must survive.
+            MockResponse::bytes("200 OK", "video/mp4", b"not-a-real-mp4".to_vec())
+        } else if path.starts_with("/video?id=slow") {
+            MockResponse::text("500 Internal Server Error", "text/plain", "slow")
+        } else {
+            MockResponse::text("404 Not Found", "application/json", "{}")
+        }
+    })
+    .await;
+
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+    let out_dir = std::env::temp_dir().join(format!("libreget_rj_safety_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    // 1. Pre-existing user .mp4 must NOT be overwritten or deleted during video audio-only extraction.
+    let existing_mp4 = out_dir.join("Artist - Track.mp4");
+    std::fs::write(&existing_mp4, b"USER_ORIGINAL_VIDEO").unwrap();
+    let final_mp3 = out_dir.join("Artist - Track.mp3");
+    let (temp_vp, temp_guard) = plan_download_path(&out_dir, &final_mp3, true, "mp4");
+    assert_ne!(temp_vp, existing_mp4);
+    assert_ne!(temp_vp, final_mp3);
+    assert!(temp_vp
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".rj_v_"));
+    std::fs::write(&temp_vp, b"TEMP_VIDEO").unwrap();
+    drop(temp_guard);
+    assert!(!temp_vp.exists(), "RemoveOnDrop must clean up temp video");
+    assert_eq!(
+        std::fs::read(&existing_mp4).unwrap(),
+        b"USER_ORIGINAL_VIDEO",
+        "RemoveOnDrop must never delete pre-existing user .mp4"
+    );
+
+    let mut vid_item = super::api::RjItem {
+        id: "1".into(),
+        permlink: "v1".into(),
+        kind: RjItemKind::Video,
+        display_title: "Artist - Track".into(),
+        author: "Artist".into(),
+        duration_seconds: Some(5.0),
+        thumbnail_url: None,
+        canonical_url: "https://play.radiojavan.com/video/v1".into(),
+        streams: vec![RjMediaStream {
+            format_id: "hd".into(),
+            label: "HD".into(),
+            ext: "mp4".into(),
+            url: format!("{base}/missing.mp4"),
+            width: 1920,
+            height: 1080,
+            tbr_kbps: None,
+            has_video: true,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: None,
+        track_number: None,
+        needs_full_meta: false,
+    };
+    let mut opts = sample_opts(None, None, Some("mp3"));
+    opts.output_dir = out_dir.clone();
+    opts.download_mode = Some("audio".into());
+    let (tx, _rx) = mpsc::channel(16);
+    assert!(dl
+        .download_item(&mut vid_item, ItemOutput::single(&out_dir), &opts, tx)
+        .await
+        .is_err());
+    assert_eq!(
+        std::fs::read(&existing_mp4).unwrap(),
+        b"USER_ORIGINAL_VIDEO",
+        "extract_audio must never clobber or delete a pre-existing user .mp4"
+    );
+    // Also exercise full extract_audio_from_video -> find_tool("ffmpeg") path when LIBREGET_DATA_DIR
+    // is configured (on Windows, unset LIBREGET_DATA_DIR hits a pre-existing dirs::data_dir() AV in tests).
+    if !cfg!(windows) || std::env::var_os("LIBREGET_DATA_DIR").is_some() {
+        vid_item.streams[0].url = format!("{base}/vid.mp4");
+        let (tx_ext, _rx_ext) = mpsc::channel(16);
+        assert!(dl
+            .download_item(&mut vid_item, ItemOutput::single(&out_dir), &opts, tx_ext)
+            .await
+            .is_err());
+        assert_eq!(
+            std::fs::read(&existing_mp4).unwrap(),
+            b"USER_ORIGINAL_VIDEO",
+            "failed ffmpeg extraction must preserve pre-existing user .mp4"
+        );
+    }
+
+    // 2. CURRENT_EMBED_PREFS metadata: false must skip enrich_audio_meta in download_items_into_dir.
+    let item = super::api::RjItem {
+        id: "1".into(),
+        permlink: "song1".into(),
+        kind: RjItemKind::Song,
+        display_title: "A - S".into(),
+        author: "A".into(),
+        duration_seconds: Some(5.0),
+        thumbnail_url: None,
+        canonical_url: "https://play.radiojavan.com/song/song1".into(),
+        streams: vec![RjMediaStream {
+            format_id: "mp3-256".into(),
+            label: "MP3 256".into(),
+            ext: "mp3".into(),
+            url: format!("{base}/audio.flac"),
+            width: 0,
+            height: 0,
+            tbr_kbps: Some(256.0),
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: "S".into(),
+            artist: "A".into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: None,
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url: None,
+        }),
+        track_number: None,
+        needs_full_meta: true,
+    };
+    let col = super::api::RjCollection {
+        title: "Col".into(),
+        author: "A".into(),
+        thumbnail_url: None,
+        items: vec![item],
+        album_urls: Vec::new(),
+        is_album: false,
+    };
+    let mut cache = CoverCache::new();
+    let empty = HashSet::new();
+    let mut no_meta_opts = sample_opts(None, None, None);
+    no_meta_opts.output_dir = out_dir.clone();
+    let (tx2, _rx2) = mpsc::channel(16);
+    CURRENT_EMBED_PREFS
+        .scope(
+            EmbedPrefs {
+                metadata: false,
+                thumbnail: true,
+            },
+            dl.download_items_into_dir(col, &out_dir, &empty, &mut cache, &no_meta_opts, tx2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        enrich_hits.load(Ordering::SeqCst),
+        0,
+        "enrich_audio_meta must not run when EmbedPrefs.metadata is false"
+    );
+
+    // 3. Cancellation in download() must bail instead of falling back to cached qualities.
+    let cancel_opts = sample_opts(None, None, None);
+    cancel_opts.cancel_token.cancel();
+    let mut cancel_opts = cancel_opts;
+    cancel_opts.output_dir = out_dir.clone();
+    cancel_opts.page_url = Some("https://play.radiojavan.com/video/slow".into());
+    let info = MediaInfo {
+        title: "Fallback".into(),
+        author: "A".into(),
+        platform: "radiojavan".into(),
+        duration_seconds: Some(1.0),
+        thumbnail_url: None,
+        available_qualities: vec![VideoQuality {
+            label: "HD".into(),
+            width: 1920,
+            height: 1080,
+            url: format!("{base}/audio.flac"),
+            format: "mp4".into(),
+        }],
+        media_type: MediaType::Video,
+        file_size_bytes: None,
+    };
+    let (tx3, _rx3) = mpsc::channel(8);
+    let err = dl.download(&info, &cancel_opts, tx3).await.unwrap_err();
+    assert!(
+        err.to_string().contains("cancelled"),
+        "expected cancelled error, got: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn platform_from_url_handles_radiojavan_trailing_dot_and_rejects_double_dot() {
+    use crate::platforms::Platform;
+    assert_eq!(
+        Platform::from_url("https://play.radiojavan.com./song/ahllam-jorm"),
+        Some(Platform::Other("radiojavan".to_string()))
+    );
+    assert_eq!(
+        Platform::from_url("https://rj.app./m/zE1gnaal"),
+        Some(Platform::Other("radiojavan".to_string()))
+    );
+    assert_eq!(
+        Platform::from_url("https://play.radiojavan.com../song/ahllam-jorm"),
+        None
+    );
+    assert_eq!(Platform::from_url("https://rj.app../m/zE1gnaal"), None);
+}
+
+#[tokio::test]
+async fn remove_on_drop_cleans_part_and_cdn_403_and_cover_cancel() {
+    // 1. RemoveOnDrop::with_part cleans both temp video and its `.part` sibling while preserving user .mp4.
+    let out_dir = std::env::temp_dir().join(format!("libreget_rj_part_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let existing_mp4 = out_dir.join("User.mp4");
+    std::fs::write(&existing_mp4, b"KEEP").unwrap();
+    let final_mp3 = out_dir.join("User.mp3");
+    let (temp_vp, guard) = plan_download_path(&out_dir, &final_mp3, true, "mp4");
+    let mut part_os = temp_vp.as_os_str().to_owned();
+    part_os.push(".part");
+    let part_path = PathBuf::from(part_os);
+    std::fs::write(&temp_vp, b"TMP").unwrap();
+    std::fs::write(&part_path, b"PART").unwrap();
+    drop(guard);
+    assert!(!temp_vp.exists());
+    assert!(!part_path.exists());
+    assert_eq!(std::fs::read(&existing_mp4).unwrap(), b"KEEP");
+
+    // 2. CDN HTTP 403 error classifies as blocked_source (not auth_required).
+    let flac = synthetic_flac();
+    let (base, _, _srv) = spawn_mock_server(move |path| {
+        if path == "/cdn-403.mp3" {
+            MockResponse::text("403 Forbidden", "text/plain", "denied")
+        } else if path == "/audio.flac" {
+            MockResponse::bytes("200 OK", "audio/flac", flac.clone())
+        } else {
+            MockResponse::text("404 Not Found", "text/plain", "missing")
+        }
+    })
+    .await;
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+    let mut item_403 = super::api::RjItem {
+        id: "1".into(),
+        permlink: "s403".into(),
+        kind: RjItemKind::Song,
+        display_title: "A - 403".into(),
+        author: "A".into(),
+        duration_seconds: Some(1.0),
+        thumbnail_url: None,
+        canonical_url: "https://play.radiojavan.com/song/s403".into(),
+        streams: vec![RjMediaStream {
+            format_id: "mp3-320".into(),
+            label: "MP3 320".into(),
+            ext: "mp3".into(),
+            url: format!("{base}/cdn-403.mp3"),
+            width: 0,
+            height: 0,
+            tbr_kbps: Some(320.0),
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: None,
+        track_number: None,
+        needs_full_meta: false,
+    };
+    let mut opts = sample_opts(None, None, None);
+    opts.output_dir = out_dir.clone();
+    let (tx, _rx) = mpsc::channel(8);
+    let err_403 = dl
+        .download_item(&mut item_403, ItemOutput::single(&out_dir), &opts, tx)
+        .await
+        .unwrap_err()
+        .to_string();
+    let (cat, hint) = crate::core::errors::classify_download_error(&err_403);
+    assert_eq!(cat, "blocked_source", "unexpected error: {err_403}");
+    assert!(!hint.to_ascii_lowercase().contains("browser extension"));
+
+    // 3. Cancellation during slow cover fetch aborts promptly instead of stalling for COVER_TIMEOUT.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_addr = listener.local_addr().unwrap();
+    let _slow_srv = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+    let mut item_cov = super::api::RjItem {
+        id: "2".into(),
+        permlink: "scov".into(),
+        kind: RjItemKind::Song,
+        display_title: "A - Cov".into(),
+        author: "A".into(),
+        duration_seconds: Some(1.0),
+        thumbnail_url: Some(format!("http://{slow_addr}/cover.jpg")),
+        canonical_url: "https://play.radiojavan.com/song/scov".into(),
+        streams: vec![RjMediaStream {
+            format_id: "flac".into(),
+            label: "FLAC".into(),
+            ext: "flac".into(),
+            url: format!("{base}/audio.flac"),
+            width: 0,
+            height: 0,
+            tbr_kbps: None,
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: "Cov".into(),
+            artist: "A".into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: None,
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url: Some(format!("http://{slow_addr}/cover.jpg")),
+        }),
+        track_number: None,
+        needs_full_meta: false,
+    };
+    let mut cov_opts = sample_opts(None, None, None);
+    cov_opts.output_dir = out_dir.clone();
+    let cancel_tok = cov_opts.cancel_token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        cancel_tok.cancel();
+    });
+    let start = std::time::Instant::now();
+    let (tx2, _rx2) = mpsc::channel(8);
+    let cov_err = dl
+        .download_item(&mut item_cov, ItemOutput::single(&out_dir), &cov_opts, tx2)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(cov_err.contains("cancelled"), "got: {cov_err}");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "cover cancel stalled for {:?}",
+        start.elapsed()
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[tokio::test]
+async fn real_ffmpeg_extract_audio_and_lofty_tagging_across_formats() {
+    if cfg!(windows) && std::env::var_os("LIBREGET_DATA_DIR").is_none() {
+        return;
+    }
+    let Some(ffmpeg_path) = crate::core::dependencies::find_tool("ffmpeg").await else {
+        return;
+    };
+
+    let dir = std::env::temp_dir().join(format!("libreget_rj_ff_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_mp4 = dir.join("sample.mp4");
+    let gen_status = crate::core::process::command(&ffmpeg_path)
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.25",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&src_mp4)
+        .status()
+        .await
+        .expect("ffmpeg generates synthetic mp4");
+    assert!(gen_status.success(), "synthetic mp4 generation failed");
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let meta = RjAudioMeta {
+        title: "Tone".into(),
+        artist: "Synth Artist".into(),
+        album: Some("Test Suite".into()),
+        album_artist: None,
+        track_number: Some(1),
+        track_total: Some(1),
+        year: Some(2026),
+        comment: None,
+        lyrics: None,
+        source_url: Some("https://play.radiojavan.com/video/tone".into()),
+        cover_url: None,
+    };
+    let cover = (Arc::<[u8]>::from(fake_jpeg()), MimeType::Jpeg);
+
+    for ext in ["mp3", "m4a", "flac", "opus", "ogg"] {
+        let out_audio = dir.join(format!("out.{ext}"));
+        let size = extract_audio_from_video(&src_mp4, &out_audio, ext, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("extract {ext} failed: {e}"));
+        assert!(size > 0, "extracted {ext} must be non-empty");
+        write_tags_atomic(&out_audio, &meta, Some(cover.clone()), Some(&cancel))
+            .unwrap_or_else(|e| panic!("tagging {ext} failed: {e}"));
+        let tagged = lofty::read_from_path(&out_audio)
+            .unwrap_or_else(|e| panic!("reading tagged {ext} failed: {e}"));
+        let tag = tagged
+            .primary_tag()
+            .unwrap_or_else(|| panic!("missing primary tag on {ext}"));
+        assert_eq!(tag.title().as_deref(), Some("Tone"), "{ext} title");
+        assert_eq!(
+            tag.artist().as_deref(),
+            Some("Synth Artist"),
+            "{ext} artist"
+        );
+        assert_eq!(tag.pictures().len(), 1, "{ext} cover picture");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

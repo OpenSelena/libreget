@@ -215,9 +215,13 @@ impl Platform {
             Some(Platform::Other("mgtv".to_string()))
         } else if matches("youku.com") {
             Some(Platform::Other("youku".to_string()))
-        } else if (parsed.scheme() == "http" || parsed.scheme() == "https")
-            && (matches("radiojavan.com") || matches("rj.app"))
-        {
+        } else if (parsed.scheme() == "http" || parsed.scheme() == "https") && {
+            let rj_host = host.strip_suffix('.').unwrap_or(&host);
+            rj_host == "radiojavan.com"
+                || rj_host.ends_with(".radiojavan.com")
+                || rj_host == "rj.app"
+                || rj_host.ends_with(".rj.app")
+        } {
             Some(Platform::Other("radiojavan".to_string()))
         } else if host == "docs.google.com" && crate::core::tools::gdocs::parse(url_str).is_some() {
             Some(Platform::Other("gdocs".to_string()))

@@ -31,6 +31,7 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
     }
 
     if lower.contains("conversion failed")
+        || lower.contains("audio extraction failed")
         || lower.contains("postprocessing:") && lower.contains("error")
     {
         return (
@@ -39,26 +40,21 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
         );
     }
 
-    if lower.contains("requires a radio javan premium") {
+    if lower.contains("premium account") {
+        return ("blocked_source", "This content requires a premium account.");
+    }
+
+    if lower.contains("cloudflare") {
         return (
             "blocked_source",
-            "This content requires a Radio Javan Premium account.",
+            "The source blocked this request with Cloudflare. Try again later or use a different network or proxy.",
         );
     }
 
-    if lower.contains("cloudflare-protected") {
+    if lower.contains("request blocked") {
         return (
             "blocked_source",
-            "Radio Javan blocked short-link resolution with Cloudflare.",
-        );
-    }
-
-    if lower.contains("cloudflare challenge")
-        || lower.contains("radio javan api returned html instead of json")
-    {
-        return (
-            "blocked_source",
-            "Radio Javan blocked this request with Cloudflare. Try again later or use a different network or proxy.",
+            "The source denied this request. Try again later or use a different network or proxy.",
         );
     }
 
@@ -83,7 +79,7 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
         );
     }
 
-    if lower.contains("private") || lower.contains("restricted") || lower.contains("age") {
+    if lower.contains("private") || lower.contains("restricted") || contains_word(&lower, "age") {
         return ("restricted", "This content is private or age-restricted.");
     }
 
@@ -126,6 +122,23 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
     ("unknown", error)
 }
 
+fn contains_word(haystack: &str, word: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let wlen = word.len();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(word) {
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_idx = idx + wlen;
+        let after_ok = after_idx == bytes.len() || !bytes[after_idx].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,20 +170,69 @@ mod tests {
     }
 
     #[test]
-    fn radiojavan_premium_and_cloudflare_are_terminal() {
+    fn premium_cloudflare_and_blocked_requests_are_terminal() {
         for msg in [
-            "This Radio Javan song requires a Radio Javan Premium account.",
-            "Radio Javan album short link (rj.app/ma/2pgBBx73) cannot be resolved because of a Cloudflare-protected page. Please paste the full play.radiojavan.com/album/... URL instead.",
-            "Radio Javan blocked the request with a Cloudflare challenge (HTTP 403)",
-            "Radio Javan API returned HTML instead of JSON (endpoint: mp3)",
+            "This track requires a Radio Javan Premium account.",
+            "This item requires a premium account.",
+            "Short link cannot be resolved because of a Cloudflare-protected page. Please paste the full URL instead.",
+            "Blocked the request with a Cloudflare challenge (HTTP 403)",
+            "Media request blocked: HTTP 403 Forbidden",
         ] {
             let (cat, hint) = classify_download_error(msg);
             assert!(is_terminal_category(cat), "{msg} → {cat}");
             assert_eq!(cat, "blocked_source", "{msg} → {cat}");
             assert!(
-                !hint.contains("Paste the full play.radiojavan.com URL instead"),
+                !hint.to_ascii_lowercase().contains("browser extension"),
+                "hint must not ask to install the browser extension: {hint}"
+            );
+            assert!(
+                !hint.contains("paste the full URL"),
                 "hint must not duplicate raw_err remediation: {hint}"
             );
         }
+    }
+
+    #[test]
+    fn age_word_boundary_and_html_and_audio_extraction() {
+        for msg in [
+            "Album 'Mirage' failed to load",
+            "Could not parse page response",
+            "Unexpected message from source",
+        ] {
+            assert_ne!(
+                classify_download_error(msg).0,
+                "restricted",
+                "{msg} must not falsely match 'age'"
+            );
+        }
+        assert_eq!(
+            classify_download_error("This video is age-restricted").0,
+            "restricted"
+        );
+        assert_eq!(
+            classify_download_error("Please verify your age to view this video").0,
+            "restricted"
+        );
+
+        assert_eq!(
+            classify_download_error("API returned an unexpected HTML response").0,
+            "unknown"
+        );
+
+        assert_eq!(
+            classify_download_error(
+                "FFmpeg audio extraction failed: Invalid data found when processing input"
+            )
+            .0,
+            "postprocess_failed"
+        );
+        assert_eq!(
+            classify_download_error("Conversion failed during audio extraction: bad stream").0,
+            "postprocess_failed"
+        );
+        assert_eq!(
+            classify_download_error("FFmpeg is required to extract audio from a video").0,
+            "ffmpeg_needed"
+        );
     }
 }

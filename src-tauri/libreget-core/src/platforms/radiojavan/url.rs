@@ -53,7 +53,8 @@ pub fn is_radiojavan_url(url_str: &str) -> bool {
     let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
         return false;
     };
-    is_rj_host(&host)
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    is_rj_host(host)
 }
 
 /// Parses a Radio Javan URL into a content ID and coarse content kind for `url_parser`.
@@ -109,17 +110,50 @@ pub(crate) fn url_path_lower(url_str: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Strict UTF-8 percent-decoder matching `decodeURIComponent`: rejects malformed `%`
+/// sequences (incomplete escapes or non-hex digits) and invalid UTF-8.
+fn percent_decode_strict(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 fn decode_segment(raw: &str, plus_as_space: bool) -> Option<String> {
     let prepared = if plus_as_space {
         raw.replace('+', " ")
     } else {
         raw.to_string()
     };
-    let decoded = urlencoding::decode(&prepared)
-        .map(|s| s.into_owned())
-        .unwrap_or(prepared);
+    let decoded = percent_decode_strict(&prepared)?;
     let trimmed = decoded.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
@@ -127,8 +161,9 @@ pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return None;
     }
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    if !is_rj_host(&host) {
+    let host_owned = parsed.host_str()?.to_ascii_lowercase();
+    let host = host_owned.strip_suffix('.').unwrap_or(&host_owned);
+    if !is_rj_host(host) {
         return None;
     }
 
@@ -137,7 +172,7 @@ pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
         return None;
     }
 
-    let s0 = segments[0].to_ascii_lowercase();
+    let s0 = decode_segment(segments[0], false)?.to_ascii_lowercase();
     let is_short_host = host == "rj.app" || host.ends_with(".rj.app");
 
     if is_short_host
@@ -162,20 +197,30 @@ pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
 
     match s0.as_str() {
         "song" | "mp3" => decode_segment(segments.get(1)?, false).map(RjTarget::Song),
-        "mp3s" => match segments.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
-            Some("mp3") => decode_segment(segments.get(2)?, false).map(RjTarget::Song),
-            Some("album") => decode_segment(segments.get(2)?, false).map(RjTarget::Album),
-            _ => None,
-        },
+        "mp3s" => {
+            match decode_segment(segments.get(1)?, false)?
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "mp3" => decode_segment(segments.get(2)?, false).map(RjTarget::Song),
+                "album" => decode_segment(segments.get(2)?, false).map(RjTarget::Album),
+                _ => None,
+            }
+        }
         "podcast" => parse_podcast_segments(&segments[1..]),
-        "podcasts" => match segments.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
-            Some("podcast") => parse_podcast_segments(&segments[2..]),
-            Some("show") => decode_segment(segments.get(2)?, false).map(RjTarget::PodcastShow),
-            _ => None,
-        },
+        "podcasts" => {
+            match decode_segment(segments.get(1)?, false)?
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "podcast" => parse_podcast_segments(&segments[2..]),
+                "show" => decode_segment(segments.get(2)?, false).map(RjTarget::PodcastShow),
+                _ => None,
+            }
+        }
         "video" => decode_segment(segments.get(1)?, false).map(RjTarget::Video),
         "videos" => {
-            if segments.get(1).map(|s| s.to_ascii_lowercase()).as_deref() == Some("video") {
+            if decode_segment(segments.get(1)?, false)?.eq_ignore_ascii_case("video") {
                 decode_segment(segments.get(2)?, false).map(RjTarget::Video)
             } else {
                 None
@@ -184,7 +229,7 @@ pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
         "album" => decode_segment(segments.get(1)?, false).map(RjTarget::Album),
         "playlist" => parse_playlist_segments(&segments[1..]),
         "playlists" => {
-            if segments.get(1).map(|s| s.to_ascii_lowercase()).as_deref() == Some("playlist") {
+            if decode_segment(segments.get(1)?, false)?.eq_ignore_ascii_case("playlist") {
                 parse_playlist_segments(&segments[2..])
             } else {
                 None
@@ -192,12 +237,15 @@ pub(crate) fn parse_target(url_str: &str) -> Option<RjTarget> {
         }
         "artist" | "artists" => {
             let name = decode_segment(segments.get(1)?, true)?;
-            let tab = match segments.get(2).map(|s| s.to_ascii_lowercase()).as_deref() {
-                Some("mp3s" | "songs" | "tracks") => ArtistTab::Songs,
-                Some("videos") => ArtistTab::Videos,
-                Some("podcasts") => ArtistTab::Podcasts,
-                Some("albums") => ArtistTab::Albums,
-                _ => ArtistTab::All,
+            let tab = match segments.get(2) {
+                None => ArtistTab::All,
+                Some(seg) => match decode_segment(seg, false)?.to_ascii_lowercase().as_str() {
+                    "mp3s" | "songs" | "tracks" => ArtistTab::Songs,
+                    "videos" => ArtistTab::Videos,
+                    "podcasts" => ArtistTab::Podcasts,
+                    "albums" => ArtistTab::Albums,
+                    _ => ArtistTab::All,
+                },
             };
             Some(RjTarget::Artist { name, tab })
         }

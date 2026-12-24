@@ -130,7 +130,8 @@ impl FetchError {
 #[derive(Clone)]
 struct ClientPair {
     proxy_key: Option<String>,
-    client: reqwest::Client,
+    api_client: reqwest::Client,
+    media_client: reqwest::Client,
     no_redirect_client: reqwest::Client,
 }
 
@@ -161,18 +162,22 @@ pub(crate) fn proxy_key_from(proxy: &ProxySettings) -> Option<String> {
 
 pub(crate) fn build_http_client(
     proxy: &ProxySettings,
-    timeout: Duration,
+    timeout: Option<Duration>,
     connect_timeout: Duration,
     follow_redirects: bool,
-) -> reqwest::Client {
+) -> anyhow::Result<reqwest::Client> {
     let mut builder = crate::core::http_client::apply_proxy(reqwest::Client::builder(), proxy)
         .user_agent(USER_AGENT)
-        .timeout(timeout)
         .connect_timeout(connect_timeout);
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
     if !follow_redirects {
         builder = builder.redirect(reqwest::redirect::Policy::none());
     }
-    builder.build().unwrap_or_default()
+    builder
+        .build()
+        .context("Failed to build Radio Javan HTTP client")
 }
 
 fn has_cf_mitigated_header(resp: &reqwest::Response) -> bool {
@@ -213,6 +218,17 @@ async fn read_body_prefix(resp: reqwest::Response, max_bytes: usize, timeout: Du
     out
 }
 
+#[derive(Debug)]
+struct BodyTooLarge(String);
+
+impl std::fmt::Display for BodyTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BodyTooLarge {}
+
 pub(crate) async fn read_body_capped(
     resp: reqwest::Response,
     max_bytes: usize,
@@ -223,7 +239,9 @@ pub(crate) async fn read_body_capped(
         .content_length()
         .is_some_and(|len| len > max_bytes as u64)
     {
-        anyhow::bail!("{label} response exceeded {max_bytes} byte limit");
+        return Err(anyhow::Error::new(BodyTooLarge(format!(
+            "{label} response exceeded {max_bytes} byte limit"
+        ))));
     }
     let capacity = resp
         .content_length()
@@ -236,7 +254,9 @@ pub(crate) async fn read_body_capped(
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.with_context(|| format!("Failed reading {label} response body"))?;
             if out.len().saturating_add(chunk.len()) > max_bytes {
-                anyhow::bail!("{label} response exceeded {max_bytes} byte limit");
+                return Err(anyhow::Error::new(BodyTooLarge(format!(
+                    "{label} response exceeded {max_bytes} byte limit"
+                ))));
             }
             out.extend_from_slice(&chunk);
         }
@@ -274,9 +294,11 @@ impl RjApiClient {
         }
     }
 
-    /// Returns a pooled HTTP/2+TLS client pair matching the current global proxy snapshot,
+    /// Returns a pooled HTTP/2+TLS client tuple matching the current global proxy snapshot,
     /// rebuilding immediately when startup or runtime proxy settings change.
-    pub(crate) async fn get_clients(&self) -> (reqwest::Client, reqwest::Client) {
+    pub(crate) async fn get_clients(
+        &self,
+    ) -> anyhow::Result<(reqwest::Client, reqwest::Client, reqwest::Client)> {
         let proxy_snapshot = crate::core::http_client::get_proxy_snapshot();
         self.clients_for(&proxy_snapshot).await
     }
@@ -284,14 +306,18 @@ impl RjApiClient {
     pub(crate) async fn clients_for(
         &self,
         proxy_snapshot: &ProxySettings,
-    ) -> (reqwest::Client, reqwest::Client) {
+    ) -> anyhow::Result<(reqwest::Client, reqwest::Client, reqwest::Client)> {
         let current_key = proxy_key_from(proxy_snapshot);
 
         {
             let guard = self.clients.read().await;
             if let Some(pair) = guard.as_ref() {
                 if pair.proxy_key == current_key {
-                    return (pair.client.clone(), pair.no_redirect_client.clone());
+                    return Ok((
+                        pair.api_client.clone(),
+                        pair.media_client.clone(),
+                        pair.no_redirect_client.clone(),
+                    ));
                 }
             }
         }
@@ -299,28 +325,36 @@ impl RjApiClient {
         let mut guard = self.clients.write().await;
         if let Some(pair) = guard.as_ref() {
             if pair.proxy_key == current_key {
-                return (pair.client.clone(), pair.no_redirect_client.clone());
+                return Ok((
+                    pair.api_client.clone(),
+                    pair.media_client.clone(),
+                    pair.no_redirect_client.clone(),
+                ));
             }
         }
 
-        let client = build_http_client(
+        let api_client = build_http_client(
             proxy_snapshot,
-            Duration::from_secs(120),
+            Some(API_BODY_TIMEOUT),
             Duration::from_secs(15),
             true,
-        );
+        )?;
+        // Leave total timeout unset so large/slow media downloads rely on the downloader's
+        // own per-chunk / read / playlist timeouts instead of getting aborted at 120s.
+        let media_client = build_http_client(proxy_snapshot, None, Duration::from_secs(15), true)?;
         let no_redirect_client = build_http_client(
             proxy_snapshot,
-            Duration::from_secs(15),
+            Some(Duration::from_secs(15)),
             Duration::from_secs(10),
             false,
-        );
+        )?;
         *guard = Some(ClientPair {
             proxy_key: current_key,
-            client: client.clone(),
+            api_client: api_client.clone(),
+            media_client: media_client.clone(),
             no_redirect_client: no_redirect_client.clone(),
         });
-        (client, no_redirect_client)
+        Ok((api_client, media_client, no_redirect_client))
     }
 
     #[cfg(test)]
@@ -332,8 +366,8 @@ impl RjApiClient {
             .and_then(|p| p.proxy_key.clone())
     }
 
-    pub(crate) async fn data_client(&self) -> reqwest::Client {
-        self.get_clients().await.0
+    pub(crate) async fn data_client(&self) -> anyhow::Result<reqwest::Client> {
+        Ok(self.get_clients().await?.1)
     }
 
     async fn fetch_json_inner(
@@ -349,7 +383,7 @@ impl RjApiClient {
             param_key,
             urlencoding::encode(param_val)
         );
-        let (client, _) = self.get_clients().await;
+        let (client, _, _) = self.get_clients().await.map_err(FetchError::Other)?;
 
         let resp = client
             .get(&url)
@@ -392,8 +426,13 @@ impl RjApiClient {
             .map_err(FetchError::Other)?;
         let trimmed = body.trim();
         if trimmed.starts_with('<') {
+            if looks_like_cloudflare_body(trimmed) {
+                return Err(FetchError::Other(anyhow!(
+                    "Radio Javan blocked the request with a Cloudflare challenge (HTTP 200)"
+                )));
+            }
             return Err(FetchError::Other(anyhow!(
-                "Radio Javan API returned HTML instead of JSON (endpoint: {endpoint})"
+                "Radio Javan API returned an unexpected HTML response (endpoint: {endpoint})"
             )));
         }
 
@@ -425,8 +464,8 @@ impl RjApiClient {
             _ => return Ok(target),
         };
 
-        let short_url = format!("{}/{prefix}/{code}", self.short_base);
-        let (_, no_redirect_client) = self.get_clients().await;
+        let short_url = format!("{}/{prefix}/{}", self.short_base, urlencoding::encode(code));
+        let (_, _, no_redirect_client) = self.get_clients().await?;
         let resp = no_redirect_client
             .get(&short_url)
             .send()
@@ -434,6 +473,7 @@ impl RjApiClient {
             .with_context(|| format!("Failed to reach Radio Javan short link ({prefix}/{code})"))?;
 
         let status = resp.status();
+        let cf_header = has_cf_mitigated_header(&resp);
         let location = resp
             .headers()
             .get(reqwest::header::LOCATION)
@@ -442,29 +482,43 @@ impl RjApiClient {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        if let Some(loc) = location.as_deref() {
-            let resolved_loc = url::Url::parse(&short_url)
-                .and_then(|base| base.join(loc))
-                .map(|u| u.to_string())
-                .unwrap_or_else(|_| loc.to_string());
-            if let Some(next) = parse_target(&resolved_loc) {
-                if !matches!(
-                    next,
-                    RjTarget::ShortAlbum(_)
-                        | RjTarget::ShortArtist(_)
-                        | RjTarget::ShortPodcastShow(_)
-                ) {
-                    return Ok(next);
+        if cf_header {
+            return Err(anyhow!(
+                "Radio Javan {kind_label} short link (rj.app/{prefix}/{code}) cannot be resolved because of a Cloudflare-protected page. Please paste the full play.radiojavan.com/{path_prefix}/... URL instead."
+            ));
+        }
+
+        if status.is_redirection() {
+            if let Some(loc) = location.as_deref() {
+                let resolve_with = |base_url: &str| {
+                    url::Url::parse(base_url)
+                        .and_then(|base| base.join(loc))
+                        .ok()
+                        .and_then(|u| parse_target(u.as_str()))
+                };
+                let next = resolve_with(&short_url).or_else(|| {
+                    (loc.starts_with('/') && !loc.starts_with("//"))
+                        .then(|| resolve_with(PLAY_BASE))
+                        .flatten()
+                });
+                if let Some(next) = next {
+                    if !matches!(
+                        next,
+                        RjTarget::ShortAlbum(_)
+                            | RjTarget::ShortArtist(_)
+                            | RjTarget::ShortPodcastShow(_)
+                    ) {
+                        return Ok(next);
+                    }
                 }
             }
         }
 
-        let cf_header = has_cf_mitigated_header(&resp);
         let location_is_cf = location.as_deref().is_some_and(|l| {
             let lower = l.to_ascii_lowercase();
             lower.contains("cdn-cgi") || lower.contains("challenge")
         });
-        if cf_header || location_is_cf {
+        if location_is_cf {
             return Err(anyhow!(
                 "Radio Javan {kind_label} short link (rj.app/{prefix}/{code}) cannot be resolved because of a Cloudflare-protected page. Please paste the full play.radiojavan.com/{path_prefix}/... URL instead."
             ));
@@ -583,25 +637,51 @@ impl RjApiClient {
             }
         }
 
-        let (client, _) = self.get_clients().await;
+        let client = match self.get_clients().await {
+            Ok((c, _, _)) => c,
+            Err(e) => {
+                tracing::warn!("[radiojavan] cover fetch client init failed: {e}");
+                return None;
+            }
+        };
+        let deadline = tokio::time::Instant::now() + COVER_TIMEOUT;
         // Distinguish permanent misses (404/410, invalid image, oversized) from transient
-        // failures (timeouts, network errors, 5xx) so one blip does not blank out a whole album.
+        // failures (timeouts, network errors, 5xx, 403/407/408/425/429) so one blip does not
+        // blank out a whole album.
         let (fetched, cacheable) = async {
-            let Ok(Ok(resp)) = tokio::time::timeout(COVER_TIMEOUT, client.get(url).send()).await
-            else {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return (None, false);
+            }
+            let Ok(Ok(resp)) = tokio::time::timeout(remaining, client.get(url).send()).await else {
                 return (None, false);
             };
             let status = resp.status();
             if !status.is_success() {
                 let permanent = matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE)
-                    || (status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS);
+                    || (status.is_client_error()
+                        && !matches!(
+                            status,
+                            StatusCode::FORBIDDEN
+                                | StatusCode::PROXY_AUTHENTICATION_REQUIRED
+                                | StatusCode::REQUEST_TIMEOUT
+                                | StatusCode::TOO_EARLY
+                                | StatusCode::TOO_MANY_REQUESTS
+                        ));
                 return (None, permanent);
             }
-            let Ok(bytes) =
-                read_body_capped(resp, MAX_COVER_BYTES, COVER_TIMEOUT, "cover art").await
-            else {
-                return (None, true);
-            };
+            let body_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if body_timeout.is_zero() {
+                return (None, false);
+            }
+            let bytes =
+                match read_body_capped(resp, MAX_COVER_BYTES, body_timeout, "cover art").await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let permanent = e.downcast_ref::<BodyTooLarge>().is_some();
+                        return (None, permanent);
+                    }
+                };
             if bytes.is_empty() {
                 return (None, true);
             }
@@ -689,6 +769,15 @@ pub(crate) fn parse_u32_field(val: Option<&Value>) -> Option<u32> {
         Value::String(s) => s.trim().parse::<u32>().ok(),
         _ => None,
     }
+}
+
+pub(crate) fn parse_duration(val: Option<&Value>) -> Option<f64> {
+    let d = match val? {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    (d.is_finite() && d > 0.0).then_some(d)
 }
 
 fn parse_year(created_at: Option<&str>) -> Option<u32> {
@@ -1115,7 +1204,7 @@ pub(crate) fn parse_song_item(
         } else {
             artist.clone()
         },
-        duration_seconds: json.get("duration").and_then(|v| v.as_f64()),
+        duration_seconds: parse_duration(json.get("duration")),
         thumbnail_url: cover_url.clone(),
         canonical_url,
         streams,
@@ -1167,7 +1256,7 @@ pub(crate) fn parse_podcast_item(json: &Value) -> anyhow::Result<RjItem> {
         } else {
             artist.clone()
         },
-        duration_seconds: json.get("duration").and_then(|v| v.as_f64()),
+        duration_seconds: parse_duration(json.get("duration")),
         thumbnail_url: cover_url.clone(),
         canonical_url,
         streams,
@@ -1214,7 +1303,7 @@ pub(crate) fn parse_video_item(json: &Value) -> anyhow::Result<RjItem> {
         } else {
             artist
         },
-        duration_seconds: json.get("duration").and_then(|v| v.as_f64()),
+        duration_seconds: parse_duration(json.get("duration")),
         thumbnail_url: extract_cover_url(json),
         canonical_url,
         streams,
@@ -1263,6 +1352,8 @@ pub(crate) fn parse_album_collection(json: &Value, slug: &str) -> anyhow::Result
     let album_year = parse_release_year(json);
 
     let mut items = Vec::with_capacity(album_tracks.len());
+    let mut saw_premium = false;
+    let mut saw_other_err = false;
     for (idx, t) in album_tracks.iter().enumerate() {
         match parse_item_by_kind(
             t,
@@ -1287,12 +1378,25 @@ pub(crate) fn parse_album_collection(json: &Value, slug: &str) -> anyhow::Result
                 items.push(item);
             }
             Err(e) => {
+                if e.to_string()
+                    .to_ascii_lowercase()
+                    .contains("requires a radio javan premium")
+                {
+                    saw_premium = true;
+                } else {
+                    saw_other_err = true;
+                }
                 tracing::warn!("[radiojavan] skipping album track {}: {}", idx + 1, e);
             }
         }
     }
 
     if items.is_empty() {
+        if saw_premium && !saw_other_err {
+            return Err(anyhow!(
+                "This Radio Javan album requires a Radio Javan Premium account."
+            ));
+        }
         return Err(anyhow!(
             "No downloadable tracks found in album '{album_name}'"
         ));
@@ -1327,6 +1431,8 @@ pub(crate) fn parse_podcast_show_collection(
     }
 
     let mut items = Vec::with_capacity(podcasts.len());
+    let mut saw_premium = false;
+    let mut saw_other_err = false;
     for (idx, entry) in podcasts.iter().enumerate() {
         match parse_item_by_kind(entry, RjItemKind::Podcast, None, None) {
             Ok(mut item) => {
@@ -1334,12 +1440,25 @@ pub(crate) fn parse_podcast_show_collection(
                 items.push(item);
             }
             Err(e) => {
+                if e.to_string()
+                    .to_ascii_lowercase()
+                    .contains("requires a radio javan premium")
+                {
+                    saw_premium = true;
+                } else {
+                    saw_other_err = true;
+                }
                 tracing::warn!("[radiojavan] skipping show episode {}: {}", idx + 1, e);
             }
         }
     }
 
     if items.is_empty() {
+        if saw_premium && !saw_other_err {
+            return Err(anyhow!(
+                "This Radio Javan podcast show requires a Radio Javan Premium account."
+            ));
+        }
         return Err(anyhow!(
             "No downloadable episodes found in Radio Javan podcast show '{slug}'"
         ));
@@ -1389,6 +1508,8 @@ pub(crate) fn parse_playlist_collection(
     }
 
     let mut items = Vec::with_capacity(arr.len());
+    let mut saw_premium = false;
+    let mut saw_other_err = false;
     for (idx, entry) in arr.iter().enumerate() {
         let entry_kind = match entry.get("type").and_then(|v| v.as_str()) {
             Some("video") => RjItemKind::Video,
@@ -1402,12 +1523,25 @@ pub(crate) fn parse_playlist_collection(
                 items.push(item);
             }
             Err(e) => {
+                if e.to_string()
+                    .to_ascii_lowercase()
+                    .contains("requires a radio javan premium")
+                {
+                    saw_premium = true;
+                } else {
+                    saw_other_err = true;
+                }
                 tracing::warn!("[radiojavan] skipping playlist item {}: {}", idx + 1, e);
             }
         }
     }
 
     if items.is_empty() {
+        if saw_premium && !saw_other_err {
+            return Err(anyhow!(
+                "This Radio Javan playlist requires a Radio Javan Premium account."
+            ));
+        }
         return Err(anyhow!(
             "No downloadable items found in Radio Javan playlist '{playlist_id}'"
         ));
@@ -1487,14 +1621,28 @@ pub(crate) fn parse_artist_collection(
 
     let mut seen: HashSet<(u8, String)> = HashSet::new();
     let mut items = Vec::new();
+    let mut saw_premium = false;
+    let mut saw_other_err = false;
     let mut push_array = |field: &str, kind: RjItemKind, key_tag: u8| {
         if let Some(arr) = json.get(field).and_then(|v| v.as_array()) {
             for entry in arr {
-                if let Ok(mut item) = parse_item_by_kind(entry, kind, None, None) {
-                    if seen.insert((key_tag, item.id.clone())) {
-                        item.needs_full_meta =
-                            matches!(item.kind, RjItemKind::Song | RjItemKind::Podcast);
-                        items.push(item);
+                match parse_item_by_kind(entry, kind, None, None) {
+                    Ok(mut item) => {
+                        if seen.insert((key_tag, item.id.clone())) {
+                            item.needs_full_meta =
+                                matches!(item.kind, RjItemKind::Song | RjItemKind::Podcast);
+                            items.push(item);
+                        }
+                    }
+                    Err(e) => {
+                        if e.to_string()
+                            .to_ascii_lowercase()
+                            .contains("requires a radio javan premium")
+                        {
+                            saw_premium = true;
+                        } else {
+                            saw_other_err = true;
+                        }
                     }
                 }
             }
@@ -1526,6 +1674,11 @@ pub(crate) fn parse_artist_collection(
     };
 
     if items.is_empty() {
+        if saw_premium && !saw_other_err {
+            return Err(anyhow!(
+                "This Radio Javan artist requires a Radio Javan Premium account."
+            ));
+        }
         return Err(anyhow!(
             "No downloadable media found for Radio Javan artist '{artist_name}'"
         ));

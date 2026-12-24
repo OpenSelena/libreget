@@ -844,37 +844,44 @@ pub async fn livechat_fetch(url: String) -> Result<LiveChatResult, String> {
 
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
-pub async fn playlist_entries(url: String) -> Result<Vec<PlaylistEntryInfo>, String> {
-    if libreget_core::platforms::RadioJavanDownloader::is_radiojavan_url(&url) {
-        let entries = libreget_core::platforms::RadioJavanDownloader::shared()
-            .get_playlist_entries(&url)
-            .await
-            .map_err(|e| e.to_string())?;
-        return Ok(entries
-            .into_iter()
-            .map(|e| PlaylistEntryInfo {
-                index: e.index,
-                title: e.title,
-                url: e.url,
-            })
-            .collect());
-    }
+pub async fn playlist_entries(
+    url: String,
+    cookie_slug: Option<String>,
+) -> Result<Vec<PlaylistEntryInfo>, String> {
+    libreget_core::core::log_hook::CURRENT_COOKIE_SLUG
+        .scope(cookie_slug, async move {
+            if libreget_core::platforms::RadioJavanDownloader::is_radiojavan_url(&url) {
+                let entries = libreget_core::platforms::RadioJavanDownloader::shared()
+                    .get_playlist_entries(&url)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(entries
+                    .into_iter()
+                    .map(|e| PlaylistEntryInfo {
+                        index: e.index,
+                        title: e.title,
+                        url: e.url,
+                    })
+                    .collect());
+            }
 
-    let ytdlp_path = ytdlp::find_ytdlp_cached()
-        .await
-        .ok_or_else(|| "yt-dlp unavailable".to_string())?;
-    let (_title, entries) = ytdlp::get_playlist_info(&ytdlp_path, &url, &[])
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(entries
-        .into_iter()
-        .enumerate()
-        .map(|(i, e)| PlaylistEntryInfo {
-            index: (i + 1) as u32,
-            title: e.title,
-            url: e.url,
+            let ytdlp_path = ytdlp::find_ytdlp_cached()
+                .await
+                .ok_or_else(|| "yt-dlp unavailable".to_string())?;
+            let (_title, entries) = ytdlp::get_playlist_info(&ytdlp_path, &url, &[])
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| PlaylistEntryInfo {
+                    index: (i + 1) as u32,
+                    title: e.title,
+                    url: e.url,
+                })
+                .collect())
         })
-        .collect())
+        .await
 }
 
 #[cfg(not(target_os = "android"))]
@@ -892,6 +899,7 @@ pub async fn download_from_url(
     cookie_slug: Option<String>,
     time_range: Option<String>,
     playlist_items: Option<Vec<u32>>,
+    playlist_urls: Option<Vec<String>>,
     torrent_files: Option<Vec<usize>>,
     scheduled_at: Option<u64>,
     stop_at: Option<u64>,
@@ -956,19 +964,76 @@ pub async fn download_from_url(
 
     let cached_info = {
         let mut info = queue::try_get_cached_info(&url).await;
-        if info.is_none()
-            && platform_name == "radiojavan"
-            && playlist_items.as_ref().is_some_and(|sel| !sel.is_empty())
-        {
-            info = Some(
-                downloader
-                    .get_media_info(&url)
-                    .await
-                    .map_err(|e| e.to_string())?,
-            );
+        let mut fetched_fresh = false;
+        let has_rj_url_sel = platform_name == "radiojavan"
+            && playlist_urls.as_ref().is_some_and(|sel| !sel.is_empty());
+        let has_idx_sel = playlist_items.as_ref().is_some_and(|sel| !sel.is_empty());
+        if platform_name == "radiojavan" && playlist_urls.as_ref().is_some_and(Vec::is_empty) {
+            return Err("No selected playlist items matched".to_string());
         }
-        match (info, &playlist_items) {
-            (Some(mut info), Some(sel))
+        let timeout_secs = libreget_core::core::ytdlp::DEFAULT_VIDEO_INFO_TOTAL_TIMEOUT_SECS;
+        if info.is_none() && platform_name == "radiojavan" && (has_rj_url_sel || has_idx_sel) {
+            let fetched = tokio::time::timeout(
+                std::time::Duration::from_secs(timeout_secs),
+                downloader.get_media_info(&url),
+            )
+            .await
+            .map_err(|_| "Timed out fetching video info".to_string())?
+            .map_err(|e| e.to_string())?;
+            info = Some(fetched);
+            fetched_fresh = true;
+        }
+        match (info, &playlist_urls, &playlist_items) {
+            (Some(mut info), Some(urls), _)
+                if platform_name == "radiojavan" && !urls.is_empty() =>
+            {
+                let filter_urls = |mi: &crate::models::media::MediaInfo| -> Option<Vec<_>> {
+                    if mi.media_type != MediaType::Playlist {
+                        return None;
+                    }
+                    let set: std::collections::HashSet<&str> =
+                        urls.iter().map(String::as_str).collect();
+                    let mut matched_urls = std::collections::HashSet::new();
+                    let filtered: Vec<_> = mi
+                        .available_qualities
+                        .iter()
+                        .filter(|q| {
+                            let ok = set.contains(q.url.as_str());
+                            if ok {
+                                matched_urls.insert(q.url.as_str());
+                            }
+                            ok
+                        })
+                        .cloned()
+                        .collect();
+                    (matched_urls.len() == set.len()).then_some(filtered)
+                };
+                let matched = match filter_urls(&info) {
+                    Some(filtered) => Some(filtered),
+                    None if !fetched_fresh => {
+                        let fresh = tokio::time::timeout(
+                            std::time::Duration::from_secs(timeout_secs),
+                            downloader.get_media_info(&url),
+                        )
+                        .await
+                        .map_err(|_| "Timed out fetching video info".to_string())?
+                        .map_err(|e| e.to_string())?;
+                        let m = filter_urls(&fresh);
+                        info = fresh;
+                        m
+                    }
+                    None => None,
+                };
+                let Some(filtered) = matched else {
+                    return Err(
+                        "Selected Radio Javan playlist items changed; please reload the playlist and try again."
+                            .to_string(),
+                    );
+                };
+                info.available_qualities = filtered;
+                Some(info)
+            }
+            (Some(mut info), _, Some(sel))
                 if !sel.is_empty() && info.media_type == MediaType::Playlist =>
             {
                 let set: std::collections::HashSet<u32> = sel.iter().copied().collect();
@@ -987,7 +1052,7 @@ pub async fn download_from_url(
                 }
                 Some(info)
             }
-            (info, _) => info,
+            (info, _, _) => info,
         }
     };
 
@@ -1538,6 +1603,7 @@ pub async fn restore_recovery(
             item.quality,
             item.format_id,
             item.referer,
+            None,
             None,
             None,
             None,

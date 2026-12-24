@@ -156,66 +156,71 @@ pub async fn queue_url_with_defaults(
         .to_string();
     let ext_referer = ext_meta.as_ref().and_then(|m| m.referer.clone());
     let ext_headers = ext_meta.as_ref().and_then(|m| m.headers.clone());
-    let ext_page_url = ext_meta
-        .as_ref()
-        .and_then(|m| m.page_url.clone())
-        .or_else(|| (platform_name == "radiojavan").then(|| url.clone()));
+    let ext_page_url = if platform_name == "radiojavan" {
+        Some(url.clone())
+    } else {
+        ext_meta.as_ref().and_then(|m| m.page_url.clone())
+    };
     let ext_user_agent = ext_meta.as_ref().and_then(|m| m.user_agent.clone());
 
-    let ext_media_info = ext_meta.as_ref().and_then(|m| {
-        let mt = m.media_type.as_deref()?;
-        let ct = m.content_type.as_deref().unwrap_or("");
-        let format = if mt == "hls" || ct.contains("mpegurl") {
-            "hls"
-        } else if mt == "video" || ct.contains("video/") {
-            "direct_video"
-        } else if mt == "audio" || ct.contains("audio/") {
-            "direct_audio"
-        } else {
-            return None;
-        };
-        let title = m
-            .title
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|s| sanitize_filename::sanitize(s))
-            .or_else(|| {
-                url::Url::parse(&url).ok().and_then(|u| {
-                    let path = u.path();
-                    let last = path.rsplit('/').next()?;
-                    if last.is_empty() {
-                        return None;
-                    }
-                    Some(sanitize_filename::sanitize(
-                        &urlencoding::decode(last)
-                            .unwrap_or_else(|_| last.into())
-                            .to_string(),
-                    ))
-                })
-            })
-            .unwrap_or_else(|| "download".to_string());
-
-        Some(crate::models::media::MediaInfo {
-            title,
-            author: String::new(),
-            platform: "generic".to_string(),
-            duration_seconds: None,
-            thumbnail_url: m.thumbnail.clone(),
-            available_qualities: vec![crate::models::media::VideoQuality {
-                label: "original".to_string(),
-                width: 0,
-                height: 0,
-                url: url.clone(),
-                format: format.to_string(),
-            }],
-            media_type: if format == "direct_audio" {
-                crate::models::media::MediaType::Audio
+    let ext_media_info = if platform_name == "radiojavan" {
+        None
+    } else {
+        ext_meta.as_ref().and_then(|m| {
+            let mt = m.media_type.as_deref()?;
+            let ct = m.content_type.as_deref().unwrap_or("");
+            let format = if mt == "hls" || ct.contains("mpegurl") {
+                "hls"
+            } else if mt == "video" || ct.contains("video/") {
+                "direct_video"
+            } else if mt == "audio" || ct.contains("audio/") {
+                "direct_audio"
             } else {
-                crate::models::media::MediaType::Video
-            },
-            file_size_bytes: None,
+                return None;
+            };
+            let title = m
+                .title
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| sanitize_filename::sanitize(s))
+                .or_else(|| {
+                    url::Url::parse(&url).ok().and_then(|u| {
+                        let path = u.path();
+                        let last = path.rsplit('/').next()?;
+                        if last.is_empty() {
+                            return None;
+                        }
+                        Some(sanitize_filename::sanitize(
+                            &urlencoding::decode(last)
+                                .unwrap_or_else(|_| last.into())
+                                .to_string(),
+                        ))
+                    })
+                })
+                .unwrap_or_else(|| "download".to_string());
+
+            Some(crate::models::media::MediaInfo {
+                title,
+                author: String::new(),
+                platform: "generic".to_string(),
+                duration_seconds: None,
+                thumbnail_url: m.thumbnail.clone(),
+                available_qualities: vec![crate::models::media::VideoQuality {
+                    label: "original".to_string(),
+                    width: 0,
+                    height: 0,
+                    url: url.clone(),
+                    format: format.to_string(),
+                }],
+                media_type: if format == "direct_audio" {
+                    crate::models::media::MediaType::Audio
+                } else {
+                    crate::models::media::MediaType::Video
+                },
+                file_size_bytes: None,
+            })
         })
-    });
+    };
 
     let ext_title = ext_meta
         .as_ref()

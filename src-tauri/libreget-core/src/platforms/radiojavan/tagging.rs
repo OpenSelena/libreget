@@ -86,26 +86,37 @@ fn temp_sibling_path(path: &Path) -> PathBuf {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("tmp");
-    let token = &uuid::Uuid::new_v4().simple().to_string()[..8];
-    parent.join(format!(".rj_{token}.{ext}"))
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let normal = format!(".rj_{}.{ext}", &token[..8]);
+    let parent_units = parent.to_string_lossy().encode_utf16().count();
+    let normal_units = normal.encode_utf16().count();
+    if parent_units.saturating_add(1).saturating_add(normal_units) <= super::MAX_WINDOWS_PATH_CHARS
+    {
+        parent.join(normal)
+    } else {
+        parent.join(format!(".t{}.{ext}", &token[..6]))
+    }
 }
 
-/// Writes Radio Javan metadata and optional cover art to a sibling temp file,
+/// Writes Radio Javan metadata and/or optional cover art to a sibling temp file,
 /// then atomically renames it over `path` so cancellation or write errors
 /// never corrupt or partially mutate the finished audio file.
-pub(crate) fn write_tags_atomic(
+pub(crate) fn write_tags_atomic_opts(
     path: &Path,
-    meta: &RjAudioMeta,
+    meta: Option<&RjAudioMeta>,
     cover: Option<(Arc<[u8]>, MimeType)>,
     cancel: Option<&CancellationToken>,
 ) -> anyhow::Result<()> {
+    if meta.is_none() && cover.is_none() {
+        return Ok(());
+    }
     if cancel.is_some_and(CancellationToken::is_cancelled) {
         anyhow::bail!("Tagging cancelled");
     }
 
     let tmp_path = temp_sibling_path(path);
-    std::fs::copy(path, &tmp_path)?;
     let mut guard = TempFileGuard::new(tmp_path.clone());
+    std::fs::copy(path, &tmp_path)?;
 
     let mut tagged = lofty::read_from_path(&tmp_path).map_err(|e| anyhow!(e.to_string()))?;
     let tag_type = tagged.primary_tag_type();
@@ -118,43 +129,45 @@ pub(crate) fn write_tags_atomic(
 
     sanitize_invalid_lang_items(tag);
 
-    if let Some(title) = non_empty_trimmed(Some(meta.title.as_str())) {
-        tag.set_title(title.to_string());
-    }
-    if let Some(artist) = non_empty_trimmed(Some(meta.artist.as_str())) {
-        tag.set_artist(artist.to_string());
-    }
-    if let Some(album) = non_empty_trimmed(meta.album.as_deref()) {
-        tag.set_album(album.to_string());
-    }
-    if let Some(album_artist) = non_empty_trimmed(meta.album_artist.as_deref()) {
-        let _ = tag.insert_text(ItemKey::AlbumArtist, album_artist.to_string());
-    }
-    if let Some(tn) = meta.track_number {
-        tag.set_track(tn);
-    }
-    if let Some(total) = meta.track_total {
-        tag.set_track_total(total);
-    }
-    if let Some(year) = meta.year {
-        // RecordingDate maps to TDRC (ID3v2), ©day (MP4/M4A), and DATE (Vorbis/FLAC).
-        let _ = tag.insert_text(ItemKey::RecordingDate, year.to_string());
-    }
-    if let Some(comment) = non_empty_trimmed(meta.comment.as_deref()) {
-        tag.set_comment(comment.to_string());
-    }
-    if let Some(lyrics) = non_empty_trimmed(meta.lyrics.as_deref()) {
-        // Use UnsyncLyrics so ID3v2 (MP3) emits a standard USLT frame as well as MP4/Vorbis support.
-        let _ = tag.insert_text(ItemKey::UnsyncLyrics, lyrics.to_string());
-    }
-    if let Some(source) = non_empty_trimmed(meta.source_url.as_deref()) {
-        // lofty 0.25's ID3v2 conversion requires Text items for W* URL frames (WOAF),
-        // then reads WOAF back as ItemValue::Locator (via tag.get_locators).
-        if !tag.insert_text(ItemKey::AudioFileUrl, source.to_string()) {
-            let _ = tag.insert(TagItem::new(
-                ItemKey::AudioFileUrl,
-                ItemValue::Locator(source.to_string()),
-            ));
+    if let Some(meta) = meta {
+        if let Some(title) = non_empty_trimmed(Some(meta.title.as_str())) {
+            tag.set_title(title.to_string());
+        }
+        if let Some(artist) = non_empty_trimmed(Some(meta.artist.as_str())) {
+            tag.set_artist(artist.to_string());
+        }
+        if let Some(album) = non_empty_trimmed(meta.album.as_deref()) {
+            tag.set_album(album.to_string());
+        }
+        if let Some(album_artist) = non_empty_trimmed(meta.album_artist.as_deref()) {
+            let _ = tag.insert_text(ItemKey::AlbumArtist, album_artist.to_string());
+        }
+        if let Some(tn) = meta.track_number {
+            tag.set_track(tn);
+        }
+        if let Some(total) = meta.track_total {
+            tag.set_track_total(total);
+        }
+        if let Some(year) = meta.year {
+            // RecordingDate maps to TDRC (ID3v2), ©day (MP4/M4A), and DATE (Vorbis/FLAC).
+            let _ = tag.insert_text(ItemKey::RecordingDate, year.to_string());
+        }
+        if let Some(comment) = non_empty_trimmed(meta.comment.as_deref()) {
+            tag.set_comment(comment.to_string());
+        }
+        if let Some(lyrics) = non_empty_trimmed(meta.lyrics.as_deref()) {
+            // Use UnsyncLyrics so ID3v2 (MP3) emits a standard USLT frame as well as MP4/Vorbis support.
+            let _ = tag.insert_text(ItemKey::UnsyncLyrics, lyrics.to_string());
+        }
+        if let Some(source) = non_empty_trimmed(meta.source_url.as_deref()) {
+            // lofty 0.25's ID3v2 conversion requires Text items for W* URL frames (WOAF),
+            // then reads WOAF back as ItemValue::Locator (via tag.get_locators).
+            if !tag.insert_text(ItemKey::AudioFileUrl, source.to_string()) {
+                let _ = tag.insert(TagItem::new(
+                    ItemKey::AudioFileUrl,
+                    ItemValue::Locator(source.to_string()),
+                ));
+            }
         }
     }
     if let Some((data, mime)) = cover {
@@ -179,7 +192,44 @@ pub(crate) fn write_tags_atomic(
         anyhow::bail!("Tagging cancelled");
     }
 
-    std::fs::rename(&tmp_path, path)?;
-    guard.disarm();
-    Ok(())
+    let mut last_err = None;
+    for attempt in 0..3 {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            anyhow::bail!("Tagging cancelled");
+        }
+        match std::fs::rename(&tmp_path, path) {
+            Ok(()) => {
+                guard.disarm();
+                return Ok(());
+            }
+            Err(e) if attempt < 2 => {
+                tracing::warn!(
+                    "[radiojavan] rename failed while tagging '{}' (attempt {}): {}, retrying...",
+                    path.display(),
+                    attempt + 1,
+                    e
+                );
+                last_err = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(150 * (attempt as u64 + 1)));
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    Err(anyhow!(
+        "Failed to replace tagged audio file '{}': {}",
+        path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn write_tags_atomic(
+    path: &Path,
+    meta: &RjAudioMeta,
+    cover: Option<(Arc<[u8]>, MimeType)>,
+    cancel: Option<&CancellationToken>,
+) -> anyhow::Result<()> {
+    write_tags_atomic_opts(path, Some(meta), cover, cancel)
 }

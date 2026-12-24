@@ -1558,7 +1558,10 @@ async fn spawn_download_inner(
     } else {
         (raw_quality, download_mode)
     };
-    let audio_format = if download_mode.as_deref() == Some("audio") {
+    let audio_format = if download_mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("audio"))
+    {
         Some(settings.download.music_audio_format.clone())
     } else {
         None
@@ -1846,12 +1849,19 @@ async fn spawn_download_inner(
             ),
         );
     }
-    let result = libreget_core::core::log_hook::CURRENT_ARGV_OVERRIDE
+    let embed_prefs = libreget_core::platforms::radiojavan::EmbedPrefs {
+        metadata: settings.download.embed_metadata,
+        thumbnail: settings.download.embed_thumbnail,
+    };
+    let result = libreget_core::platforms::radiojavan::CURRENT_EMBED_PREFS
         .scope(
-            argv_override.clone(),
-            libreget_core::core::log_hook::CURRENT_COOKIE_SLUG.scope(
-                cookie_slug.clone(),
-                libreget_core::core::log_hook::CURRENT_DOWNLOAD_ID.scope(item_id, dl_future),
+            embed_prefs,
+            libreget_core::core::log_hook::CURRENT_ARGV_OVERRIDE.scope(
+                argv_override.clone(),
+                libreget_core::core::log_hook::CURRENT_COOKIE_SLUG.scope(
+                    cookie_slug.clone(),
+                    libreget_core::core::log_hook::CURRENT_DOWNLOAD_ID.scope(item_id, dl_future),
+                ),
             ),
         )
         .await;
@@ -1922,10 +1932,16 @@ async fn spawn_download_inner(
                 }
             }
 
+            let is_rj_audio_extract = platform_name == "radiojavan"
+                && opts
+                    .download_mode
+                    .as_deref()
+                    .is_some_and(|m| m.eq_ignore_ascii_case("audio"));
             if settings.download.embed_metadata
                 && platform_name != "magnet"
                 && (platform_name != "radiojavan"
-                    || info.media_type == crate::models::media::MediaType::Video)
+                    || (info.media_type == crate::models::media::MediaType::Video
+                        && !is_rj_audio_extract))
                 && ffmpeg::is_ffmpeg_available().await
             {
                 let metadata = MetadataEmbed {

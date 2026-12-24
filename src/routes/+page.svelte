@@ -87,6 +87,8 @@
   let playlistLoading = $state(false);
   let playlistError = $state(false);
   let playlistFetchGeneration = 0;
+  let lastLoadedPlaylistCookieSlug: string | null = null;
+  let cookieFetchGeneration = 0;
   let listChoice = $state<"video" | "list">("video");
   let videoOrList = $derived(videoOrListLink(url.trim()));
   let torrentEntries = $state<{ index: number; path: string; size_bytes: number }[]>([]);
@@ -396,12 +398,16 @@
     clipEnd = "";
     scheduleAt = "";
     scheduleStop = "";
+    cookieAccounts = [];
+    selectedCookieSlug = null;
     cookieHint = null;
+    cookieFetchGeneration++;
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = false;
     playlistError = false;
     playlistFetchGeneration++;
+    lastLoadedPlaylistCookieSlug = null;
     torrentEntries = [];
     selectedTorrentFiles = new Set();
     torrentLoading = false;
@@ -468,9 +474,10 @@
       const result = await invoke<PlatformInfo>("detect_platform", { url: value });
       if (url.trim() !== value) return;
       if (result.supported) {
-        loadCookieAccounts(value);
+        await loadCookieAccounts(value);
+        if (url.trim() !== value) return;
         if (result.content_type === "playlist" && !videoOrListLink(value)) {
-          loadPlaylistEntries(value);
+          loadPlaylistEntries(value, selectedCookieSlug);
         }
         if (isTorrentUrl(value)) {
           loadTorrentContents(value);
@@ -503,8 +510,12 @@
     }
   }
 
-  async function loadPlaylistEntries(targetUrl: string) {
+  async function loadPlaylistEntries(
+    targetUrl: string,
+    cookieSlug: string | null = selectedCookieSlug
+  ) {
     const gen = ++playlistFetchGeneration;
+    lastLoadedPlaylistCookieSlug = cookieSlug;
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = true;
@@ -512,7 +523,7 @@
     try {
       const entries = await invoke<{ index: number; title: string; url: string }[]>(
         "playlist_entries",
-        { url: targetUrl }
+        { url: targetUrl, cookieSlug }
       );
       if (gen !== playlistFetchGeneration || url.trim() !== targetUrl) return;
       playlistEntries = entries;
@@ -545,8 +556,12 @@
 
   function chooseVideoOrList(next: "video" | "list") {
     listChoice = next;
-    if (next === "list" && playlistEntries.length === 0 && !playlistLoading) {
-      loadPlaylistEntries(url.trim());
+    if (
+      next === "list" &&
+      !playlistLoading &&
+      (playlistEntries.length === 0 || selectedCookieSlug !== lastLoadedPlaylistCookieSlug)
+    ) {
+      loadPlaylistEntries(url.trim(), selectedCookieSlug);
     }
   }
 
@@ -593,11 +608,13 @@
   }
 
   async function loadCookieAccounts(targetUrl: string) {
+    const gen = ++cookieFetchGeneration;
     try {
       const result = await invoke<{ domain: string; accounts: CookieAccount[] }>(
         "cookies_accounts_for_url",
         { url: targetUrl }
       );
+      if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
       const accounts = result.accounts.slice().sort((a, b) => {
         const lhs = a.last_used_at_ms ?? a.captured_at_ms;
         const rhs = b.last_used_at_ms ?? b.captured_at_ms;
@@ -611,6 +628,7 @@
           const h = await invoke<{ items: { domain: string; slug: string; status: string }[] }>(
             "cookies_health"
           );
+          if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
           const slug = selectedCookieSlug ?? "_default";
           const item =
             h.items.find((it) => it.domain === result.domain && it.slug === slug) ??
@@ -621,6 +639,7 @@
         } catch {}
       }
     } catch {
+      if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
       cookieAccounts = [];
       selectedCookieSlug = null;
       cookieHint = null;
@@ -743,16 +762,6 @@
       return;
     }
 
-    if (wantsList(info) && playlistLoading) {
-      showToast("info", $t("librebox.playlist_loading") as string);
-      return;
-    }
-
-    if (wantsList(info) && playlistError) {
-      showToast("error", $t("librebox.playlist_empty") as string);
-      return;
-    }
-
     const isPlaylist = wantsList(info) && playlistEntries.length > 0;
     if (isPlaylist && selectedPlaylistItems.size === 0) {
       showToast("error", $t("librebox.playlist_none_selected") as string);
@@ -828,6 +837,13 @@
     libreState = { kind: "preparing", platform };
     url = "";
 
+    const selectedPlaylistUrls =
+      isPlaylist && info.platform === "radiojavan"
+        ? playlistEntries
+            .filter((e) => selectedPlaylistItems.has(e.index))
+            .map((e) => e.url)
+        : null;
+
     try {
       await invoke<DownloadStarted>("download_from_url", {
         url: currentUrl,
@@ -839,6 +855,7 @@
         cookieSlug: selectedCookieSlug,
         timeRange: buildTimeRange(),
         playlistItems: isPlaylist ? [...selectedPlaylistItems] : null,
+        playlistUrls: selectedPlaylistUrls,
         torrentFiles: isTorrent ? [...selectedTorrentFiles] : null,
         scheduledAt: toEpochMs(scheduleAt),
         stopAt: toEpochMs(scheduleStop),
@@ -1237,7 +1254,7 @@
                     <div class="playlist-status">
                       <span>{$t('librebox.playlist_empty')}</span>
                       {#if playlistError}
-                        <button type="button" class="playlist-link" onclick={() => loadPlaylistEntries(url.trim())}>{$t('librebox.retry')}</button>
+                        <button type="button" class="playlist-link" onclick={() => loadPlaylistEntries(url.trim(), selectedCookieSlug)}>{$t('librebox.retry')}</button>
                       {/if}
                     </div>
                   {:else}
@@ -1300,7 +1317,7 @@
                   <button class="download-primary-btn" onclick={handleAction}>{$t(libreState.info.platform === "udemy" ? 'librebox.go_to_udemy' : 'librebox.go_to_hotmart')}</button>
                 {/if}
               {:else}
-                {@const playlistBlocked = wantsList(libreState.info) && (playlistLoading || playlistError || (playlistEntries.length > 0 && selectedPlaylistItems.size === 0))}
+                {@const playlistBlocked = wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0}
                 {@const torrentBlocked = torrentEntries.length > 0 && selectedTorrentFiles.size === 0}
                 {#if libreState.info.platform === "bilibili"}
                   <BilibiliPreviewExtras {url} accountSlug={selectedCookieSlug && selectedCookieSlug !== "_anonymous" ? selectedCookieSlug : null} />
@@ -1316,7 +1333,19 @@
                       {/if}
                       <OutputLocationPicker bind:selectedOutputDir />
                       {#if cookieAccounts.length > 1}
-                        <CookieAccountPicker accounts={cookieAccounts} bind:selectedSlug={selectedCookieSlug} />
+                        <CookieAccountPicker
+                          accounts={cookieAccounts}
+                          bind:selectedSlug={selectedCookieSlug}
+                          onChange={(slug) => {
+                            if (
+                              libreState.kind === "detected" &&
+                              wantsList(libreState.info) &&
+                              slug !== lastLoadedPlaylistCookieSlug
+                            ) {
+                              loadPlaylistEntries(url.trim(), slug);
+                            }
+                          }}
+                        />
                       {/if}
                       <details class="options-panel">
                         <summary class="options-toggle">{$t('librebox.advanced')}</summary>

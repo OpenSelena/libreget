@@ -38,7 +38,10 @@ pub fn host_key_for_url(url: &str) -> String {
 }
 
 fn canonicalize_host(host: &str) -> String {
-    let trimmed = host.trim_start_matches("www.");
+    let trimmed = host
+        .strip_suffix('.')
+        .unwrap_or(host)
+        .trim_start_matches("www.");
     if trimmed.contains("youtube.com")
         || trimmed.contains("youtu.be")
         || trimmed.contains("googlevideo.com")
@@ -217,6 +220,19 @@ mod tests {
         );
         assert_eq!(
             host_key_for_url("https://host2.rjmedia-content.app/media/podcast/1.mp3"),
+            "radiojavan"
+        );
+        assert_eq!(
+            host_key_for_url("https://play.radiojavan.com./song/ahllam-jorm"),
+            "radiojavan"
+        );
+        assert_eq!(
+            host_key_for_url("https://www.radiojavan.com./api2/mp3?id=ahllam-jorm"),
+            "radiojavan"
+        );
+        assert_eq!(host_key_for_url("https://rj.app./m/zE1gnaal"), "radiojavan");
+        assert_ne!(
+            host_key_for_url("https://play.radiojavan.com../song/ahllam-jorm"),
             "radiojavan"
         );
         assert_ne!(host_key_for_url("https://evilrj.app/m/abc"), "radiojavan");
