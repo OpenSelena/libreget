@@ -1,6 +1,7 @@
 package com.openselena.libreget.app.ui.downloads
 
 import com.openselena.libreget.app.BuildConfig
+import java.net.URI
 import com.openselena.libreget.app.ui.parts.swapBlur
 import com.openselena.libreget.app.ui.parts.springOf
 import androidx.compose.ui.unit.IntSize
@@ -138,21 +139,61 @@ enum class FmtChoice(@StringRes val label: Int) {
 /** 下载去哪（PLAN 3.2）：发到电脑 / 在这台手机上下 */
 enum class Destination { Computer, Phone }
 
+private fun hostOf(raw: String): String? {
+  val trimmed = raw.trim()
+  if (trimmed.isEmpty()) return null
+  val withScheme = if ("://" in trimmed) {
+    val scheme = trimmed.substringBefore("://").lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    trimmed
+  } else {
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("javascript:") ||
+      lower.startsWith("data:") ||
+      lower.startsWith("file:") ||
+      lower.startsWith("mailto:")
+    ) return null
+    "https://$trimmed"
+  }
+  val uriHost = runCatching { URI(withScheme).host }.getOrNull()
+    ?.lowercase()
+    ?.removeSuffix(".")
+    ?.takeIf { it.isNotEmpty() && !it.startsWith('.') && ".." !in it }
+  if (uriHost != null) return uriHost
+  // Fall back strictly to the authority segment for partially typed URLs with unencoded spaces.
+  val authority = withScheme.substringAfter("://")
+    .substringBefore('/')
+    .substringBefore('?')
+    .substringBefore('#')
+  if ('\\' in authority) return null
+  val hostPort = authority.substringAfterLast('@')
+  if (hostPort.startsWith('[')) return null
+  val host = hostPort.substringBefore(':').lowercase().removeSuffix(".")
+  val badHostChar = host.any { ch ->
+    ch.isWhitespace() || Character.isSpaceChar(ch) || Character.isISOControl(ch)
+  }
+  return host.takeIf {
+    it.isNotEmpty() && !badHostChar && !it.startsWith('.') && ".." !in it
+  }
+}
+
 /** 链接是哪个网站（认出来的才在输入框左边画网站图标；同桌面端 lib/detect.ts 的简化版） */
 fun platOf(url: String): String? {
-  val u = url.lowercase()
+  val host = hostOf(url) ?: return null
+  val on = { domain: String -> host == domain || host.endsWith(".$domain") }
   return when {
-    "youtube.com" in u || "youtu.be" in u -> "youtube"
-    "bilibili.com" in u || "b23.tv" in u -> "bilibili"
-    "x.com/" in u || "twitter.com" in u -> "x"
-    "douyin.com" in u || "iesdouyin.com" in u -> "douyin"
-    "tiktok.com" in u -> "tiktok"
-    "instagram.com" in u -> "instagram"
-    "facebook.com" in u || "fb.watch" in u -> "facebook"
-    "twitch.tv" in u -> "twitch"
-    "reddit.com" in u || "redd.it" in u -> "reddit"
-    "nicovideo.jp" in u -> "niconico"
-    "xiaohongshu.com" in u || "xhslink.com" in u || "rednote.com" in u -> "xiaohongshu"
+    on("youtube.com") || on("youtu.be") -> "youtube"
+    on("bilibili.com") || on("b23.tv") -> "bilibili"
+    on("x.com") || on("twitter.com") -> "x"
+    on("douyin.com") || on("iesdouyin.com") -> "douyin"
+    on("tiktok.com") -> "tiktok"
+    on("instagram.com") -> "instagram"
+    on("facebook.com") || on("fb.watch") -> "facebook"
+    on("twitch.tv") -> "twitch"
+    on("reddit.com") || on("redd.it") -> "reddit"
+    on("nicovideo.jp") -> "niconico"
+    on("xiaohongshu.com") || on("xhslink.com") || on("rednote.com") -> "xiaohongshu"
+    on("radiojavan.com") || on("rj.app") -> "radiojavan"
     else -> null
   }
 }
@@ -167,6 +208,7 @@ private fun glowOf(plat: String?): Color = when (plat) {
   "twitch" -> Color(0xFF9146FF)
   "reddit" -> Color(0xFFFF4500)
   "xiaohongshu" -> Color(0xFFFF2442)
+  "radiojavan" -> Color(0xFFE6212A)
   "x" -> Color(0xFF8B8B8B)
   else -> Palette.accent
 }
