@@ -34,6 +34,21 @@ pub struct UdemyDownloader {
     max_retries: u32,
 }
 
+fn caption_lang(track: &serde_json::Value) -> String {
+    for key in ["locale_id", "language", "srclang", "label"] {
+        if let Some(raw) = track.get(key).and_then(|v| v.as_str()) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let cleaned = safe_filename(trimmed);
+                if !cleaned.is_empty() {
+                    return cleaned;
+                }
+            }
+        }
+    }
+    "unknown".to_string()
+}
+
 fn safe_filename(name: &str) -> String {
     let sanitized = sanitize_filename::sanitize(name);
     if sanitized.len() <= MAX_FILENAME_BYTES {
@@ -284,12 +299,7 @@ impl UdemyDownloader {
                     Some(u) => u,
                     None => continue,
                 };
-                let lang = track
-                    .get("language")
-                    .or_else(|| track.get("srclang"))
-                    .or_else(|| track.get("label"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown");
+                let lang = caption_lang(track);
 
                 let ext = if url.contains(".vtt") { "vtt" } else { "srt" };
                 let caption_name = format!(
@@ -785,4 +795,44 @@ async fn download_file_inner(
     tokio::fs::rename(part_path, output_path).await?;
 
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caption_lang;
+    use serde_json::json;
+
+    #[test]
+    fn caption_lang_prefers_locale_id() {
+        let track = json!({
+            "locale_id": "en_US",
+            "language": "en",
+            "srclang": "en-US",
+            "label": "English",
+            "video_label": "English [Auto]"
+        });
+        assert_eq!(caption_lang(&track), "en_US");
+    }
+
+    #[test]
+    fn caption_lang_falls_back_past_empty_fields() {
+        let track = json!({
+            "locale_id": "  ",
+            "language": "",
+            "srclang": "pt_BR",
+            "label": "Portuguese"
+        });
+        assert_eq!(caption_lang(&track), "pt_BR");
+        assert_eq!(caption_lang(&json!({ "label": "English" })), "English");
+        assert_eq!(caption_lang(&json!({})), "unknown");
+    }
+
+    #[test]
+    fn caption_lang_sanitizes_path_chars_and_separates_tracks() {
+        let a = caption_lang(&json!({ "locale_id": "en_US" }));
+        let b = caption_lang(&json!({ "locale_id": "es_ES" }));
+        assert_ne!(a, b);
+        let sanitized = caption_lang(&json!({ "locale_id": "en/US" }));
+        assert!(!sanitized.contains('/'));
+    }
 }
