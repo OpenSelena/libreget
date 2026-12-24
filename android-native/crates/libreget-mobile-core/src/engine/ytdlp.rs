@@ -33,6 +33,22 @@ pub fn info_from_json(v: &Value) -> MediaInfo {
         .map(|m| m.keys().filter(|k| *k != "live_chat").cloned().collect())
         .unwrap_or_default();
     subs.sort();
+    let is_audio_only_fmt = |f: &Value| {
+        let vnone = f.get("vcodec").and_then(Value::as_str) == Some("none");
+        let has_audio = match f.get("acodec").and_then(Value::as_str) {
+            Some("none") => false,
+            Some(a) => !a.is_empty(),
+            None => f
+                .get("ext")
+                .and_then(Value::as_str)
+                .is_some_and(|e| crate::detect::media_kind_of_ext(e) == "audio"),
+        };
+        vnone && has_audio
+    };
+    let audio_only = match v.get("formats").and_then(Value::as_array) {
+        Some(fs) if !fs.is_empty() => fs.iter().all(is_audio_only_fmt),
+        _ => is_audio_only_fmt(v),
+    };
     MediaInfo {
         title: s("title"),
         description: s("description"),
@@ -50,14 +66,16 @@ pub fn info_from_json(v: &Value) -> MediaInfo {
             .and_then(Value::as_u64),
         subtitles: subs,
         live_status: s("live_status"),
+        audio_only,
     }
 }
 
-/// 下载时要知道的视频形状：竖屏（清晰度按短边，选格式要按宽度）、单张图片（不装进 MP4）
+/// 下载时要知道的视频形状：竖屏（清晰度按短边，选格式要按宽度）、单张图片（不装进 MP4）、纯音频（不装进 MP4）
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Shape {
     pub vertical: bool,
     pub image: bool,
+    pub audio: bool,
 }
 
 impl Shape {
@@ -71,14 +89,15 @@ impl Shape {
                 .ext
                 .as_deref()
                 .is_some_and(|e| crate::detect::media_kind_of_ext(e) == "image"),
+            audio: m.audio_only,
         }
     }
 }
 
 /// 画质选项 → yt-dlp 格式选择器。清晰度按短边叫：竖屏视频的「1080p」是宽 1080，按宽度选
-pub fn format_selector(req: &AddRequest, no_watermark: bool, vertical: bool) -> String {
-    let side = if vertical { "width" } else { "height" };
-    let base = if req.audio_only {
+pub fn format_selector(req: &AddRequest, no_watermark: bool, shape: Shape) -> String {
+    let side = if shape.vertical { "width" } else { "height" };
+    let base = if req.audio_only || shape.audio {
         "ba/b".to_string()
     } else {
         match req
@@ -145,7 +164,7 @@ pub fn download_args(
         "-o".into(),
         out_template(req.section.as_ref(), None),
         "-f".into(),
-        format_selector(req, no_watermark, shape.vertical),
+        format_selector(req, no_watermark, shape),
     ];
     if let Some(sec) = req.section.filter(|_| !shape.image) {
         // 只下一段：yt-dlp 交给 ffmpeg 从网址里截（不整个下完）。精确剪切时在剪切点补关键帧（要重新编码，慢）
@@ -163,13 +182,15 @@ pub fn download_args(
         // 单张图片（picsum、Truth Social 引用帖）：照原样存，不装进 MP4（FIXES 第 8 项）
     } else if req.audio_only {
         a.push("-x".into());
-        let af = match fmt.as_str() {
-            "MP3" => Some("mp3"),
-            "AAC" | "M4A" => Some("m4a"),
-            "FLAC" => Some("flac"),
-            "WAV" => Some("wav"),
-            _ => None,
+        // Sort native container first so yt-dlp avoids lossy cross-container transcodes.
+        let (sort, af) = match fmt.as_str() {
+            "MP3" => ("aext:mp3,abr,tbr", Some("mp3")),
+            "AAC" | "M4A" => ("aext:m4a:aac,abr,tbr", Some("m4a")),
+            "FLAC" => ("aext:flac,abr,tbr", Some("flac")),
+            "WAV" => ("aext:wav,abr,tbr", Some("wav")),
+            _ => ("abr,tbr", None),
         };
+        a.extend(["-S".into(), sort.into()]);
         if let Some(af) = af {
             a.extend([
                 "--audio-format".into(),
@@ -178,6 +199,11 @@ pub fn download_args(
                 "0".into(),
             ]);
         }
+    } else if shape.audio {
+        // Audio-only items under default video format (e.g., FmtChoice.Best / MP4):
+        // pick highest-bitrate stream directly without remuxing into a video container;
+        // tie-break deterministically (m4a > aac > mp3) to match radiojavan top-level ext.
+        a.extend(["-S".into(), "abr,tbr,aext:m4a:aac:mp3".into()]);
     } else {
         match fmt.as_str() {
             // 编码未知时 vcodec:h264 分不出先后，再按容器排（Archive.org 只有 mp4 240p 和 ogv 304p，选了 ogv 转不进 MP4，FIXES 第 16 项）
@@ -265,6 +291,8 @@ pub struct ProbeReq<'a> {
     pub auth: Option<&'a Auth>,
     /// 一开始就加上的参数（YouTube 下载时 403，换一组客户端重新读：`youtube:player_client=…`）
     pub extra: Vec<String>,
+    /// Optional cached HTTP client with redirects disabled (used by short-link resolution).
+    pub no_redirect_http: Option<&'a reqwest::Client>,
 }
 
 /// 读取信息的结果。
@@ -772,6 +800,10 @@ async fn probe_url_uncached(
     };
     // 抖音的视频：yt-dlp 读不了，从看不见的网页里读（只有桌面端有，见 douyin.rs）
     if let Some(res) = crate::douyin::probe(http, &start, r.note).await {
+        return res;
+    }
+    // Radio Javan: query api2 directly, bypassing yt-dlp's broken extractor.
+    if let Some(res) = crate::radiojavan::probe(http, r.no_redirect_http, &start, r.note).await {
         return res;
     }
     let mut url = start.clone();
@@ -1874,6 +1906,7 @@ pub async fn download(
     let tmp = temp_dir(out_dir, url, snap.req.playlist_item);
     let mp4 = !snap.req.audio_only
         && !shape.image
+        && !shape.audio
         && snap
             .req
             .format
@@ -2229,6 +2262,14 @@ pub fn fmt_label(req: &AddRequest, info: &MediaInfo) -> String {
             tr!("高音质")
         );
     }
+    if info.audio_only {
+        return info
+            .ext
+            .as_deref()
+            .filter(|e| !e.is_empty())
+            .unwrap_or("MP3")
+            .to_ascii_uppercase();
+    }
     let f = req
         .format
         .clone()
@@ -2274,21 +2315,30 @@ mod tests {
     #[test]
     fn selectors() {
         let mut r = AddRequest::default();
-        assert_eq!(format_selector(&r, false, false), "bv*+ba/b");
+        assert_eq!(format_selector(&r, false, Shape::default()), "bv*+ba/b");
         r.quality = Some("1080p".into());
         assert_eq!(
-            format_selector(&r, false, false),
+            format_selector(&r, false, Shape::default()),
             "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
         );
         // 竖屏的「1080p」是宽 1080（清晰度按短边叫）
+        let vertical = Shape {
+            vertical: true,
+            ..Shape::default()
+        };
         assert_eq!(
-            format_selector(&r, false, true),
+            format_selector(&r, false, vertical),
             "bv*[width<=1080]+ba/b[width<=1080]/bv*+ba/b"
         );
+        let audio = Shape {
+            audio: true,
+            ..Shape::default()
+        };
+        assert_eq!(format_selector(&r, false, audio), "ba/b");
         r.audio_only = true;
-        assert_eq!(format_selector(&r, false, false), "ba/b");
+        assert_eq!(format_selector(&r, false, Shape::default()), "ba/b");
         assert_eq!(
-            format_selector(&r, true, false),
+            format_selector(&r, true, Shape::default()),
             "ba[format_note!*=watermark]/b[format_note!*=watermark]/ba/b"
         );
     }
@@ -2601,6 +2651,7 @@ mod tests {
             note: &note,
             auth: Some(&auth),
             extra: vec![],
+            no_redirect_http: None,
         };
         let f = probe_url(&tools, &reqwest::Client::new(), &pr)
             .await
@@ -2886,6 +2937,7 @@ mod tests {
             Shape {
                 vertical: false,
                 image: true,
+                audio: false,
             },
             true,
         );
@@ -2901,6 +2953,7 @@ mod tests {
             Shape {
                 vertical: true,
                 image: false,
+                audio: false,
             },
             true,
         );
@@ -3002,6 +3055,7 @@ mod tests {
             Shape {
                 vertical: false,
                 image: true,
+                audio: false,
             },
             true,
         );
@@ -3028,24 +3082,169 @@ mod tests {
 
     #[test]
     fn args_audio() {
-        let r = AddRequest {
-            audio_only: true,
-            format: Some("MP3".into()),
-            ..Default::default()
-        };
-        let a = download_args(
-            &r,
-            Path::new("/o"),
-            Path::new("/o/.libreget-tmp/x"),
-            None,
-            None,
-            false,
-            Shape::default(),
-            true,
-        );
-        assert!(a
-            .windows(2)
-            .any(|w| w[0] == "--audio-format" && w[1] == "mp3"));
-        assert!(a.contains(&"-x".to_string()));
+        let at = |a: &[String], k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+        let tmp = Path::new("/o/.libreget-tmp/x");
+        for (req_fmt, expected_sort, expected_af) in [
+            ("MP3", "aext:mp3,abr,tbr", Some("mp3")),
+            ("AAC", "aext:m4a:aac,abr,tbr", Some("m4a")),
+            ("M4A", "aext:m4a:aac,abr,tbr", Some("m4a")),
+            ("FLAC", "aext:flac,abr,tbr", Some("flac")),
+            ("WAV", "aext:wav,abr,tbr", Some("wav")),
+            ("OPUS", "abr,tbr", None),
+        ] {
+            let r = AddRequest {
+                audio_only: true,
+                format: Some(req_fmt.into()),
+                ..Default::default()
+            };
+            let a = download_args(
+                &r,
+                Path::new("/o"),
+                tmp,
+                None,
+                None,
+                false,
+                Shape::default(),
+                true,
+            );
+            assert_eq!(at(&a, "-f").as_deref(), Some("ba/b"), "{req_fmt}");
+            assert_eq!(at(&a, "-S").as_deref(), Some(expected_sort), "{req_fmt}");
+            assert_eq!(
+                at(&a, "--audio-format").as_deref(),
+                expected_af,
+                "{req_fmt}"
+            );
+            assert!(a.contains(&"-x".to_string()), "{req_fmt}");
+        }
+
+        // Audio-only media requested under default video formats (Best / MP4 / WebM / MKV):
+        // never remux/merge into a video container.
+        for req_fmt in ["MP4", "WebM", "MKV"] {
+            let r = AddRequest {
+                format: Some(req_fmt.into()),
+                ..Default::default()
+            };
+            let audio_shape = Shape {
+                audio: true,
+                ..Shape::default()
+            };
+            let a = download_args(
+                &r,
+                Path::new("/o"),
+                tmp,
+                None,
+                None,
+                false,
+                audio_shape,
+                true,
+            );
+            assert_eq!(at(&a, "-f").as_deref(), Some("ba/b"), "{req_fmt}");
+            assert_eq!(
+                at(&a, "-S").as_deref(),
+                Some("abr,tbr,aext:m4a:aac:mp3"),
+                "{req_fmt}"
+            );
+            assert!(
+                !a.contains(&"--merge-output-format".to_string()),
+                "{req_fmt}"
+            );
+            assert!(!a.contains(&"--remux-video".to_string()), "{req_fmt}");
+            assert!(!a.contains(&"-x".to_string()), "{req_fmt}");
+        }
+
+        // Video media still preserves quality selectors and MP4 container handling.
+        for (q, expected_f) in [
+            ("1080p", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"),
+            ("720p", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b"),
+            ("360p", "bv*[height<=360]+ba/b[height<=360]/bv*+ba/b"),
+        ] {
+            let r = AddRequest {
+                quality: Some(q.into()),
+                format: Some("MP4".into()),
+                ..Default::default()
+            };
+            let a = download_args(
+                &r,
+                Path::new("/o"),
+                tmp,
+                None,
+                None,
+                false,
+                Shape::default(),
+                true,
+            );
+            assert_eq!(at(&a, "-f").as_deref(), Some(expected_f));
+            assert_eq!(at(&a, "--remux-video").as_deref(), Some("mp4"));
+        }
+
+        // info_from_json detects audio_only properly for audio, mixed video, and storyboard/image-only JSON.
+        let audio_info = info_from_json(&serde_json::json!({
+            "ext": "mp3",
+            "formats": [
+                {"format_id": "mp3-320", "ext": "mp3", "vcodec": "none", "acodec": "mp3", "abr": 320.0, "tbr": 320.0},
+                {"format_id": "aac-256", "ext": "m4a", "vcodec": "none", "acodec": "aac", "abr": 256.0, "tbr": 256.0},
+            ]
+        }));
+        assert!(audio_info.audio_only && Shape::of(Some(&audio_info)).audio);
+        assert_eq!(fmt_label(&AddRequest::default(), &audio_info), "MP3");
+
+        let single_audio = info_from_json(&serde_json::json!({
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "aac",
+        }));
+        assert!(single_audio.audio_only);
+        assert_eq!(fmt_label(&AddRequest::default(), &single_audio), "M4A");
+
+        let video_info = info_from_json(&serde_json::json!({
+            "ext": "m4v",
+            "formats": [
+                {"format_id": "sd", "ext": "m4v", "width": 480, "height": 268},
+                {"format_id": "lq", "ext": "mp4", "height": 360},
+            ]
+        }));
+        assert!(!video_info.audio_only && !Shape::of(Some(&video_info)).audio);
+
+        let mixed_info = info_from_json(&serde_json::json!({
+            "formats": [
+                {"format_id": "137", "vcodec": "avc1", "acodec": "none"},
+                {"format_id": "140", "vcodec": "none", "acodec": "mp4a"},
+            ]
+        }));
+        assert!(!mixed_info.audio_only);
+
+        let storyboard_only = info_from_json(&serde_json::json!({
+            "formats": [
+                {"format_id": "sb0", "vcodec": "none", "acodec": "none"},
+            ]
+        }));
+        assert!(!storyboard_only.audio_only);
+
+        let storyboard_missing_acodec = info_from_json(&serde_json::json!({
+            "formats": [
+                {"format_id": "sb0", "ext": "mhtml", "vcodec": "none"},
+            ]
+        }));
+        assert!(!storyboard_missing_acodec.audio_only);
+
+        let single_mhtml_missing_acodec = info_from_json(&serde_json::json!({
+            "ext": "mhtml",
+            "vcodec": "none",
+        }));
+        assert!(!single_mhtml_missing_acodec.audio_only);
+
+        let raw_mp3_missing_acodec = info_from_json(&serde_json::json!({
+            "formats": [
+                {"format_id": "raw", "ext": "mp3", "vcodec": "none"},
+            ]
+        }));
+        assert!(raw_mp3_missing_acodec.audio_only);
+
+        let empty_acodec = info_from_json(&serde_json::json!({
+            "formats": [
+                {"format_id": "x", "ext": "mp3", "vcodec": "none", "acodec": ""},
+            ]
+        }));
+        assert!(!empty_acodec.audio_only);
     }
 }

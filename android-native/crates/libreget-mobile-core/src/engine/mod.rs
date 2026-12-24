@@ -35,12 +35,17 @@ pub struct MediaInfo {
     /// yt-dlp 的 live_status（was_live / post_live 这类直播回放，时长本来就不准，下完不拿它核对）
     #[serde(default)]
     pub live_status: Option<String>,
+    /// True when every available format is audio-only (no video stream).
+    #[serde(default)]
+    pub audio_only: bool,
 }
 
 /// 引擎运行时需要的东西。
 pub struct Ctx {
     pub tools: Toolbox,
     pub http: reqwest::Client,
+    /// Cached client with redirects disabled (shares the same proxy/TLS config as `http`).
+    pub no_redirect_http: reqwest::Client,
     pub paths: Paths,
     pub settings: Settings,
     pub h: JobHandle,

@@ -549,9 +549,16 @@ pub fn build_client(s: &Settings) -> reqwest::Client {
 }
 
 pub fn build_with(eff: &Effective) -> reqwest::Client {
+    build_with_redirect(eff, true)
+}
+
+pub fn build_with_redirect(eff: &Effective, follow_redirects: bool) -> reqwest::Client {
     let mut b = reqwest::Client::builder()
         .user_agent(UA)
         .connect_timeout(Duration::from_secs(15));
+    if !follow_redirects {
+        b = b.redirect(reqwest::redirect::Policy::none());
+    }
     if eff.unknown {
         // 读不到系统代理：交给 reqwest 自己读（macos-system-configuration / 环境变量）
     } else if !eff.active() {

@@ -39,8 +39,8 @@ pub struct Inner {
     sidecar_dir: Option<PathBuf>,
     /// 外部程序怎么找、能不能跑（桌面端 / Android / iOS，见 `tools::Runner`）。设置变了重建 Toolbox 时带上
     runner: Arc<dyn crate::tools::Runner>,
-    /// 共用的 HTTP 客户端和建它时的代理设置；代理变了就换新的（见 `Core::http`）
-    http: RwLock<(crate::net::Effective, reqwest::Client)>,
+    /// 共用的 HTTP 客户端（普通 + 不跟跳转）和建它时的代理设置；代理变了就换新的（见 `Core::http` / `Core::http_pair`）
+    http: RwLock<(crate::net::Effective, reqwest::Client, reqwest::Client)>,
     pub lib: Library,
     jobs: Mutex<BTreeMap<JobId, Job>>,
     running: Mutex<HashMap<JobId, Running>>,
@@ -141,7 +141,8 @@ impl Core {
         let presets = crate::presets::load(&o.paths.presets());
         let (tx, _) = broadcast::channel(1024);
         let eff = crate::net::effective(&settings);
-        let http = crate::net::build_with(&eff);
+        let http = crate::net::build_with_redirect(&eff, true);
+        let no_redirect_http = crate::net::build_with_redirect(&eff, false);
         let logins = login::Logins::load(&o.paths.logins());
         if o.restore {
             // 上次异常退出留下的临时 cookies 文件（正常情况下用完就删了）。只删 10 分钟以前的：
@@ -162,7 +163,7 @@ impl Core {
             tools: RwLock::new(tools),
             sidecar_dir: o.sidecar_dir,
             runner,
-            http: RwLock::new((eff, http)),
+            http: RwLock::new((eff, http, no_redirect_http)),
             lib,
             jobs: Mutex::new(BTreeMap::new()),
             running: Mutex::new(HashMap::new()),
@@ -196,16 +197,22 @@ impl Core {
     /// 共用的 HTTP 客户端（M3U8、直链、自动更新、翻译接口、oEmbed），跟着代理设置走：
     /// 设置里的代理或系统代理变了，就换一个新的客户端。
     pub fn http(&self) -> reqwest::Client {
+        self.http_pair().0
+    }
+
+    /// Returns `(follow_redirect_client, no_redirect_client)` built from the same proxy snapshot.
+    pub fn http_pair(&self) -> (reqwest::Client, reqwest::Client) {
         let eff = crate::net::effective(&self.settings());
         {
             let g = self.http.read().unwrap();
             if g.0 == eff {
-                return g.1.clone();
+                return (g.1.clone(), g.2.clone());
             }
         }
-        let c = crate::net::build_with(&eff);
-        *self.http.write().unwrap() = (eff, c.clone());
-        c
+        let follow = crate::net::build_with_redirect(&eff, true);
+        let no_redirect = crate::net::build_with_redirect(&eff, false);
+        *self.http.write().unwrap() = (eff, follow.clone(), no_redirect.clone());
+        (follow, no_redirect)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -1076,9 +1083,11 @@ impl Core {
             .get(&id)
             .map(|r| r.finish.clone())
             .unwrap_or_default();
+        let (http, no_redirect_http) = self.http_pair();
         Ctx {
             tools: self.toolbox(),
-            http: self.http(),
+            http,
+            no_redirect_http,
             paths: self.paths.clone(),
             settings: self.settings(),
             h: self.handle(id),
@@ -1258,6 +1267,7 @@ impl Core {
                         note: &note,
                         auth: Some(&ctx.auth).filter(|a| !a.is_empty()),
                         extra: vec![],
+                        no_redirect_http: Some(&ctx.no_redirect_http),
                     };
                     let mut res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                     drop(oembed_guard);
@@ -1287,6 +1297,7 @@ impl Core {
                                     note: &note,
                                     auth: Some(&ctx.auth),
                                     extra: vec![],
+                                    no_redirect_http: Some(&ctx.no_redirect_http),
                                 };
                                 res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                             }
@@ -1313,6 +1324,7 @@ impl Core {
                                 note: &note,
                                 auth: None,
                                 extra: vec![],
+                                no_redirect_http: Some(&ctx.no_redirect_http),
                             };
                             res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                         }
@@ -1320,23 +1332,7 @@ impl Core {
                     match res {
                         Ok(ytdlp::Probed::List { title, entries, .. }) => {
                             // 播放列表、多视频帖子：停下来等用户选（state=pause + phase=probe + choose）
-                            let n = entries.len();
-                            h.update(|j| {
-                                j.state = JobState::Pause;
-                                j.phase = Phase::Probe;
-                                j.boost = false;
-                                j.speed = 0.0;
-                                j.choose = true;
-                                j.media_count = Some(n.min(u32::MAX as usize) as u32);
-                                j.thumb = entries.iter().find_map(|e| e.thumb.clone());
-                                j.entries = entries;
-                                j.title =
-                                    title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
-                                        tr!("{host} 的 {n} 个视频", host = d.host, n = n)
-                                    });
-                                j.untitled = false;
-                                j.log(tr!("这里有 {n} 个视频，选好要下载的再开始", n = n));
-                            });
+                            h.update(|j| apply_choose_list(j, &d.host, title, entries));
                             return Ok(());
                         }
                         Ok(ytdlp::Probed::Video {
@@ -1383,7 +1379,12 @@ impl Core {
                                 ytdlp::strip_auth_cookies(&mut raw, &ctx.auth);
                                 ytdlp::prepare_info(&mut raw);
                                 // 单张图片（picsum、Truth Social 引用帖）：照原样存成图片（FIXES 第 8 项）
-                                let image = ytdlp::Shape::of(Some(&info)).image;
+                                let shape = ytdlp::Shape::of(Some(&info));
+                                let image = shape.image;
+                                let audio = shape.audio && !req.audio_only;
+                                if audio {
+                                    kind_hint = "audio";
+                                }
                                 if let Ok(b) = serde_json::to_vec(&raw) {
                                     let _ = tokio::fs::write(&info_json, b).await;
                                 }
@@ -1402,6 +1403,9 @@ impl Core {
                                     if image {
                                         j.fmt = tr!("{ext} 图片", ext = info.ext.clone().unwrap_or_default().to_uppercase());
                                         j.log(tr!("这是一张图片，照原样保存"));
+                                    } else if audio {
+                                        j.audio = true;
+                                        j.fmt = audio_fmt_label(&info);
                                     }
                                     if let Some(p) = &playlist {
                                         if ytdlp::bilibili_set_of(&j.url).is_some() {
@@ -1570,11 +1574,13 @@ impl Core {
         }
 
         // ---- 2. 下载 ----
-        if eng == Engine::YtDlp
-            && ytdlp::Shape::of(h.snapshot().meta.as_ref()).image
-            && !req.audio_only
-        {
-            kind_hint = "image";
+        if eng == Engine::YtDlp && !req.audio_only {
+            let shape = ytdlp::Shape::of(h.snapshot().meta.as_ref());
+            if shape.image {
+                kind_hint = "image";
+            } else if shape.audio {
+                kind_hint = "audio";
+            }
         }
         let out_dir = req
             .output_dir
@@ -1674,8 +1680,10 @@ impl Core {
                             .map(|t| t.elapsed().map(|e| e.as_secs() < 1800).unwrap_or(false))
                             .unwrap_or(false)
                     });
-                // 抖音：信息太旧（排队、暂停久了）时 yt-dlp 自己重新解析会失败，从看不见的网页重新读一次（douyin.rs）
-                if ij.is_none() && crate::douyin::handles(&job.url) {
+                // 抖音、Radio Javan：信息太旧（排队、暂停久了）时 yt-dlp 自己重新解析会失败，必须重新走原生读取（douyin.rs / radiojavan.rs）
+                if ij.is_none()
+                    && (crate::douyin::handles(&job.url) || crate::radiojavan::handles(&job.url))
+                {
                     h.update(|j| j.log(tr!("正在读取视频信息")));
                     let nh = h.clone();
                     let note = move |s: String| {
@@ -1689,15 +1697,23 @@ impl Core {
                         note: &note,
                         auth: None,
                         extra: vec![],
+                        no_redirect_http: Some(&ctx.no_redirect_http),
                     };
-                    if let ytdlp::Probed::Video { info, mut raw, .. } =
-                        ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await?
-                    {
-                        ytdlp::prepare_info(&mut raw);
-                        tokio::fs::write(&info_json, serde_json::to_vec(&raw).unwrap_or_default())
+                    match ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
+                        ytdlp::Probed::Video { info, mut raw, .. } => {
+                            ytdlp::prepare_info(&mut raw);
+                            tokio::fs::write(
+                                &info_json,
+                                serde_json::to_vec(&raw).unwrap_or_default(),
+                            )
                             .await?;
-                        h.update(|j| j.meta = Some(info));
-                        ij = Some(info_json.as_path());
+                            h.update(|j| apply_reprobed_video(j, info, req.audio_only));
+                            ij = Some(info_json.as_path());
+                        }
+                        ytdlp::Probed::List { title, entries, .. } => {
+                            h.update(|j| apply_choose_list(j, &d.host, title, entries));
+                            return Ok(());
+                        }
                     }
                 }
                 let tmp = ytdlp::temp_dir(&out_dir, &job.url, req.playlist_item);
@@ -1729,6 +1745,7 @@ impl Core {
                             note: &note,
                             auth: Some(&ctx.auth).filter(|a| !a.is_empty()),
                             extra: ytdlp::alt_clients(),
+                            no_redirect_http: Some(&ctx.no_redirect_http),
                         };
                         let ytdlp::Probed::Video {
                             info,
@@ -1795,6 +1812,12 @@ impl Core {
         };
         let _ = tokio::fs::remove_file(&info_json).await;
         let mut path = out.path.clone();
+        if eng == Engine::YtDlp
+            && !req.audio_only
+            && ytdlp::Shape::of(h.snapshot().meta.as_ref()).audio
+        {
+            h.update(|j| sync_downloaded_audio_fmt(j, &path));
+        }
 
         // ---- 2.5 只下一段：直链和 M3U8 没法只下一段，整个下完以后截出这一段（同素材库的剪辑），只留片段 ----
         if let (Some(sec), false) = (section, eng == Engine::YtDlp) {
@@ -3197,6 +3220,7 @@ pub fn site_label(url: &str, page: Option<&str>, extractor: Option<&str>) -> Str
                 }
                 "x" => "X",
                 "instagram" => "Instagram",
+                "radiojavan" => "Radio Javan",
                 _ => p,
             }
             .to_string();
@@ -3208,6 +3232,67 @@ pub fn site_label(url: &str, page: Option<&str>, extractor: Option<&str>) -> Str
         return d.host;
     }
     extractor.unwrap_or("").to_string()
+}
+
+fn audio_fmt_label(info: &crate::engine::MediaInfo) -> String {
+    info.ext
+        .as_deref()
+        .filter(|e| !e.is_empty())
+        .unwrap_or("MP3")
+        .to_ascii_uppercase()
+}
+
+fn apply_choose_list(j: &mut Job, host: &str, title: Option<String>, entries: Vec<Entry>) {
+    let n = entries.len();
+    j.state = JobState::Pause;
+    j.phase = Phase::Probe;
+    j.boost = false;
+    j.speed = 0.0;
+    j.choose = true;
+    j.media_count = Some(n.min(u32::MAX as usize) as u32);
+    j.thumb = entries.iter().find_map(|e| e.thumb.clone());
+    j.entries = entries;
+    j.title = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| tr!("{host} 的 {n} 个视频", host = host, n = n));
+    j.untitled = false;
+    j.log(tr!("这里有 {n} 个视频，选好要下载的再开始", n = n));
+}
+
+fn apply_reprobed_video(j: &mut Job, info: crate::engine::MediaInfo, audio_only_req: bool) {
+    if !audio_only_req {
+        let shape = ytdlp::Shape::of(Some(&info));
+        if shape.image {
+            j.audio = false;
+            j.fmt = tr!(
+                "{ext} 图片",
+                ext = info.ext.clone().unwrap_or_default().to_uppercase()
+            );
+        } else if shape.audio {
+            j.audio = true;
+            j.fmt = audio_fmt_label(&info);
+        } else if j.audio {
+            j.audio = false;
+            j.fmt = ytdlp::fmt_label(&j.req, &info);
+        }
+    }
+    let dur = ytdlp::dur_label(&info);
+    if !dur.is_empty() {
+        j.dur = dur;
+    }
+    if info.thumbnail.is_some() {
+        j.thumb = info.thumbnail.clone();
+    }
+    j.meta = Some(info);
+}
+
+fn sync_downloaded_audio_fmt(j: &mut Job, path: &Path) {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if !ext.is_empty() {
+            j.audio = true;
+            j.fmt = ext.to_ascii_uppercase();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4715,5 +4800,137 @@ mod tests {
             true,
             &no_media,
         ));
+    }
+
+    #[test]
+    fn radiojavan_site_label_and_audio_state_helpers() {
+        assert_eq!(
+            site_label("https://play.radiojavan.com/song/ahllam-jorm", None, None),
+            "Radio Javan"
+        );
+        assert_eq!(
+            site_label("https://rj.app/m/zE1gnaal", None, None),
+            "Radio Javan"
+        );
+
+        let mut j = Job {
+            id: 1,
+            untitled: true,
+            title: "loading".into(),
+            url: "https://play.radiojavan.com/song/ahllam-jorm".into(),
+            src: "play.radiojavan.com/song/ahllam-jorm".into(),
+            plat: Some("radiojavan".into()),
+            eng: Engine::YtDlp,
+            state: JobState::Run,
+            phase: Phase::Dl,
+            fmt: "MP4".into(),
+            dur: String::new(),
+            thumb: None,
+            audio: false,
+            size: 0.0,
+            got: 0.0,
+            speed: 1.0,
+            merge: 0.0,
+            when: None,
+            err: None,
+            fail: None,
+            path: None,
+            asset_id: None,
+            media_count: None,
+            done_at: None,
+            tmp: None,
+            log: vec![],
+            vars: vec![],
+            v_idx: 0,
+            pick_until: None,
+            choose: false,
+            entries: vec![],
+            segs: vec![],
+            tries: vec![],
+            pri: 0,
+            retry_at: None,
+            auto_retries: 0,
+            req: AddRequest::default(),
+            boost: true,
+            meta: None,
+            playlist: None,
+            probe_args: vec![],
+            live: false,
+            rec: None,
+            from: None,
+            needs_login: false,
+            probe_at: None,
+            section: None,
+        };
+
+        // Stale re-probe returning audio-only updates audio/fmt/dur/thumb/meta.
+        let mp3_info = crate::engine::MediaInfo {
+            ext: Some("mp3".into()),
+            duration: Some(232.0),
+            thumbnail: Some("https://cdn.example/c1.jpg".into()),
+            audio_only: true,
+            ..Default::default()
+        };
+        apply_reprobed_video(&mut j, mp3_info, false);
+        assert!(j.audio);
+        assert_eq!(j.fmt, "MP3");
+        assert_eq!(j.dur, "3:52");
+        assert_eq!(j.thumb.as_deref(), Some("https://cdn.example/c1.jpg"));
+        assert!(j.meta.as_ref().is_some_and(|m| m.audio_only));
+
+        // Subsequent stale re-probe switching primary format to m4a refreshes fmt.
+        let m4a_info = crate::engine::MediaInfo {
+            ext: Some("m4a".into()),
+            audio_only: true,
+            ..Default::default()
+        };
+        apply_reprobed_video(&mut j, m4a_info, false);
+        assert!(j.audio);
+        assert_eq!(j.fmt, "M4A");
+        assert_eq!(j.thumb.as_deref(), Some("https://cdn.example/c1.jpg"));
+
+        // If a job requested explicit audio_only=true, re-probe must not overwrite j.fmt or clear j.audio.
+        j.fmt = "MP3".into();
+        let vid_info = crate::engine::MediaInfo {
+            ext: Some("mp4".into()),
+            audio_only: false,
+            ..Default::default()
+        };
+        apply_reprobed_video(&mut j, vid_info.clone(), true);
+        assert!(j.audio);
+        assert_eq!(j.fmt, "MP3");
+
+        // Under video default (audio_only_req=false), flipping back to video clears j.audio and refreshes j.fmt.
+        apply_reprobed_video(&mut j, vid_info, false);
+        assert!(!j.audio);
+        assert_eq!(j.fmt, "MP4");
+
+        // Syncing downloaded audio extension keeps j.fmt truthful.
+        sync_downloaded_audio_fmt(&mut j, Path::new("/tmp/ahllam-jorm.m4a"));
+        assert!(j.audio);
+        assert_eq!(j.fmt, "M4A");
+        sync_downloaded_audio_fmt(&mut j, Path::new("/tmp/noext"));
+        assert_eq!(j.fmt, "M4A");
+
+        // Stale re-probe returning Probed::List transitions cleanly into choose state.
+        let entries = vec![Entry {
+            id: "song:1".into(),
+            title: "Track 1".into(),
+            dur: Some(180.0),
+            thumb: Some("https://cdn.example/t1.jpg".into()),
+            url: "https://play.radiojavan.com/song/track-1".into(),
+            n: 1,
+            item: None,
+        }];
+        apply_choose_list(&mut j, "play.radiojavan.com", Some("Album".into()), entries);
+        assert_eq!(j.state, JobState::Pause);
+        assert_eq!(j.phase, Phase::Probe);
+        assert!(j.choose);
+        assert!(!j.boost);
+        assert_eq!(j.speed, 0.0);
+        assert_eq!(j.media_count, Some(1));
+        assert_eq!(j.title, "Album");
+        assert!(!j.untitled);
+        assert_eq!(j.thumb.as_deref(), Some("https://cdn.example/t1.jpg"));
     }
 }

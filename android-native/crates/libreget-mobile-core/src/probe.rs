@@ -405,6 +405,7 @@ async fn ytdlp(
         note: &note,
         auth: (!auth.is_empty()).then_some(auth),
         extra: vec![],
+        no_redirect_http: None,
     };
     Ok(match probe_url(tools, http, &r).await? {
         Probed::Video { raw, playlist, .. } => {

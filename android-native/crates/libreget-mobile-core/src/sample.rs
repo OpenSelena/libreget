@@ -219,6 +219,7 @@ async fn probe_first(
         note,
         auth: None,
         extra: extra.clone(),
+        no_redirect_http: None,
     };
     Ok(match ytdlp::probe_url(tools, http, &pr).await? {
         ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, None),
@@ -250,6 +251,7 @@ async fn probe_first(
                 note,
                 auth: None,
                 extra,
+                no_redirect_http: None,
             };
             match ytdlp::probe_url(tools, http, &pr).await? {
                 ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, Some(n)),

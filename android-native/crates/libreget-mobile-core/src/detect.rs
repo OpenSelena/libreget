@@ -38,6 +38,8 @@ const PLAT: &[(&str, &str, Option<&str>)] = &[
     ("twitter.com", "X", Some("x")),
     ("instagram.com", "Instagram", Some("instagram")),
     ("vimeo.com", "Vimeo", None),
+    ("radiojavan.com", "Radio Javan", Some("radiojavan")),
+    ("rj.app", "Radio Javan", Some("radiojavan")),
 ];
 
 const VIDEO: &[&str] = &["mp4", "mov", "webm", "mkv", "m4v", "flv", "ts", "ogv"];

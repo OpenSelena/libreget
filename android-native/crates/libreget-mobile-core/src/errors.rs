@@ -393,6 +393,8 @@ pub fn site_name(url: &str) -> Option<&'static str> {
         ("9gag.com", "9GAG"),
         ("imgur.com", "Imgur"),
         ("lemon8-app.com", "Lemon8"),
+        ("radiojavan.com", "Radio Javan"),
+        ("rj.app", "Radio Javan"),
     ];
     SITES
         .iter()

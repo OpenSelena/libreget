@@ -104,12 +104,16 @@ fun siteRes(plat: String?): Int? {
     "reddit" in k || "redd.it" in k -> R.drawable.site_reddit
     "niconico" in k || "nicovideo" in k -> R.drawable.site_niconico
     "xiaohongshu" in k || "xhslink" in k || "rednote" in k -> R.drawable.site_xiaohongshu
+    "radiojavan" in k || "rj.app" in k -> R.drawable.site_radiojavan
     else -> null
   }
 }
 
 private fun isMonochromeSite(res: Int): Boolean =
-  res == R.drawable.site_tiktok || res == R.drawable.site_x || res == R.drawable.site_niconico
+  res == R.drawable.site_tiktok ||
+    res == R.drawable.site_x ||
+    res == R.drawable.site_niconico ||
+    res == R.drawable.site_radiojavan
 
 /** 站点小标：认得的网站画它的图标，不认得的画一个地球（桌面端 SiteIcon） */
 @Composable
