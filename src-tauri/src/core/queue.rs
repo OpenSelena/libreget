@@ -1932,16 +1932,21 @@ async fn spawn_download_inner(
                 }
             }
 
-            let is_rj_audio_extract = platform_name == "radiojavan"
-                && opts
-                    .download_mode
-                    .as_deref()
-                    .is_some_and(|m| m.eq_ignore_ascii_case("audio"));
+            let is_rj_natively_tagged = platform_name == "radiojavan"
+                && (info.media_type != crate::models::media::MediaType::Video
+                    || dl
+                        .file_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "mp3" | "m4a" | "flac" | "opus" | "ogg"
+                            )
+                        }));
             if settings.download.embed_metadata
                 && platform_name != "magnet"
-                && (platform_name != "radiojavan"
-                    || (info.media_type == crate::models::media::MediaType::Video
-                        && !is_rj_audio_extract))
+                && !is_rj_natively_tagged
                 && ffmpeg::is_ffmpeg_available().await
             {
                 let metadata = MetadataEmbed {

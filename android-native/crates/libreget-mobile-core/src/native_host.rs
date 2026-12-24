@@ -1787,7 +1787,7 @@ impl Host {
                         let eff = crate::net::effective(&s);
                         let http = crate::net::build_with(&eff);
                         let no_redirect_http = crate::net::try_build_with_redirect(&eff, false)
-                            .map_err(|e| format!("Failed to build no-redirect HTTP client: {e}"))?;
+                            .context("Failed to build no-redirect HTTP client")?;
                         let mut headers = headers;
                         let mut cookies = cookies;
                         cookies.extend(crate::login::take_cookie_header(&mut headers, url));

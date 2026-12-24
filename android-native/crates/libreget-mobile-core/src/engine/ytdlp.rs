@@ -243,9 +243,11 @@ pub fn download_args(
         }
     } else if shape.audio {
         // Audio-only items under default video format (e.g., FmtChoice.Best / MP4):
-        // pick highest-bitrate stream directly without remuxing into a video container;
-        // tie-break deterministically (m4a > aac > mp3) to match radiojavan top-level ext.
-        a.extend(["-S".into(), "abr,tbr,aext:m4a:aac:mp3".into()]);
+        // pick audio directly without remuxing into a video container; scope the bitrate-first
+        // tie-break (m4a > aac > mp3) to Radio Javan so generic extractors keep default ordering.
+        if shape.prefer_native_audio {
+            a.extend(["-S".into(), "abr,tbr,aext:m4a:aac:mp3".into()]);
+        }
     } else {
         match fmt.as_str() {
             // 编码未知时 vcodec:h264 分不出先后，再按容器排（Archive.org 只有 mp4 240p 和 ogv 304p，选了 ogv 转不进 MP4，FIXES 第 16 项）
@@ -3222,17 +3224,25 @@ mod tests {
                 true,
             );
             assert_eq!(at(&a, "-f").as_deref(), Some("ba/b"), "{req_fmt}");
-            assert_eq!(
-                at(&a, "-S").as_deref(),
-                Some("abr,tbr,aext:m4a:aac:mp3"),
-                "{req_fmt}"
-            );
+            assert_eq!(at(&a, "-S"), None, "{req_fmt}");
             assert!(
                 !a.contains(&"--merge-output-format".to_string()),
                 "{req_fmt}"
             );
             assert!(!a.contains(&"--remux-video".to_string()), "{req_fmt}");
             assert!(!a.contains(&"-x".to_string()), "{req_fmt}");
+
+            let rj_shape = Shape {
+                audio: true,
+                prefer_native_audio: true,
+                ..Shape::default()
+            };
+            let rj_a = download_args(&r, Path::new("/o"), tmp, None, None, false, rj_shape, true);
+            assert_eq!(
+                at(&rj_a, "-S").as_deref(),
+                Some("abr,tbr,aext:m4a:aac:mp3"),
+                "radiojavan {req_fmt}"
+            );
         }
 
         // Video media still preserves quality selectors and MP4 container handling.

@@ -767,6 +767,15 @@
       showToast("error", $t("librebox.playlist_none_selected") as string);
       return;
     }
+    // Capture selection and account before any await so an account switch mid-preflight cannot clear them.
+    const capturedCookieSlug = selectedCookieSlug;
+    const capturedPlaylistItems = isPlaylist ? [...selectedPlaylistItems] : null;
+    const capturedPlaylistUrls =
+      isPlaylist && info.platform === "radiojavan"
+        ? playlistEntries
+            .filter((e) => selectedPlaylistItems.has(e.index))
+            .map((e) => e.url)
+        : null;
 
     const isTorrent = torrentEntries.length > 0;
     if (isTorrent && selectedTorrentFiles.size === 0) {
@@ -837,13 +846,6 @@
     libreState = { kind: "preparing", platform };
     url = "";
 
-    const selectedPlaylistUrls =
-      isPlaylist && info.platform === "radiojavan"
-        ? playlistEntries
-            .filter((e) => selectedPlaylistItems.has(e.index))
-            .map((e) => e.url)
-        : null;
-
     try {
       await invoke<DownloadStarted>("download_from_url", {
         url: currentUrl,
@@ -852,10 +854,10 @@
         quality: ruleQuality,
         formatId: selectedFormatId,
         referer: referer.trim() || null,
-        cookieSlug: selectedCookieSlug,
+        cookieSlug: capturedCookieSlug,
         timeRange: buildTimeRange(),
-        playlistItems: isPlaylist ? [...selectedPlaylistItems] : null,
-        playlistUrls: selectedPlaylistUrls,
+        playlistItems: capturedPlaylistItems,
+        playlistUrls: capturedPlaylistUrls,
         torrentFiles: isTorrent ? [...selectedTorrentFiles] : null,
         scheduledAt: toEpochMs(scheduleAt),
         stopAt: toEpochMs(scheduleStop),

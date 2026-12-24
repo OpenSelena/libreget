@@ -163,6 +163,7 @@ pub(crate) fn proxy_key_from(proxy: &ProxySettings) -> Option<String> {
 pub(crate) fn build_http_client(
     proxy: &ProxySettings,
     timeout: Option<Duration>,
+    read_timeout: Option<Duration>,
     connect_timeout: Duration,
     follow_redirects: bool,
 ) -> anyhow::Result<reqwest::Client> {
@@ -171,6 +172,9 @@ pub(crate) fn build_http_client(
         .connect_timeout(connect_timeout);
     if let Some(t) = timeout {
         builder = builder.timeout(t);
+    }
+    if let Some(rt) = read_timeout {
+        builder = builder.read_timeout(rt);
     }
     if !follow_redirects {
         builder = builder.redirect(reqwest::redirect::Policy::none());
@@ -336,15 +340,23 @@ impl RjApiClient {
         let api_client = build_http_client(
             proxy_snapshot,
             Some(API_BODY_TIMEOUT),
+            None,
             Duration::from_secs(15),
             true,
         )?;
-        // Leave total timeout unset so large/slow media downloads rely on the downloader's
-        // own per-chunk / read / playlist timeouts instead of getting aborted at 120s.
-        let media_client = build_http_client(proxy_snapshot, None, Duration::from_secs(15), true)?;
+        // Leave total timeout unset so large/slow media downloads can finish, while
+        // read_timeout bounds stalled response headers and HLS playlist reads.
+        let media_client = build_http_client(
+            proxy_snapshot,
+            None,
+            Some(Duration::from_secs(45)),
+            Duration::from_secs(15),
+            true,
+        )?;
         let no_redirect_client = build_http_client(
             proxy_snapshot,
             Some(Duration::from_secs(15)),
+            None,
             Duration::from_secs(10),
             false,
         )?;

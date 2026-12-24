@@ -708,6 +708,17 @@ impl RadioJavanDownloader {
         if selected_items.is_empty() {
             return Err(anyhow!("No selected Radio Javan items matched"));
         }
+        if !selected_urls.is_empty() {
+            let matched: HashSet<&str> = selected_items
+                .iter()
+                .map(|(_, item)| item.canonical_url.as_str())
+                .collect();
+            if selected_urls.iter().any(|u| !matched.contains(u)) {
+                return Err(anyhow!(
+                    "Radio Javan playlist changed since preview; please refresh and retry"
+                ));
+            }
+        }
 
         let total = selected_items.len();
         let pad_width = if orig_len >= 100 { 3 } else { 2 };
@@ -852,6 +863,14 @@ impl RadioJavanDownloader {
                 .collect();
             if chosen.is_empty() {
                 return Err(anyhow!("No selected Radio Javan albums found"));
+            }
+            if !selected_urls.is_empty() {
+                let matched: HashSet<&str> = chosen.iter().map(|e| e.url.as_str()).collect();
+                if selected_urls.iter().any(|u| !matched.contains(u)) {
+                    return Err(anyhow!(
+                        "Radio Javan album list changed since preview; please refresh and retry"
+                    ));
+                }
             }
 
             let total = chosen.len();

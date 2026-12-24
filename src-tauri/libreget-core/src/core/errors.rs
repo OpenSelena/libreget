@@ -44,7 +44,10 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
         return ("blocked_source", "This content requires a premium account.");
     }
 
-    if lower.contains("cloudflare") {
+    if lower.contains("cloudflare challenge")
+        || lower.contains("cloudflare-protected")
+        || lower.contains("blocked by cloudflare")
+    {
         return (
             "blocked_source",
             "The source blocked this request with Cloudflare. Try again later or use a different network or proxy.",
@@ -164,6 +167,13 @@ mod tests {
         assert!(!is_terminal_category(
             classify_download_error("HTTP Error 429").0
         ));
+        assert_eq!(
+            classify_download_error(
+                "HTTP Error 429 downloading https://cdn.example.com/cloudflare.mp3"
+            )
+            .0,
+            "rate_limited"
+        );
         assert!(!is_terminal_category(
             classify_download_error("connection reset").0
         ));
