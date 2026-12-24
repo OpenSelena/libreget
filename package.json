@@ -92,7 +92,7 @@
     "svelte": "^5.60.2",
     "svelte-check": "^4.0.0",
     "typescript": "~5.9.3",
-    "vite": "^6.4.4",
+    "vite": "^6.4.6",
     "vite-plugin-top-level-await": "^1.5.0",
     "vite-plugin-wasm": "^3.4.1",
     "vitest": "^5.1.2"
