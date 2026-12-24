@@ -2687,3 +2687,1520 @@ async fn real_ffmpeg_extract_audio_and_lofty_tagging_across_formats() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn fake_png() -> Vec<u8> {
+    vec![
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00,
+    ]
+}
+
+fn list_dir_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn private_staging_sidecar_cleanup_and_max_path_headroom() {
+    let out_dir = std::env::temp_dir().join(format!("libreget_rj_stage_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let final_mp3 = out_dir.join("Artist - Track.mp3");
+    std::fs::write(&final_mp3, b"EXISTING_FINAL").unwrap();
+
+    // Non-extraction downloads also stage privately and never share paths.
+    let (stage1, guard1) = plan_download_path(&out_dir, &final_mp3, false, "mp3");
+    let (stage2, mut guard2) = plan_download_path(&out_dir, &final_mp3, false, "mp3");
+    assert_ne!(stage1, final_mp3);
+    assert_ne!(stage2, final_mp3);
+    assert_ne!(stage1, stage2);
+    assert!(stage1
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".rj_s_"));
+    assert_eq!(stage1.extension().and_then(|e| e.to_str()), Some("mp3"));
+
+    // Undisarmed drop removes staged file + .part + .part.resume.json + .part.resume.json.tmp.
+    std::fs::write(&stage1, b"STAGED").unwrap();
+    let sidecars1: Vec<PathBuf> = DOWNLOAD_SIDECAR_SUFFIXES
+        .iter()
+        .map(|s| append_os_suffix(&stage1, s))
+        .collect();
+    for sc in &sidecars1 {
+        std::fs::write(sc, b"SIDECAR").unwrap();
+    }
+    drop(guard1);
+    assert!(!stage1.exists());
+    for sc in &sidecars1 {
+        assert!(!sc.exists(), "undisarmed guard leaked {}", sc.display());
+    }
+    assert_eq!(std::fs::read(&final_mp3).unwrap(), b"EXISTING_FINAL");
+
+    // Disarmed drop (after atomic publish) still removes orphaned downloader sidecars
+    // (e.g. .part.resume.json left behind by an http_fetcher -> single-stream fallback).
+    std::fs::write(&stage2, b"PUBLISHED_CONTENT").unwrap();
+    let sidecars2: Vec<PathBuf> = DOWNLOAD_SIDECAR_SUFFIXES
+        .iter()
+        .map(|s| append_os_suffix(&stage2, s))
+        .collect();
+    for sc in &sidecars2 {
+        std::fs::write(sc, b"ORPHAN_SIDECAR").unwrap();
+    }
+    std::fs::rename(&stage2, &final_mp3).unwrap();
+    guard2.disarm();
+    drop(guard2);
+    assert_eq!(std::fs::read(&final_mp3).unwrap(), b"PUBLISHED_CONTENT");
+    for sc in &sidecars2 {
+        assert!(!sc.exists(), "disarmed guard leaked {}", sc.display());
+    }
+    assert_eq!(list_dir_names(&out_dir), vec!["Artist - Track.mp3"]);
+
+    // MAX_PATH accounting: switch to compact prefix when `.part.resume.json.tmp` would overflow 259 UTF-16 units.
+    let deep_ascii = PathBuf::from(format!("C:\\{}", "a".repeat(221)));
+    assert_eq!(utf16_len(&deep_ascii.to_string_lossy()), 224);
+    let (compact_s, _gs) = plan_download_path(&deep_ascii, &deep_ascii.join("x.mp3"), false, "mp3");
+    assert!(compact_s
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".s"));
+    let worst_sidecar_s = append_os_suffix(&compact_s, ".part.resume.json.tmp");
+    assert!(
+        utf16_len(&worst_sidecar_s.to_string_lossy()) <= MAX_WINDOWS_PATH_CHARS,
+        "len={}",
+        utf16_len(&worst_sidecar_s.to_string_lossy())
+    );
+
+    // Emoji surrogate pairs count as 2 UTF-16 units each.
+    let deep_emoji = PathBuf::from(format!("C:\\{}", "🎵".repeat(110)));
+    assert_eq!(utf16_len(&deep_emoji.to_string_lossy()), 223);
+    let (compact_v, _gv) =
+        plan_download_path(&deep_emoji, &deep_emoji.join("x.flac"), true, "flac");
+    assert!(compact_v
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(".v"));
+    let worst_sidecar_v = append_os_suffix(&compact_v, ".part.resume.json.tmp");
+    assert!(
+        utf16_len(&worst_sidecar_v.to_string_lossy()) <= MAX_WINDOWS_PATH_CHARS,
+        "len={}",
+        utf16_len(&worst_sidecar_v.to_string_lossy())
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[tokio::test]
+async fn in_flight_reservation_integrates_with_used_filenames_canonical_paths_and_limits() {
+    let dir = std::env::temp_dir().join(format!("libreget_rj_resv_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Canonical dir key matches equivalent path spellings.
+    let k1 = canonical_dir_key(&dir).await;
+    let k2 = canonical_dir_key(&dir.join(".")).await;
+    assert_eq!(k1, k2);
+    #[cfg(windows)]
+    {
+        let slashed = PathBuf::from(dir.to_string_lossy().replace('\\', "/").to_uppercase());
+        assert_eq!(k1, canonical_dir_key(&slashed).await);
+    }
+
+    // Concurrent single-item reservations disambiguate case-insensitively and release on drop.
+    let (n1, g1) = reserve_output_filename(k1.clone(), "Artist - Same", "mp3", 120, 240, None);
+    let (n2, g2) = reserve_output_filename(k2.clone(), "artist - same", "mp3", 120, 240, None);
+    assert_eq!(n1, "Artist - Same.mp3");
+    assert_eq!(n2, "artist - same (2).mp3");
+    drop(g1);
+    let (n3, g3) = reserve_output_filename(k1.clone(), "Artist - Same", "mp3", 120, 240, None);
+    assert_eq!(
+        n3, "Artist - Same.mp3",
+        "released path must be reclaimable cleanly for sequential re-downloads"
+    );
+    drop(g2);
+    drop(g3);
+
+    // Integration with collection `used_filenames`: skips BOTH active in-flight and already-used names
+    // without polluting `used_filenames` with unclaimed in-flight candidates.
+    let (active_name, active_guard) =
+        reserve_output_filename(k1.clone(), "01 - Track", "mp3", 120, 240, None);
+    assert_eq!(active_name, "01 - Track.mp3");
+    let mut used = HashSet::new();
+    used.insert("01 - track (2).mp3".to_string());
+    let (col_name, col_guard) =
+        reserve_output_filename(k1.clone(), "01 - Track", "mp3", 120, 240, Some(&mut used));
+    assert_eq!(col_name, "01 - Track (3).mp3");
+    assert!(used.contains("01 - track (3).mp3"));
+    assert!(
+        !used.contains("01 - track.mp3"),
+        "in-flight candidate owned by another job must not pollute collection used_filenames"
+    );
+    drop(col_guard);
+    drop(active_guard);
+
+    // Byte/UTF-16 budgets are respected across concurrent collision suffixes.
+    let cjk = "中".repeat(90);
+    let cjk_bytes = utf8_stem_budget("mp3", 6);
+    let (c1, cg1) = reserve_output_filename(
+        k1.clone(),
+        &cjk,
+        "mp3",
+        MAX_FILENAME_STEM_CHARS,
+        cjk_bytes,
+        None,
+    );
+    let (c2, cg2) = reserve_output_filename(
+        k1.clone(),
+        &cjk,
+        "mp3",
+        MAX_FILENAME_STEM_CHARS,
+        cjk_bytes,
+        None,
+    );
+    assert_ne!(c1, c2);
+    assert!(c1.len() <= MAX_FILENAME_BYTES);
+    assert!(c2.len() <= MAX_FILENAME_BYTES);
+    drop(cg1);
+    drop(cg2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn concurrent_colliding_downloads_isolate_staging_tagging_and_publish_both_files() {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let barrier_srv = Arc::clone(&barrier);
+    let flac = synthetic_flac();
+    let png = fake_png();
+    let jpeg = fake_jpeg();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+
+    let _srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let barrier = Arc::clone(&barrier_srv);
+            let flac = flac.clone();
+            let png = png.clone();
+            let jpeg = jpeg.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req_line = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                // Synchronize the two GET audio downloads so both jobs are strictly in-flight together.
+                if method == "GET" && (path == "/a.flac" || path == "/b.flac") {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), barrier.wait()).await;
+                }
+
+                let (status, ct, body): (&str, &str, Vec<u8>) = match path {
+                    "/a.flac" | "/b.flac" => ("200 OK", "audio/flac", flac),
+                    "/cover-a.png" => ("200 OK", "image/png", png),
+                    "/cover-b.jpg" => ("200 OK", "image/jpeg", jpeg),
+                    _ => ("404 Not Found", "text/plain", b"missing".to_vec()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                if method != "HEAD" {
+                    let _ = socket.write_all(&body).await;
+                }
+            });
+        }
+    });
+
+    let out_dir = std::env::temp_dir().join(format!("libreget_rj_conc_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    let make_item = |id: &str,
+                     display_title: &str,
+                     title: &str,
+                     lyrics: &str,
+                     media_path: &str,
+                     cover_path: &str| {
+        super::api::RjItem {
+            id: id.into(),
+            permlink: id.into(),
+            kind: RjItemKind::Song,
+            display_title: display_title.into(),
+            author: "Artist".into(),
+            duration_seconds: Some(5.0),
+            thumbnail_url: Some(format!("{base}{cover_path}")),
+            canonical_url: format!("https://play.radiojavan.com/song/{id}"),
+            streams: vec![RjMediaStream {
+                format_id: "flac".into(),
+                label: "FLAC".into(),
+                ext: "flac".into(),
+                url: format!("{base}{media_path}"),
+                width: 0,
+                height: 0,
+                tbr_kbps: None,
+                has_video: false,
+                has_audio: true,
+                is_hls: false,
+            }],
+            audio_meta: Some(RjAudioMeta {
+                title: title.into(),
+                artist: "Artist".into(),
+                album: None,
+                album_artist: None,
+                track_number: None,
+                track_total: None,
+                year: Some(2026),
+                comment: None,
+                lyrics: Some(lyrics.into()),
+                source_url: Some(format!("https://play.radiojavan.com/song/{id}")),
+                cover_url: Some(format!("{base}{cover_path}")),
+            }),
+            track_number: None,
+            needs_full_meta: false,
+        }
+    };
+
+    // Two distinct downloader instances and two spellings of the same folder (`out_dir` vs `out_dir/.`).
+    let dl1 = RadioJavanDownloader::with_api_base(base.clone());
+    let dl2 = RadioJavanDownloader::with_api_base(base.clone());
+    let mut item1 = make_item(
+        "song-a",
+        "Artist - Collide?",
+        "Track A",
+        "Lyrics A",
+        "/a.flac",
+        "/cover-a.png",
+    );
+    let mut item2 = make_item(
+        "song-b",
+        "artist - collide",
+        "Track B",
+        "Lyrics B",
+        "/b.flac",
+        "/cover-b.jpg",
+    );
+
+    let mut opts1 = sample_opts(None, None, None);
+    opts1.output_dir = out_dir.clone();
+    let mut opts2 = sample_opts(None, None, None);
+    let out_dir_alias = out_dir.join(".");
+    opts2.output_dir = out_dir_alias.clone();
+
+    let (tx1, _rx1) = mpsc::channel(16);
+    let (tx2, _rx2) = mpsc::channel(16);
+    let (res1, res2) = tokio::join!(
+        dl1.download_item(&mut item1, ItemOutput::single(&out_dir), &opts1, tx1),
+        dl2.download_item(&mut item2, ItemOutput::single(&out_dir_alias), &opts2, tx2),
+    );
+    let res1 = res1.expect("first concurrent job must succeed");
+    let res2 = res2.expect("second concurrent job must succeed");
+
+    let name1 = res1
+        .file_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_lowercase();
+    let name2 = res2
+        .file_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_lowercase();
+    assert_ne!(
+        name1, name2,
+        "concurrent colliding jobs must publish distinct files"
+    );
+    assert!(
+        (name1 == "artist - collide.flac" && name2 == "artist - collide (2).flac")
+            || (name2 == "artist - collide.flac" && name1 == "artist - collide (2).flac"),
+        "unexpected published names: {name1}, {name2}"
+    );
+
+    // Each file must preserve its own metadata and cover without cross-overwrite.
+    let read1 = lofty::read_from_path(&res1.file_path).unwrap();
+    let tag1 = read1.primary_tag().unwrap();
+    assert_eq!(tag1.title().as_deref(), Some("Track A"));
+    assert_eq!(tag1.get_string(ItemKey::UnsyncLyrics), Some("Lyrics A"));
+    assert_eq!(tag1.pictures()[0].mime_type(), Some(&MimeType::Png));
+
+    let read2 = lofty::read_from_path(&res2.file_path).unwrap();
+    let tag2 = read2.primary_tag().unwrap();
+    assert_eq!(tag2.title().as_deref(), Some("Track B"));
+    assert_eq!(tag2.get_string(ItemKey::UnsyncLyrics), Some("Lyrics B"));
+    assert_eq!(tag2.pictures()[0].mime_type(), Some(&MimeType::Jpeg));
+
+    assert_eq!(
+        list_dir_names(&out_dir).len(),
+        2,
+        "no stray temp or sidecar files may remain: {:?}",
+        list_dir_names(&out_dir)
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[tokio::test]
+async fn sequential_redownload_overwrites_cleanly_while_cancelled_or_failed_preserves_existing() {
+    let flac = synthetic_flac();
+    let (base, _, _srv) = spawn_mock_server(move |path| match path {
+        "/valid.flac" => MockResponse::bytes("200 OK", "audio/flac", flac.clone()),
+        "/raw-non-audio.flac" => MockResponse::bytes(
+            "200 OK",
+            "application/octet-stream",
+            b"NOT_FLAC_PAYLOAD".to_vec(),
+        ),
+        _ => MockResponse::text("404 Not Found", "text/plain", "missing"),
+    })
+    .await;
+
+    let slow_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_addr = slow_listener.local_addr().unwrap();
+    let _slow_srv = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = slow_listener.accept().await {
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+    let out_dir = std::env::temp_dir().join(format!("libreget_rj_seq_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    let make_song = |media_path: &str, title: &str, cover_url: Option<String>| super::api::RjItem {
+        id: "1".into(),
+        permlink: "redown".into(),
+        kind: RjItemKind::Song,
+        display_title: "Artist - ReDown".into(),
+        author: "Artist".into(),
+        duration_seconds: Some(3.0),
+        thumbnail_url: cover_url.clone(),
+        canonical_url: "https://play.radiojavan.com/song/redown".into(),
+        streams: vec![RjMediaStream {
+            format_id: "flac".into(),
+            label: "FLAC".into(),
+            ext: "flac".into(),
+            url: format!("{base}{media_path}"),
+            width: 0,
+            height: 0,
+            tbr_kbps: None,
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: title.into(),
+            artist: "Artist".into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: None,
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url,
+        }),
+        track_number: None,
+        needs_full_meta: false,
+    };
+
+    // 1. Initial download succeeds cleanly.
+    let mut opts = sample_opts(None, None, None);
+    opts.output_dir = out_dir.clone();
+    let (tx1, _rx1) = mpsc::channel(8);
+    let mut item_v1 = make_song("/valid.flac", "Version 1", None);
+    let res1 = dl
+        .download_item(&mut item_v1, ItemOutput::single(&out_dir), &opts, tx1)
+        .await
+        .unwrap();
+    assert_eq!(
+        res1.file_path.file_name().unwrap().to_string_lossy(),
+        "Artist - ReDown.flac"
+    );
+    assert_eq!(
+        lofty::read_from_path(&res1.file_path)
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .title()
+            .as_deref(),
+        Some("Version 1")
+    );
+
+    // 2. Cancelled re-download during cover fetch (after download, before publish)
+    //    must preserve the previous published file and leave zero temp files.
+    let mut cancel_opts = sample_opts(None, None, None);
+    cancel_opts.output_dir = out_dir.clone();
+    let tok = cancel_opts.cancel_token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        tok.cancel();
+    });
+    let (tx2, _rx2) = mpsc::channel(8);
+    let mut item_cancel = make_song(
+        "/valid.flac",
+        "Should Not Publish",
+        Some(format!("http://{slow_addr}/slow-cover.jpg")),
+    );
+    let err = dl
+        .download_item(
+            &mut item_cancel,
+            ItemOutput::single(&out_dir),
+            &cancel_opts,
+            tx2,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cancelled"), "got: {err}");
+    assert_eq!(list_dir_names(&out_dir), vec!["Artist - ReDown.flac"]);
+    assert_eq!(
+        lofty::read_from_path(&res1.file_path)
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .title()
+            .as_deref(),
+        Some("Version 1"),
+        "cancelled re-download must never clobber existing published file"
+    );
+
+    // 3. Non-cancel tagging failure logs warning and still publishes the uncorrupted staged bytes cleanly.
+    let (tx3, _rx3) = mpsc::channel(8);
+    let mut item_bad_tag = make_song("/raw-non-audio.flac", "Bad Tag", None);
+    let res3 = dl
+        .download_item(&mut item_bad_tag, ItemOutput::single(&out_dir), &opts, tx3)
+        .await
+        .unwrap();
+    assert_eq!(res3.file_path, res1.file_path);
+    assert_eq!(std::fs::read(&res3.file_path).unwrap(), b"NOT_FLAC_PAYLOAD");
+    assert_eq!(list_dir_names(&out_dir), vec!["Artist - ReDown.flac"]);
+
+    // 4. Subsequent clean sequential re-download overwrites the same clean filename (no `(2)` suffix).
+    let (tx4, _rx4) = mpsc::channel(8);
+    let mut item_v2 = make_song("/valid.flac", "Version 2", None);
+    let res4 = dl
+        .download_item(&mut item_v2, ItemOutput::single(&out_dir), &opts, tx4)
+        .await
+        .unwrap();
+    assert_eq!(res4.file_path, res1.file_path);
+    assert_eq!(
+        lofty::read_from_path(&res4.file_path)
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .title()
+            .as_deref(),
+        Some("Version 2")
+    );
+    assert_eq!(list_dir_names(&out_dir), vec!["Artist - ReDown.flac"]);
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[tokio::test]
+async fn concurrent_real_ffmpeg_audio_extraction_isolates_stage_tag_and_publish() {
+    if cfg!(windows) && std::env::var_os("LIBREGET_DATA_DIR").is_none() {
+        return;
+    }
+    let Some(ffmpeg_path) = crate::core::dependencies::find_tool("ffmpeg").await else {
+        return;
+    };
+
+    let dir = std::env::temp_dir().join(format!("libreget_rj_ff_conc_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_mp4 = dir.join("src.mp4");
+    let gen_status = crate::core::process::command(&ffmpeg_path)
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.25",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&src_mp4)
+        .status()
+        .await
+        .expect("ffmpeg generates synthetic mp4");
+    assert!(gen_status.success(), "synthetic mp4 generation failed");
+    let mp4_bytes = std::fs::read(&src_mp4).unwrap();
+    let _ = std::fs::remove_file(&src_mp4);
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let barrier_srv = Arc::clone(&barrier);
+    let png = fake_png();
+    let jpeg = fake_jpeg();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+
+    let _srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let barrier = Arc::clone(&barrier_srv);
+            let mp4 = mp4_bytes.clone();
+            let png = png.clone();
+            let jpeg = jpeg.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req_line = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+                if method == "GET" && (path == "/v1.mp4" || path == "/v2.mp4") {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), barrier.wait()).await;
+                }
+                let (status, ct, body): (&str, &str, Vec<u8>) = match path {
+                    "/v1.mp4" | "/v2.mp4" => ("200 OK", "video/mp4", mp4),
+                    "/c1.png" => ("200 OK", "image/png", png),
+                    "/c2.jpg" => ("200 OK", "image/jpeg", jpeg),
+                    _ => ("404 Not Found", "text/plain", b"missing".to_vec()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                if method != "HEAD" {
+                    let _ = socket.write_all(&body).await;
+                }
+            });
+        }
+    });
+
+    // Pre-existing user .mp4 must survive concurrent audio-only extraction.
+    let existing_mp4 = dir.join("Artist - Clip.mp4");
+    std::fs::write(&existing_mp4, b"KEEP_USER_VIDEO").unwrap();
+
+    let make_vid = |id: &str, title: &str, vid_path: &str, cov_path: &str| super::api::RjItem {
+        id: id.into(),
+        permlink: id.into(),
+        kind: RjItemKind::Video,
+        display_title: "Artist - Clip".into(),
+        author: "Artist".into(),
+        duration_seconds: Some(0.25),
+        thumbnail_url: Some(format!("{base}{cov_path}")),
+        canonical_url: format!("https://play.radiojavan.com/video/{id}"),
+        streams: vec![RjMediaStream {
+            format_id: "hd".into(),
+            label: "HD".into(),
+            ext: "mp4".into(),
+            url: format!("{base}{vid_path}"),
+            width: 64,
+            height: 64,
+            tbr_kbps: None,
+            has_video: true,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: title.into(),
+            artist: "Artist".into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: Some(2026),
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url: Some(format!("{base}{cov_path}")),
+        }),
+        track_number: None,
+        needs_full_meta: false,
+    };
+
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+    let mut v1 = make_vid("v1", "Clip One", "/v1.mp4", "/c1.png");
+    let mut v2 = make_vid("v2", "Clip Two", "/v2.mp4", "/c2.jpg");
+    let mut opts = sample_opts(None, None, Some("mp3"));
+    opts.output_dir = dir.clone();
+    opts.download_mode = Some("audio".into());
+
+    let (tx1, _rx1) = mpsc::channel(16);
+    let (tx2, _rx2) = mpsc::channel(16);
+    let (r1, r2) = tokio::join!(
+        dl.download_item(&mut v1, ItemOutput::single(&dir), &opts, tx1),
+        dl.download_item(&mut v2, ItemOutput::single(&dir), &opts, tx2),
+    );
+    let r1 = r1.expect("first concurrent extraction must succeed");
+    let r2 = r2.expect("second concurrent extraction must succeed");
+    assert_ne!(r1.file_path, r2.file_path);
+
+    let t1 = lofty::read_from_path(&r1.file_path).unwrap();
+    let tag1 = t1.primary_tag().unwrap();
+    assert_eq!(tag1.title().as_deref(), Some("Clip One"));
+    assert_eq!(tag1.pictures()[0].mime_type(), Some(&MimeType::Png));
+
+    let t2 = lofty::read_from_path(&r2.file_path).unwrap();
+    let tag2 = t2.primary_tag().unwrap();
+    assert_eq!(tag2.title().as_deref(), Some("Clip Two"));
+    assert_eq!(tag2.pictures()[0].mime_type(), Some(&MimeType::Jpeg));
+
+    assert_eq!(std::fs::read(&existing_mp4).unwrap(), b"KEEP_USER_VIDEO");
+    assert_eq!(
+        list_dir_names(&dir),
+        vec![
+            "Artist - Clip (2).mp3",
+            "Artist - Clip.mp3",
+            "Artist - Clip.mp4",
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[derive(Default)]
+struct TestLatch {
+    set: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl TestLatch {
+    fn signal(&self) {
+        self.set.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    async fn wait(&self, timeout: Duration) {
+        let notified = self.notify.notified();
+        if self.set.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, notified).await;
+    }
+}
+
+#[tokio::test]
+async fn concurrent_colliding_collections_file_vs_collection_and_shared_dir_batches() {
+    let flac = synthetic_flac();
+    let mp3 = synthetic_id3v23_mp3_with_null_comm_lang();
+    let p1_track1_done = Arc::new(TestLatch::default());
+    let p2_track1_started = Arc::new(TestLatch::default());
+    let p1_t1_done_srv = Arc::clone(&p1_track1_done);
+    let p2_t1_started_srv = Arc::clone(&p2_track1_started);
+
+    let file_vs_col_barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let fvc_srv = Arc::clone(&file_vs_col_barrier);
+
+    let shared_b1_t1_done = Arc::new(TestLatch::default());
+    let shared_b2_t1_started = Arc::new(TestLatch::default());
+    let sb1_srv = Arc::clone(&shared_b1_t1_done);
+    let sb2_srv = Arc::clone(&shared_b2_t1_started);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let base_srv = base.clone();
+
+    let _srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let flac = flac.clone();
+            let mp3 = mp3.clone();
+            let base = base_srv.clone();
+            let p1_t1_done = Arc::clone(&p1_t1_done_srv);
+            let p2_t1_started = Arc::clone(&p2_t1_started_srv);
+            let fvc = Arc::clone(&fvc_srv);
+            let sb1 = Arc::clone(&sb1_srv);
+            let sb2 = Arc::clone(&sb2_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req_line = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                // Coordinate timing so Playlist 1 finishes Track 1 BEFORE Playlist 2 fetches Track 1,
+                // while Playlist 1 is still actively downloading Track 2.
+                if method == "GET" && path == "/p1-t2.mp3" {
+                    p1_t1_done.signal();
+                    p2_t1_started.wait(Duration::from_secs(5)).await;
+                } else if method == "GET" && path == "/p2-t1.mp3" {
+                    p1_t1_done.wait(Duration::from_secs(5)).await;
+                    p2_t1_started.signal();
+                } else if method == "GET" && (path == "/fvc-song.flac" || path == "/fvc-pl.mp3") {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), fvc.wait()).await;
+                } else if method == "GET" && path == "/sb1-t2.flac" {
+                    sb1.signal();
+                    sb2.wait(Duration::from_secs(5)).await;
+                } else if method == "GET" && path == "/sb2-t1.flac" {
+                    sb2.signal();
+                }
+
+                let (status, ct, body): (&str, &str, Vec<u8>) = if path == "/mp3_playlist?id=pl1" {
+                    let j = serde_json::json!({
+                        "id": "pl1",
+                        "title": "Road Trip",
+                        "items": [
+                            { "id": 101, "artist": "Art1", "song": "Track", "permlink": "p1t1", "link": format!("{base}/p1-t1.mp3") },
+                            { "id": 102, "artist": "Art1", "song": "Slow", "permlink": "p1t2", "link": format!("{base}/p1-t2.mp3") }
+                        ]
+                    });
+                    ("200 OK", "application/json", j.to_string().into_bytes())
+                } else if path == "/mp3_playlist?id=pl2" {
+                    let j = serde_json::json!({
+                        "id": "pl2",
+                        "title": "Road Trip?",
+                        "items": [
+                            { "id": 201, "artist": "Art2", "song": "Track", "permlink": "p2t1", "link": format!("{base}/p2-t1.mp3") },
+                            { "id": 202, "artist": "Art2", "song": "Other", "permlink": "p2t2", "link": format!("{base}/p2-t2.mp3") }
+                        ]
+                    });
+                    ("200 OK", "application/json", j.to_string().into_bytes())
+                } else if path == "/mp3_playlist?id=fvc" {
+                    let j = serde_json::json!({
+                        "id": "fvc",
+                        "title": "Hits.flac",
+                        "items": [
+                            { "id": 301, "artist": "Art3", "song": "Inside", "permlink": "fvc1", "link": format!("{base}/fvc-pl.mp3") }
+                        ]
+                    });
+                    ("200 OK", "application/json", j.to_string().into_bytes())
+                } else if path.starts_with("/mp3?id=") {
+                    ("404 Not Found", "application/json", b"{}".to_vec())
+                } else if path.ends_with(".mp3") {
+                    ("200 OK", "audio/mpeg", mp3)
+                } else if path.ends_with(".flac") {
+                    ("200 OK", "audio/flac", flac)
+                } else {
+                    ("404 Not Found", "text/plain", b"missing".to_vec())
+                };
+
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                if method != "HEAD" {
+                    let _ = socket.write_all(&body).await;
+                }
+            });
+        }
+    });
+
+    let out_dir =
+        std::env::temp_dir().join(format!("libreget_rj_col_conc_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let dl1 = RadioJavanDownloader::with_api_base(base.clone());
+    let dl2 = RadioJavanDownloader::with_api_base(base.clone());
+
+    // 1. Concurrent colliding playlists must reserve distinct collection directories and never
+    //    overwrite each other's tracks even when Playlist 1 finishes Track 1 before Playlist 2 starts it.
+    let pl_info = |title: &str| MediaInfo {
+        title: title.into(),
+        author: "Radio Javan".into(),
+        platform: "radiojavan".into(),
+        duration_seconds: None,
+        thumbnail_url: None,
+        available_qualities: Vec::new(),
+        media_type: MediaType::Playlist,
+        file_size_bytes: None,
+    };
+    let mut opts1 = sample_opts(None, None, None);
+    opts1.output_dir = out_dir.clone();
+    opts1.page_url = Some("https://play.radiojavan.com/playlist/mp3/pl1".into());
+    let mut opts2 = sample_opts(None, None, None);
+    opts2.output_dir = out_dir.clone();
+    opts2.page_url = Some("https://play.radiojavan.com/playlist/mp3/pl2".into());
+
+    let (tx1, _rx1) = mpsc::channel(32);
+    let (tx2, _rx2) = mpsc::channel(32);
+    let info1 = pl_info("Road Trip");
+    let info2 = pl_info("Road Trip?");
+    let (res1, res2) = tokio::join!(
+        dl1.download(&info1, &opts1, tx1),
+        dl2.download(&info2, &opts2, tx2),
+    );
+    let res1 = res1.expect("first concurrent playlist must succeed");
+    let res2 = res2.expect("second concurrent playlist must succeed");
+    assert_ne!(
+        res1.file_path, res2.file_path,
+        "concurrent colliding playlists must not share the same output folder"
+    );
+    assert_eq!(
+        list_dir_names(&out_dir),
+        vec!["Road Trip", "Road Trip (2)"]
+    );
+
+    // Verify both playlists preserved their own Track 1 metadata intact.
+    let p1_t1 = res1.file_path.join("01 - Art1 - Track.mp3");
+    let p2_t1 = res2.file_path.join("01 - Art2 - Track.mp3");
+    assert!(p1_t1.exists(), "missing {}", p1_t1.display());
+    assert!(p2_t1.exists(), "missing {}", p2_t1.display());
+    assert_eq!(
+        lofty::read_from_path(&p1_t1)
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .artist()
+            .as_deref(),
+        Some("Art1")
+    );
+    assert_eq!(
+        lofty::read_from_path(&p2_t1)
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .artist()
+            .as_deref(),
+        Some("Art2")
+    );
+
+    // Sequential re-download of Playlist 1 cleanly reuses `Road Trip` (no `(3)`).
+    let (tx3, _rx3) = mpsc::channel(32);
+    let res3 = dl1.download(&info1, &opts1, tx3).await.unwrap();
+    assert_eq!(
+        res3.file_path.file_name().unwrap().to_string_lossy(),
+        "Road Trip"
+    );
+
+    // 2. Concurrent single file (`Hits.flac`) + playlist titled `Hits.flac` in the same folder
+    //    must reserve distinct entries so `create_dir_all` never breaks file publish.
+    let fvc_dir =
+        std::env::temp_dir().join(format!("libreget_rj_fvc_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&fvc_dir).unwrap();
+    let mut song_item = super::api::RjItem {
+        id: "fvc-song".into(),
+        permlink: "fvc-song".into(),
+        kind: RjItemKind::Song,
+        display_title: "Hits".into(),
+        author: "Solo".into(),
+        duration_seconds: Some(3.0),
+        thumbnail_url: None,
+        canonical_url: "https://play.radiojavan.com/song/fvc-song".into(),
+        streams: vec![RjMediaStream {
+            format_id: "flac".into(),
+            label: "FLAC".into(),
+            ext: "flac".into(),
+            url: format!("{base}/fvc-song.flac"),
+            width: 0,
+            height: 0,
+            tbr_kbps: None,
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: "Hits".into(),
+            artist: "Solo".into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: None,
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url: None,
+        }),
+        track_number: None,
+        needs_full_meta: false,
+    };
+    let mut fvc_song_opts = sample_opts(None, None, None);
+    fvc_song_opts.output_dir = fvc_dir.clone();
+    let mut fvc_pl_opts = sample_opts(None, None, None);
+    fvc_pl_opts.output_dir = fvc_dir.clone();
+    fvc_pl_opts.page_url = Some("https://play.radiojavan.com/playlist/mp3/fvc".into());
+    let fvc_pl_info = pl_info("Hits.flac");
+
+    let (ftx1, _frx1) = mpsc::channel(16);
+    let (ftx2, _frx2) = mpsc::channel(16);
+    let (song_res, pl_res) = tokio::join!(
+        dl1.download_item(
+            &mut song_item,
+            ItemOutput::single(&fvc_dir),
+            &fvc_song_opts,
+            ftx1
+        ),
+        dl2.download(&fvc_pl_info, &fvc_pl_opts, ftx2),
+    );
+    let song_res = song_res.expect("concurrent single file must succeed alongside colliding playlist");
+    let pl_res = pl_res.expect("concurrent playlist must succeed alongside colliding single file");
+    assert!(song_res.file_path.is_file());
+    assert!(pl_res.file_path.exists());
+    assert_ne!(
+        song_res.file_path.file_name().unwrap().to_string_lossy().to_lowercase(),
+        pl_res.file_path.file_name().unwrap().to_string_lossy().to_lowercase()
+    );
+
+    // 3. Direct concurrent `download_items_into_dir` into the exact same folder must keep Batch 1's
+    //    finished Track 1 reserved until Batch 1 completes so Batch 2 does not overwrite it.
+    let shared_dir =
+        std::env::temp_dir().join(format!("libreget_rj_shared_batch_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&shared_dir).unwrap();
+    let make_batch_item = |id: &str, title: &str, artist: &str, url_path: &str| super::api::RjItem {
+        id: id.into(),
+        permlink: id.into(),
+        kind: RjItemKind::Song,
+        display_title: title.into(),
+        author: artist.into(),
+        duration_seconds: Some(3.0),
+        thumbnail_url: None,
+        canonical_url: format!("https://play.radiojavan.com/song/{id}"),
+        streams: vec![RjMediaStream {
+            format_id: "flac".into(),
+            label: "FLAC".into(),
+            ext: "flac".into(),
+            url: format!("{base}{url_path}"),
+            width: 0,
+            height: 0,
+            tbr_kbps: None,
+            has_video: false,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: Some(RjAudioMeta {
+            title: title.into(),
+            artist: artist.into(),
+            album: None,
+            album_artist: None,
+            track_number: None,
+            track_total: None,
+            year: None,
+            comment: None,
+            lyrics: None,
+            source_url: None,
+            cover_url: None,
+        }),
+        track_number: None,
+        needs_full_meta: false,
+    };
+    let col1 = super::api::RjCollection {
+        title: "Shared".into(),
+        author: "A1".into(),
+        thumbnail_url: None,
+        items: vec![
+            make_batch_item("sb1-1", "Same Track", "BatchOne", "/sb1-t1.flac"),
+            make_batch_item("sb1-2", "Slow Track", "BatchOne", "/sb1-t2.flac"),
+        ],
+        album_urls: Vec::new(),
+        is_album: false,
+    };
+    let col2 = super::api::RjCollection {
+        title: "Shared".into(),
+        author: "A2".into(),
+        thumbnail_url: None,
+        items: vec![make_batch_item(
+            "sb2-1",
+            "Same Track",
+            "BatchTwo",
+            "/sb2-t1.flac",
+        )],
+        album_urls: Vec::new(),
+        is_album: false,
+    };
+    let mut cache1 = CoverCache::new();
+    let mut cache2 = CoverCache::new();
+    let empty_sel = HashSet::new();
+    let mut b_opts = sample_opts(None, None, None);
+    b_opts.output_dir = shared_dir.clone();
+    let (btx1, _) = mpsc::channel(16);
+    let (btx2, _) = mpsc::channel(16);
+    let (bres1, bres2) = tokio::join!(
+        dl1.download_items_into_dir(col1, &shared_dir, &empty_sel, &mut cache1, &b_opts, btx1),
+        async {
+            // Start Batch 2 deterministically after Batch 1 has finished Track 1 and moved to Track 2.
+            shared_b1_t1_done.wait(Duration::from_secs(5)).await;
+            dl2.download_items_into_dir(col2, &shared_dir, &empty_sel, &mut cache2, &b_opts, btx2)
+                .await
+        },
+    );
+    bres1.expect("batch 1 must succeed");
+    bres2.expect("batch 2 must succeed");
+
+    // Batch 1 wrote `01 - Same Track.flac` (BatchOne) and Batch 2 must have disambiguated to `(2)`.
+    assert_eq!(
+        list_dir_names(&shared_dir),
+        vec![
+            "01 - Same Track (2).flac",
+            "01 - Same Track.flac",
+            "02 - Slow Track.flac",
+        ]
+    );
+    assert_eq!(
+        lofty::read_from_path(shared_dir.join("01 - Same Track.flac"))
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .artist()
+            .as_deref(),
+        Some("BatchOne")
+    );
+    assert_eq!(
+        lofty::read_from_path(shared_dir.join("01 - Same Track (2).flac"))
+            .unwrap()
+            .primary_tag()
+            .unwrap()
+            .artist()
+            .as_deref(),
+        Some("BatchTwo")
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let _ = std::fs::remove_dir_all(&fvc_dir);
+    let _ = std::fs::remove_dir_all(&shared_dir);
+}
+
+#[tokio::test]
+async fn live_large_http_fetcher_segmented_fallback_and_cancel_cleanup() {
+    // Must exceed direct_downloader::CHUNK_THRESHOLD (10 MiB) so http_fetcher segmented mode runs
+    // and its 2-second resume_pump writes a real `.part.resume.json` sidecar to disk.
+    const BIG_LEN: usize = 10 * 1024 * 1024 + 65_536;
+    let payload = Arc::new(vec![0x5Au8; BIG_LEN]);
+
+    let resume_seen_fallback = Arc::new(TestLatch::default());
+    let resume_seen_cancel = Arc::new(TestLatch::default());
+    let fb_notify_srv = Arc::clone(&resume_seen_fallback);
+    let cancel_notify_srv = Arc::clone(&resume_seen_cancel);
+    let range_hits = Arc::new(AtomicUsize::new(0));
+    let range_hits_srv = Arc::clone(&range_hits);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+
+    let _srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let payload = Arc::clone(&payload);
+            let fb_notify = Arc::clone(&fb_notify_srv);
+            let cancel_notify = Arc::clone(&cancel_notify_srv);
+            let range_hits = Arc::clone(&range_hits_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+                let has_range = req
+                    .lines()
+                    .any(|l| l.to_ascii_lowercase().starts_with("range:"));
+
+                if method == "HEAD" {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: {BIG_LEN}\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    return;
+                }
+
+                if path == "/big-fallback.mp4" {
+                    if has_range {
+                        range_hits.fetch_add(1, Ordering::SeqCst);
+                        // Hold Range segments until the test observes the real `.part.resume.json`
+                        // written by http_fetcher's resume_pump, then return 500 immediately on
+                        // all subsequent retries so direct_downloader falls back to single-stream.
+                        fb_notify.wait(Duration::from_secs(6)).await;
+                        let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else {
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {BIG_LEN}\r\nConnection: close\r\n\r\n"
+                        );
+                        if socket.write_all(head.as_bytes()).await.is_ok() {
+                            let _ = socket.write_all(&payload).await;
+                        }
+                    }
+                    return;
+                }
+
+                if path == "/big-cancel.mp4" {
+                    // Hold Range segments open until the test observes `.part.resume.json` and cancels.
+                    cancel_notify.wait(Duration::from_secs(6)).await;
+                    let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nstop";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                }
+            });
+        }
+    });
+
+    let out_dir =
+        std::env::temp_dir().join(format!("libreget_rj_big_seg_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+
+    let make_big_video = |path: &str| super::api::RjItem {
+        id: "big".into(),
+        permlink: "big".into(),
+        kind: RjItemKind::Video,
+        display_title: "Artist - Big".into(),
+        author: "Artist".into(),
+        duration_seconds: Some(60.0),
+        thumbnail_url: None,
+        canonical_url: "https://play.radiojavan.com/video/big".into(),
+        streams: vec![RjMediaStream {
+            format_id: "hd".into(),
+            label: "HD".into(),
+            ext: "mp4".into(),
+            url: format!("{base}{path}"),
+            width: 1920,
+            height: 1080,
+            tbr_kbps: None,
+            has_video: true,
+            has_audio: true,
+            is_hls: false,
+        }],
+        audio_meta: None,
+        track_number: None,
+        needs_full_meta: false,
+    };
+
+    // Part A: Live >10 MiB segmented transfer -> wait until real `.part.resume.json` is written ->
+    // trigger fallback to single-stream -> verify final publish & zero orphaned sidecars.
+    let watch_dir = out_dir.clone();
+    let fb_notify = Arc::clone(&resume_seen_fallback);
+    let saw_resume_fb = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_resume_fb_task = Arc::clone(&saw_resume_fb);
+    let watcher_a = tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            if list_dir_names(&watch_dir)
+                .iter()
+                .any(|n| n.ends_with(".part.resume.json"))
+            {
+                saw_resume_fb_task.store(true, Ordering::SeqCst);
+                fb_notify.signal();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        fb_notify.signal();
+    });
+
+    let mut opts = sample_opts(None, None, None);
+    opts.output_dir = out_dir.clone();
+    // Drop receiver immediately so 10+ MiB single-stream progress sends never block on a full channel.
+    let (tx, _) = mpsc::channel(32);
+    let mut big_fb = make_big_video("/big-fallback.mp4");
+    let res = dl
+        .download_item(&mut big_fb, ItemOutput::single(&out_dir), &opts, tx)
+        .await
+        .expect("segmented fallback to single-stream must succeed");
+    let _ = watcher_a.await;
+    assert!(
+        range_hits.load(Ordering::SeqCst) > 0,
+        "test must exercise http_fetcher segmented mode"
+    );
+    assert!(
+        saw_resume_fb.load(Ordering::SeqCst),
+        "test must observe real .part.resume.json written by http_fetcher resume_pump"
+    );
+    assert_eq!(res.file_size_bytes, BIG_LEN as u64);
+    assert_eq!(
+        list_dir_names(&out_dir),
+        vec!["Artist - Big.mp4"],
+        "no .part or .part.resume.json sidecars may survive fallback publish"
+    );
+
+    // Part B: Cancel a live >10 MiB segmented re-download AFTER `.part.resume.json` is written;
+    // existing published file must be untouched and all staging/sidecar files removed.
+    std::fs::write(out_dir.join("Artist - Big.mp4"), b"EXISTING_BIG").unwrap();
+    let mut cancel_opts = sample_opts(None, None, None);
+    cancel_opts.output_dir = out_dir.clone();
+    let cancel_tok = cancel_opts.cancel_token.clone();
+    let watch_dir_b = out_dir.clone();
+    let cancel_notify = Arc::clone(&resume_seen_cancel);
+    let saw_resume_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_resume_cancel_task = Arc::clone(&saw_resume_cancel);
+    let watcher_b = tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            if list_dir_names(&watch_dir_b)
+                .iter()
+                .any(|n| n.ends_with(".part.resume.json"))
+            {
+                saw_resume_cancel_task.store(true, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                cancel_tok.cancel();
+                cancel_notify.signal();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        cancel_tok.cancel();
+        cancel_notify.signal();
+    });
+
+    let (tx2, _) = mpsc::channel(32);
+    let mut big_cancel = make_big_video("/big-cancel.mp4");
+    let err = dl
+        .download_item(
+            &mut big_cancel,
+            ItemOutput::single(&out_dir),
+            &cancel_opts,
+            tx2,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    let _ = watcher_b.await;
+    assert!(err.contains("cancelled"), "got: {err}");
+    assert!(
+        saw_resume_cancel.load(Ordering::SeqCst),
+        "test must observe real .part.resume.json before cancel"
+    );
+    assert_eq!(
+        std::fs::read(out_dir.join("Artist - Big.mp4")).unwrap(),
+        b"EXISTING_BIG"
+    );
+    assert_eq!(
+        list_dir_names(&out_dir),
+        vec!["Artist - Big.mp4"],
+        "no staged file or resume sidecars may remain after segmented cancel"
+    );
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[tokio::test]
+async fn concurrent_hls_downloads_isolate_staging_remux_and_publish() {
+    if cfg!(windows) && std::env::var_os("LIBREGET_DATA_DIR").is_none() {
+        return;
+    }
+    let Some(ffmpeg_path) = crate::core::dependencies::find_tool("ffmpeg").await else {
+        return;
+    };
+
+    let dir = std::env::temp_dir().join(format!("libreget_rj_hls_conc_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Generate two distinct synthetic MPEG-TS clips via ffmpeg so HlsDownloader::finalize_container
+    // exercises real MP4 remux onto private `.rj_s_*.mp4` staged paths.
+    let gen_ts = |name: &str, freq: &str| {
+        let p = dir.join(name);
+        let ff = ffmpeg_path.clone();
+        let freq = freq.to_string();
+        async move {
+            let st = crate::core::process::command(&ff)
+                .args([
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=64x64:d=0.25",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=frequency={freq}:duration=0.25"),
+                    "-c:v",
+                    "mpeg4",
+                    "-c:a",
+                    "aac",
+                    "-f",
+                    "mpegts",
+                    "-shortest",
+                ])
+                .arg(&p)
+                .status()
+                .await
+                .expect("ffmpeg generates synthetic ts");
+            assert!(st.success(), "synthetic ts generation failed");
+            let bytes = std::fs::read(&p).unwrap();
+            let _ = std::fs::remove_file(&p);
+            bytes
+        }
+    };
+    let ts1 = Arc::new(gen_ts("s1.ts", "440").await);
+    let ts2 = Arc::new(gen_ts("s2.ts", "880").await);
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let barrier_srv = Arc::clone(&barrier);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+
+    let _srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let ts1 = Arc::clone(&ts1);
+            let ts2 = Arc::clone(&ts2);
+            let barrier = Arc::clone(&barrier_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let path = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+
+                if path == "/seg1.ts" || path == "/seg2.ts" {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), barrier.wait()).await;
+                }
+
+                let (status, ct, body): (&str, &str, Vec<u8>) = match path.as_str() {
+                    "/a.m3u8" => (
+                        "200 OK",
+                        "application/vnd.apple.mpegurl",
+                        b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXTINF:0.25,\nseg1.ts\n#EXT-X-ENDLIST\n".to_vec(),
+                    ),
+                    "/b.m3u8" => (
+                        "200 OK",
+                        "application/vnd.apple.mpegurl",
+                        b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXTINF:0.25,\nseg2.ts\n#EXT-X-ENDLIST\n".to_vec(),
+                    ),
+                    "/seg1.ts" => ("200 OK", "video/mp2t", (*ts1).clone()),
+                    "/seg2.ts" => ("200 OK", "video/mp2t", (*ts2).clone()),
+                    _ => ("404 Not Found", "text/plain", b"missing".to_vec()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+
+    let make_hls = |id: &str, m3u8: &str| super::api::RjItem {
+        id: id.into(),
+        permlink: id.into(),
+        kind: RjItemKind::Video,
+        display_title: "Artist - Hls".into(),
+        author: "Artist".into(),
+        duration_seconds: Some(0.25),
+        thumbnail_url: None,
+        canonical_url: format!("https://play.radiojavan.com/video/{id}"),
+        streams: vec![RjMediaStream {
+            format_id: "hls".into(),
+            label: "HLS".into(),
+            ext: "mp4".into(),
+            url: format!("{base}{m3u8}"),
+            width: 64,
+            height: 64,
+            tbr_kbps: None,
+            has_video: true,
+            has_audio: true,
+            is_hls: true,
+        }],
+        audio_meta: None,
+        track_number: None,
+        needs_full_meta: false,
+    };
+
+    let dl = RadioJavanDownloader::with_api_base(base.clone());
+    let mut h1 = make_hls("hls1", "/a.m3u8");
+    let mut h2 = make_hls("hls2", "/b.m3u8");
+    let mut opts = sample_opts(None, None, None);
+    opts.output_dir = dir.clone();
+
+    let (tx1, _rx1) = mpsc::channel(16);
+    let (tx2, _rx2) = mpsc::channel(16);
+    let (r1, r2) = tokio::join!(
+        dl.download_item(&mut h1, ItemOutput::single(&dir), &opts, tx1),
+        dl.download_item(&mut h2, ItemOutput::single(&dir), &opts, tx2),
+    );
+    let r1 = r1.expect("first concurrent HLS download must succeed");
+    let r2 = r2.expect("second concurrent HLS download must succeed");
+    assert_ne!(r1.file_path, r2.file_path);
+    assert_eq!(
+        list_dir_names(&dir),
+        vec!["Artist - Hls (2).mp4", "Artist - Hls.mp4"]
+    );
+
+    // Both published files must be real MP4 containers (ftyp box at offset 4) produced by remux.
+    for p in [&r1.file_path, &r2.file_path] {
+        let head = std::fs::read(p).unwrap();
+        assert!(head.len() > 12, "empty HLS output {}", p.display());
+        assert_eq!(
+            &head[4..8],
+            b"ftyp",
+            "expected remuxed MP4 container for {}",
+            p.display()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn empty_ext_and_fallback_canonical_dir_key_handle_edge_cases() {
+    let dir = std::env::temp_dir().join(format!("libreget_rj_edge_{}", uuid::Uuid::new_v4()));
+    let (stage, _guard) = plan_download_path(&dir, &dir.join("raw"), false, "");
+    let stage_name = stage.file_name().unwrap().to_string_lossy();
+    assert!(
+        !stage_name.ends_with('.'),
+        "empty ext must not emit trailing dot: {stage_name}"
+    );
+
+    let key = canonical_dir_key(&dir).await;
+    let (reserved, _rguard) = reserve_output_filename(key.clone(), "Track", "", 120, 240, None);
+    assert!(
+        !reserved.ends_with('.'),
+        "empty ext must not emit trailing dot: {reserved}"
+    );
+
+    // Non-existent path fallback must still normalize trailing separators / `.` segments.
+    let missing_a = dir.join("missing_sub");
+    let missing_b = dir.join("missing_sub").join(".");
+    assert_eq!(
+        canonical_dir_key(&missing_a).await,
+        canonical_dir_key(&missing_b).await
+    );
+}

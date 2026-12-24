@@ -8,7 +8,7 @@ mod tests;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::anyhow;
 use async_trait::async_trait;
@@ -60,73 +60,167 @@ const MAX_FILENAME_BYTES: usize = 255;
 const MIN_STEM_BUDGET: usize = 8;
 const ENRICH_CONCURRENCY: usize = 4;
 const PARTIAL_FAILURE_TITLE_CAP: usize = 5;
+const DOWNLOAD_SIDECAR_SUFFIXES: [&str; 3] =
+    [".part", ".part.resume.json", ".part.resume.json.tmp"];
+const DOWNLOAD_SIDECAR_RESERVE: usize = ".part.resume.json.tmp".len();
+
+fn append_os_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_owned();
+    os.push(suffix);
+    PathBuf::from(os)
+}
 
 struct RemoveOnDrop {
-    path: Option<PathBuf>,
-    remove_part: bool,
+    path: PathBuf,
+    disarmed: bool,
+    remove_sidecars: bool,
 }
 
 impl RemoveOnDrop {
     fn new(path: PathBuf) -> Self {
         Self {
-            path: Some(path),
-            remove_part: false,
+            path,
+            disarmed: false,
+            remove_sidecars: false,
         }
     }
 
     fn with_part(path: PathBuf) -> Self {
         Self {
-            path: Some(path),
-            remove_part: true,
+            path,
+            disarmed: false,
+            remove_sidecars: true,
         }
     }
 
     fn disarm(&mut self) {
-        self.path = None;
+        self.disarmed = true;
     }
 }
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
-        if let Some(p) = self.path.take() {
-            if self.remove_part {
-                let mut part = p.as_os_str().to_owned();
-                part.push(".part");
-                let _ = std::fs::remove_file(PathBuf::from(part));
+        if self.remove_sidecars {
+            // Always clean up per-job downloader sidecars (even after disarming the main
+            // staged path on publish) so files orphaned by segmented->single fallbacks never leak.
+            for suffix in DOWNLOAD_SIDECAR_SUFFIXES {
+                let _ = std::fs::remove_file(append_os_suffix(&self.path, suffix));
             }
-            let _ = std::fs::remove_file(p);
+        }
+        if !self.disarmed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+type DirKey = String;
+#[cfg(not(any(windows, target_os = "macos")))]
+type DirKey = std::ffi::OsString;
+
+fn normalize_path_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        if !matches!(comp, std::path::Component::CurDir) {
+            out.push(comp.as_os_str());
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
+
+async fn canonical_dir_key(dir: &Path) -> DirKey {
+    let resolved = tokio::fs::canonicalize(dir)
+        .await
+        .unwrap_or_else(|_| normalize_path_lexical(dir));
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let mut s = resolved.to_string_lossy().to_lowercase();
+        #[cfg(windows)]
+        {
+            s = s.replace('/', "\\");
+            while s.len() > 3 && s.ends_with('\\') && !s.ends_with(":\\") {
+                s.pop();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            while s.len() > 1 && s.ends_with('/') {
+                s.pop();
+            }
+        }
+        s
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        resolved.into_os_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct InFlightPathKey {
+    dir: DirKey,
+    filename_lower: String,
+}
+
+fn in_flight_paths() -> &'static Mutex<HashSet<InFlightPathKey>> {
+    static SET: OnceLock<Mutex<HashSet<InFlightPathKey>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct InFlightPathGuard {
+    key: Option<InFlightPathKey>,
+}
+
+impl Drop for InFlightPathGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let mut active = in_flight_paths().lock().unwrap_or_else(|e| e.into_inner());
+            active.remove(&key);
         }
     }
 }
 
 fn short_temp_path(parent: &Path, normal_prefix: &str, compact_prefix: &str, ext: &str) -> PathBuf {
     let hex = uuid::Uuid::new_v4().simple().to_string();
-    let normal = format!("{normal_prefix}{}.{ext}", &hex[..8]);
-    // Reserve 5 chars for `.part` suffixes written by downloaders.
+    let ext = ext.trim().trim_start_matches('.');
+    let format_tmp = |prefix: &str, tok: &str| {
+        if ext.is_empty() {
+            format!("{prefix}{tok}")
+        } else {
+            format!("{prefix}{tok}.{ext}")
+        }
+    };
+    let normal = format_tmp(normal_prefix, &hex[..8]);
+    // Reserve room for `.part.resume.json.tmp` sidecars written by direct/segmented downloaders.
     if utf16_len(&parent.to_string_lossy())
         .saturating_add(1)
         .saturating_add(utf16_len(&normal))
-        .saturating_add(5)
+        .saturating_add(DOWNLOAD_SIDECAR_RESERVE)
         <= MAX_WINDOWS_PATH_CHARS
     {
         parent.join(normal)
     } else {
-        parent.join(format!("{compact_prefix}{}.{ext}", &hex[..6]))
+        parent.join(format_tmp(compact_prefix, &hex[..6]))
     }
 }
 
 fn plan_download_path(
     out_dir: &Path,
-    final_path: &Path,
+    _final_path: &Path,
     extract_audio: bool,
     stream_ext: &str,
-) -> (PathBuf, Option<RemoveOnDrop>) {
-    if extract_audio {
-        let vp = short_temp_path(out_dir, ".rj_v_", ".v", stream_ext);
-        (vp.clone(), Some(RemoveOnDrop::with_part(vp)))
+) -> (PathBuf, RemoveOnDrop) {
+    let (normal_prefix, compact_prefix) = if extract_audio {
+        (".rj_v_", ".v")
     } else {
-        (final_path.to_path_buf(), None)
-    }
+        (".rj_s_", ".s")
+    };
+    let stage_path = short_temp_path(out_dir, normal_prefix, compact_prefix, stream_ext);
+    (stage_path.clone(), RemoveOnDrop::with_part(stage_path))
 }
 
 fn target_audio_ext(audio_format: Option<&str>) -> anyhow::Result<&'static str> {
@@ -178,12 +272,50 @@ async fn run_ffmpeg_audio_extract(
     }
 }
 
-async fn extract_audio_from_video(
+async fn publish_staged_file(
+    staged_path: &Path,
+    final_path: &Path,
+    cancel: &tokio_util::sync::CancellationToken,
+    kind_label: &str,
+) -> anyhow::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..3 {
+        if cancel.is_cancelled() {
+            anyhow::bail!("Download cancelled");
+        }
+        match tokio::fs::rename(staged_path, final_path).await {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt < 2 => {
+                tracing::warn!(
+                    "[radiojavan] rename failed while finalizing {kind_label} '{}' (attempt {}): {}, retrying...",
+                    final_path.display(),
+                    attempt + 1,
+                    e
+                );
+                last_err = Some(e);
+                tokio::select! {
+                    _ = cancel.cancelled() => anyhow::bail!("Download cancelled"),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(150 * (attempt as u64 + 1))) => {}
+                }
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    Err(anyhow!(
+        "Failed to finalize {kind_label} '{}': {}",
+        final_path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+async fn extract_audio_to_staged_file(
     video_path: &Path,
-    audio_path: &Path,
+    out_dir: &Path,
     audio_ext: &str,
     cancel: &tokio_util::sync::CancellationToken,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<(PathBuf, RemoveOnDrop, u64)> {
     if cancel.is_cancelled() {
         anyhow::bail!("Download cancelled");
     }
@@ -191,12 +323,8 @@ async fn extract_audio_from_video(
         .await
         .ok_or_else(|| anyhow!("FFmpeg is required to extract audio from a Radio Javan video"))?;
 
-    let parent = audio_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let tmp_audio = short_temp_path(parent, ".rj_a_", ".a", audio_ext);
-    let mut tmp_guard = RemoveOnDrop::new(tmp_audio.clone());
+    let tmp_audio = short_temp_path(out_dir, ".rj_a_", ".a", audio_ext);
+    let tmp_guard = RemoveOnDrop::new(tmp_audio.clone());
 
     let primary_args: &[&str] = match audio_ext {
         "mp3" => &["-c:a", "libmp3lame", "-q:a", "0"],
@@ -240,42 +368,23 @@ async fn extract_audio_from_video(
     if size == 0 {
         anyhow::bail!("Conversion failed during audio extraction: output file is empty");
     }
-    let mut last_err = None;
-    let mut renamed = false;
-    for attempt in 0..3 {
-        if cancel.is_cancelled() {
-            anyhow::bail!("Download cancelled");
-        }
-        match tokio::fs::rename(&tmp_audio, audio_path).await {
-            Ok(()) => {
-                renamed = true;
-                break;
-            }
-            Err(e) if attempt < 2 => {
-                tracing::warn!(
-                    "[radiojavan] rename failed after audio extraction '{}' (attempt {}): {}, retrying...",
-                    audio_path.display(),
-                    attempt + 1,
-                    e
-                );
-                last_err = Some(e);
-                tokio::select! {
-                    _ = cancel.cancelled() => anyhow::bail!("Download cancelled"),
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(150 * (attempt as u64 + 1))) => {}
-                }
-            }
-            Err(e) => {
-                last_err = Some(e);
-            }
-        }
-    }
-    if !renamed {
-        return Err(anyhow!(
-            "Failed to finalize extracted audio '{}': {}",
-            audio_path.display(),
-            last_err.map(|e| e.to_string()).unwrap_or_default()
-        ));
-    }
+    Ok((tmp_audio, tmp_guard, size))
+}
+
+#[cfg(test)]
+async fn extract_audio_from_video(
+    video_path: &Path,
+    audio_path: &Path,
+    audio_ext: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> anyhow::Result<u64> {
+    let parent = audio_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let (tmp_audio, mut tmp_guard, size) =
+        extract_audio_to_staged_file(video_path, parent, audio_ext, cancel).await?;
+    publish_staged_file(&tmp_audio, audio_path, cancel, "extracted audio").await?;
     tmp_guard.disarm();
     Ok(size)
 }
@@ -381,6 +490,7 @@ struct ItemOutput<'a> {
     dir: &'a Path,
     filename_prefix: Option<&'a str>,
     used_filenames: Option<&'a mut HashSet<String>>,
+    batch_reservations: Option<&'a mut Vec<InFlightPathGuard>>,
     cover_cache: Option<&'a mut CoverCache>,
 }
 
@@ -390,9 +500,17 @@ impl<'a> ItemOutput<'a> {
             dir,
             filename_prefix: None,
             used_filenames: None,
+            batch_reservations: None,
             cover_cache: None,
         }
     }
+}
+
+struct SubdirBatch<'a> {
+    parent_dir: &'a Path,
+    used_dirs: &'a mut HashSet<String>,
+    reservations: &'a mut Vec<InFlightPathGuard>,
+    cover_cache: &'a mut CoverCache,
 }
 
 impl RadioJavanDownloader {
@@ -495,10 +613,12 @@ impl RadioJavanDownloader {
         opts: &DownloadOptions,
         progress: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<DownloadResult> {
+        if opts.cancel_token.is_cancelled() {
+            anyhow::bail!("Download cancelled");
+        }
+
         let stream = select_stream(&item.streams, opts)
             .ok_or_else(|| anyhow!("No downloadable stream found for '{}'", item.display_title))?;
-
-        tokio::fs::create_dir_all(out.dir).await?;
 
         let extract_audio = item.kind == RjItemKind::Video
             && opts
@@ -510,29 +630,29 @@ impl RadioJavanDownloader {
         } else {
             None
         };
-        let budget_ext = match audio_ext {
-            Some(ae) if ae.len() > stream.ext.len() => ae,
-            _ => stream.ext.as_str(),
-        };
+
+        tokio::fs::create_dir_all(out.dir).await?;
 
         let stem_base = match out.filename_prefix {
             Some(prefix) => format!("{prefix} - {}", item.display_title),
             None => item.display_title.clone(),
         };
-        // Reserve room for collision suffix " (99)" / ".part" (5 bytes) so filenames stay within
-        // both Windows MAX_PATH (UTF-16 units) and POSIX NAME_MAX (255 UTF-8 bytes).
-        let budget_units = stem_budget_for_path(out.dir, budget_ext, 6);
-        let budget_bytes = utf8_stem_budget(budget_ext, 6);
-        let stem = sanitize_stem_with_limits(&stem_base, budget_units, budget_bytes);
         let final_ext = audio_ext.unwrap_or(stream.ext.as_str());
-        let final_filename = match out.used_filenames {
-            Some(used) => {
-                unique_filename_with_bytes(&stem, final_ext, budget_units, budget_bytes, used)
-            }
-            None => format!("{stem}.{final_ext}"),
-        };
+        // Reserve room for collision suffix " (99)" / " (999)" (6 bytes) so filenames stay within
+        // both Windows MAX_PATH (UTF-16 units) and POSIX NAME_MAX (255 UTF-8 bytes).
+        let budget_units = stem_budget_for_path(out.dir, final_ext, 6);
+        let budget_bytes = utf8_stem_budget(final_ext, 6);
+        let dir_key = canonical_dir_key(out.dir).await;
+        let (final_filename, path_reservation) = reserve_output_filename(
+            dir_key,
+            &stem_base,
+            final_ext,
+            budget_units,
+            budget_bytes,
+            out.used_filenames,
+        );
         let final_path = out.dir.join(final_filename);
-        let (download_path, mut temp_video_guard) =
+        let (download_path, download_stage_guard) =
             plan_download_path(out.dir, &final_path, extract_audio, &stream.ext);
 
         let _ = progress.send(ProgressUpdate::percent(0.0)).await;
@@ -584,16 +704,23 @@ impl RadioJavanDownloader {
             }
         };
 
-        if let Some(ae) = audio_ext {
+        if opts.cancel_token.is_cancelled() {
+            anyhow::bail!("Download cancelled");
+        }
+
+        let (staged_output, mut output_stage_guard) = if let Some(ae) = audio_ext {
             let _ = progress
                 .send(ProgressUpdate::phase("converting", 95.0))
                 .await;
-            downloaded_bytes =
-                extract_audio_from_video(&download_path, &final_path, ae, &opts.cancel_token)
+            let (audio_stage_path, audio_stage_guard, extracted_bytes) =
+                extract_audio_to_staged_file(&download_path, out.dir, ae, &opts.cancel_token)
                     .await?;
-            drop(temp_video_guard.take());
-        }
-        let output_path = final_path;
+            drop(download_stage_guard);
+            downloaded_bytes = extracted_bytes;
+            (audio_stage_path, audio_stage_guard)
+        } else {
+            (download_path, download_stage_guard)
+        };
 
         let embed_prefs = current_embed_prefs();
         if (embed_prefs.metadata || embed_prefs.thumbnail)
@@ -637,7 +764,7 @@ impl RadioJavanDownloader {
             };
             let write_meta = embed_prefs.metadata;
             if write_meta || cover.is_some() {
-                let tag_path = output_path.clone();
+                let tag_path = staged_output.clone();
                 let cancel = opts.cancel_token.clone();
                 let tag_res = tokio::task::spawn_blocking(move || {
                     tagging::write_tags_atomic_opts(
@@ -653,21 +780,21 @@ impl RadioJavanDownloader {
                 }
                 match tag_res {
                     Ok(Ok(())) => {
-                        if let Ok(m) = tokio::fs::metadata(&output_path).await {
+                        if let Ok(m) = tokio::fs::metadata(&staged_output).await {
                             downloaded_bytes = m.len();
                         }
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(
                             "[radiojavan] audio tagging failed for '{}': {}",
-                            output_path.display(),
+                            final_path.display(),
                             e
                         );
                     }
                     Err(e) => {
                         tracing::warn!(
                             "[radiojavan] audio tagging task failed for '{}': {}",
-                            output_path.display(),
+                            final_path.display(),
                             e
                         );
                     }
@@ -675,10 +802,25 @@ impl RadioJavanDownloader {
             }
         }
 
+        publish_staged_file(
+            &staged_output,
+            &final_path,
+            &opts.cancel_token,
+            "media file",
+        )
+        .await?;
+        output_stage_guard.disarm();
+        drop(output_stage_guard);
+        if let Some(held) = out.batch_reservations {
+            held.push(path_reservation);
+        } else {
+            drop(path_reservation);
+        }
+
         let _ = progress.send(ProgressUpdate::percent(100.0)).await;
 
         Ok(DownloadResult {
-            file_path: output_path,
+            file_path: final_path,
             file_size_bytes: downloaded_bytes,
             duration_seconds: item.duration_seconds.unwrap_or(0.0),
             torrent_id: None,
@@ -724,6 +866,7 @@ impl RadioJavanDownloader {
         let pad_width = if orig_len >= 100 { 3 } else { 2 };
         let mut stats = BatchStats::new(total, collection_dir);
         let mut used_filenames = HashSet::new();
+        let mut batch_reservations = Vec::new();
         let mut completed_pos = 0usize;
 
         while !selected_items.is_empty() {
@@ -785,6 +928,7 @@ impl RadioJavanDownloader {
                             dir: collection_dir,
                             filename_prefix: Some(&prefix),
                             used_filenames: Some(&mut used_filenames),
+                            batch_reservations: Some(&mut batch_reservations),
                             cover_cache: Some(cover_cache),
                         },
                         opts,
@@ -815,20 +959,36 @@ impl RadioJavanDownloader {
     async fn download_album_subdir(
         &self,
         album_target: &RjTarget,
-        parent_dir: &Path,
-        used_dirs: &mut HashSet<String>,
-        cover_cache: &mut CoverCache,
+        batch: SubdirBatch<'_>,
         opts: &DownloadOptions,
         sub_tx: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<DownloadResult> {
-        let album_col = self.api.fetch_collection(album_target).await?;
+        let album_col = tokio::select! {
+            _ = opts.cancel_token.cancelled() => anyhow::bail!("Download cancelled"),
+            res = self.api.fetch_collection(album_target) => res,
+        }?;
+        tokio::fs::create_dir_all(batch.parent_dir).await?;
+        let parent_key = canonical_dir_key(batch.parent_dir).await;
         // Reserve room for `/<01 - track (99)>.mp3.part` inside the album subfolder.
-        let dir_budget = stem_budget_for_path(parent_dir, "", 40);
-        let raw_dir = sanitize_stem_with_limit(&album_col.title, dir_budget);
-        let album_dir = parent_dir.join(unique_dirname(&raw_dir, dir_budget, used_dirs));
+        let dir_budget = stem_budget_for_path(batch.parent_dir, "", 40);
+        let (album_dirname, album_dir_guard) = reserve_output_dirname(
+            parent_key,
+            &album_col.title,
+            dir_budget,
+            Some(batch.used_dirs),
+        );
+        batch.reservations.push(album_dir_guard);
+        let album_dir = batch.parent_dir.join(album_dirname);
         let empty_sel: HashSet<&str> = HashSet::new();
-        self.download_items_into_dir(album_col, &album_dir, &empty_sel, cover_cache, opts, sub_tx)
-            .await
+        self.download_items_into_dir(
+            album_col,
+            &album_dir,
+            &empty_sel,
+            batch.cover_cache,
+            opts,
+            sub_tx,
+        )
+        .await
     }
 
     async fn download_collection(
@@ -838,18 +998,23 @@ impl RadioJavanDownloader {
         opts: &DownloadOptions,
         progress: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<DownloadResult> {
-        let col = self.api.fetch_collection(target).await?;
+        let col = tokio::select! {
+            _ = opts.cancel_token.cancelled() => anyhow::bail!("Download cancelled"),
+            res = self.api.fetch_collection(target) => res,
+        }?;
         let selected_urls: HashSet<&str> = info
             .available_qualities
             .iter()
             .map(|q| q.url.as_str())
             .collect();
 
+        tokio::fs::create_dir_all(&opts.output_dir).await?;
+        let parent_key = canonical_dir_key(&opts.output_dir).await;
         let reserve_nested = if col.album_urls.is_empty() { 40 } else { 80 };
         let dir_budget = stem_budget_for_path(&opts.output_dir, "", reserve_nested);
-        let collection_dir = opts
-            .output_dir
-            .join(sanitize_stem_with_limit(&col.title, dir_budget));
+        let (collection_dirname, _collection_dir_guard) =
+            reserve_output_dirname(parent_key, &col.title, dir_budget, None);
+        let collection_dir = opts.output_dir.join(collection_dirname);
         tokio::fs::create_dir_all(&collection_dir).await?;
 
         let mut cover_cache = CoverCache::new();
@@ -876,6 +1041,7 @@ impl RadioJavanDownloader {
             let total = chosen.len();
             let mut stats = BatchStats::new(total, &collection_dir);
             let mut used_dirs = HashSet::new();
+            let mut batch_reservations = Vec::new();
 
             for (i, entry) in chosen.iter().enumerate() {
                 if opts.cancel_token.is_cancelled() {
@@ -894,9 +1060,12 @@ impl RadioJavanDownloader {
                 let res = self
                     .download_album_subdir(
                         &album_target,
-                        &collection_dir,
-                        &mut used_dirs,
-                        &mut cover_cache,
+                        SubdirBatch {
+                            parent_dir: &collection_dir,
+                            used_dirs: &mut used_dirs,
+                            reservations: &mut batch_reservations,
+                            cover_cache: &mut cover_cache,
+                        },
                         opts,
                         sub_tx,
                     )
@@ -939,10 +1108,12 @@ impl RadioJavanDownloader {
         opts: &DownloadOptions,
         progress: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<DownloadResult> {
+        tokio::fs::create_dir_all(&opts.output_dir).await?;
+        let parent_key = canonical_dir_key(&opts.output_dir).await;
         let dir_budget = stem_budget_for_path(&opts.output_dir, "", 80);
-        let collection_dir = opts
-            .output_dir
-            .join(sanitize_stem_with_limit(&info.title, dir_budget));
+        let (collection_dirname, _collection_dir_guard) =
+            reserve_output_dirname(parent_key, &info.title, dir_budget, None);
+        let collection_dir = opts.output_dir.join(collection_dirname);
         tokio::fs::create_dir_all(&collection_dir).await?;
 
         let total = info.available_qualities.len();
@@ -953,6 +1124,7 @@ impl RadioJavanDownloader {
         let mut stats = BatchStats::new(total, &collection_dir);
         let mut used_filenames = HashSet::new();
         let mut used_dirs = HashSet::new();
+        let mut batch_reservations = Vec::new();
         let mut cover_cache = CoverCache::new();
 
         for (i, entry) in info.available_qualities.iter().enumerate() {
@@ -986,9 +1158,12 @@ impl RadioJavanDownloader {
                 RjTarget::Album(_) => {
                     self.download_album_subdir(
                         &target,
-                        &collection_dir,
-                        &mut used_dirs,
-                        &mut cover_cache,
+                        SubdirBatch {
+                            parent_dir: &collection_dir,
+                            used_dirs: &mut used_dirs,
+                            reservations: &mut batch_reservations,
+                            cover_cache: &mut cover_cache,
+                        },
                         opts,
                         item_tx,
                     )
@@ -1004,6 +1179,7 @@ impl RadioJavanDownloader {
                                 dir: &collection_dir,
                                 filename_prefix: Some(&prefix),
                                 used_filenames: Some(&mut used_filenames),
+                                batch_reservations: Some(&mut batch_reservations),
                                 cover_cache: Some(&mut cover_cache),
                             },
                             opts,
@@ -1620,21 +1796,20 @@ fn stem_budget_for_path(parent_dir: &Path, ext: &str, reserve_extra: usize) -> u
         .clamp(MIN_STEM_BUDGET, MAX_FILENAME_STEM_CHARS)
 }
 
-fn unique_with_limits(
+fn find_unique_name<T>(
     stem: &str,
     ext: Option<&str>,
     max_stem_units: usize,
     max_stem_bytes: usize,
-    used: &mut HashSet<String>,
-) -> String {
+    mut try_claim: impl FnMut(String) -> Option<T>,
+) -> T {
     let format_name = |s: &str| match ext {
         Some(e) => format!("{s}.{e}"),
         None => s.to_string(),
     };
     let base_stem = sanitize_stem_with_limits(stem, max_stem_units, max_stem_bytes);
-    let base = format_name(&base_stem);
-    if used.insert(base.to_ascii_lowercase()) {
-        return base;
+    if let Some(claimed) = try_claim(format_name(&base_stem)) {
+        return claimed;
     }
     let mut n = 2usize;
     loop {
@@ -1643,14 +1818,95 @@ fn unique_with_limits(
         let byte_budget = max_stem_bytes.saturating_sub(suffix.len()).max(1);
         let prefix = sanitize_stem_with_limits(&base_stem, unit_budget, byte_budget);
         let candidate_stem = format!("{prefix}{suffix}");
-        let candidate = format_name(&candidate_stem);
-        if used.insert(candidate.to_ascii_lowercase()) {
-            return candidate;
+        if let Some(claimed) = try_claim(format_name(&candidate_stem)) {
+            return claimed;
         }
         n += 1;
     }
 }
 
+fn reserve_output_entry(
+    dir_key: DirKey,
+    stem: &str,
+    ext: Option<&str>,
+    max_stem_units: usize,
+    max_stem_bytes: usize,
+    mut used_names: Option<&mut HashSet<String>>,
+) -> (String, InFlightPathGuard) {
+    let ext = ext
+        .map(|e| e.trim().trim_start_matches('.'))
+        .filter(|e| !e.is_empty());
+    let mut active = in_flight_paths().lock().unwrap_or_else(|e| e.into_inner());
+    find_unique_name(stem, ext, max_stem_units, max_stem_bytes, |candidate| {
+        let lower = candidate.to_lowercase();
+        if used_names
+            .as_deref()
+            .is_some_and(|used| used.contains(&lower))
+        {
+            return None;
+        }
+        let key = InFlightPathKey {
+            dir: dir_key.clone(),
+            filename_lower: lower.clone(),
+        };
+        if !active.insert(key.clone()) {
+            return None;
+        }
+        if let Some(used) = used_names.as_deref_mut() {
+            used.insert(lower);
+        }
+        Some((candidate, InFlightPathGuard { key: Some(key) }))
+    })
+}
+
+fn reserve_output_filename(
+    dir_key: DirKey,
+    stem: &str,
+    ext: &str,
+    max_stem_units: usize,
+    max_stem_bytes: usize,
+    used_filenames: Option<&mut HashSet<String>>,
+) -> (String, InFlightPathGuard) {
+    reserve_output_entry(
+        dir_key,
+        stem,
+        Some(ext),
+        max_stem_units,
+        max_stem_bytes,
+        used_filenames,
+    )
+}
+
+fn reserve_output_dirname(
+    dir_key: DirKey,
+    stem: &str,
+    max_stem_units: usize,
+    used_dirs: Option<&mut HashSet<String>>,
+) -> (String, InFlightPathGuard) {
+    reserve_output_entry(
+        dir_key,
+        stem,
+        None,
+        max_stem_units,
+        utf8_stem_budget("", 6),
+        used_dirs,
+    )
+}
+
+#[cfg(test)]
+fn unique_with_limits(
+    stem: &str,
+    ext: Option<&str>,
+    max_stem_units: usize,
+    max_stem_bytes: usize,
+    used: &mut HashSet<String>,
+) -> String {
+    find_unique_name(stem, ext, max_stem_units, max_stem_bytes, |candidate| {
+        used.insert(candidate.to_lowercase()).then_some(candidate)
+    })
+}
+
+#[cfg(test)]
 fn unique_filename_with_bytes(
     stem: &str,
     ext: &str,
@@ -1671,6 +1927,7 @@ fn unique_filename(
     unique_filename_with_bytes(stem, ext, max_stem_chars, utf8_stem_budget(ext, 6), used)
 }
 
+#[cfg(test)]
 fn unique_dirname(stem: &str, max_stem_chars: usize, used: &mut HashSet<String>) -> String {
     unique_with_limits(stem, None, max_stem_chars, utf8_stem_budget("", 6), used)
 }
@@ -1739,6 +1996,7 @@ fn sanitize_stem_with_limits(raw: &str, max_units: usize, max_bytes: usize) -> S
     }
 }
 
+#[cfg(test)]
 fn sanitize_stem_with_limit(raw: &str, max_units: usize) -> String {
     sanitize_stem_with_limits(raw, max_units, MAX_FILENAME_BYTES)
 }
