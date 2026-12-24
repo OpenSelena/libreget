@@ -767,7 +767,8 @@
       showToast("error", $t("librebox.playlist_none_selected") as string);
       return;
     }
-    // Capture selection and account before any await so an account switch mid-preflight cannot clear them.
+    // Capture URL, selection, and account before any await so edits or account switches mid-preflight cannot mix them.
+    const currentUrl = url.trim();
     const capturedCookieSlug = selectedCookieSlug;
     const capturedPlaylistItems = isPlaylist ? [...selectedPlaylistItems] : null;
     const capturedPlaylistUrls =
@@ -801,7 +802,6 @@
       outputDir = selected as string;
     }
 
-    const currentUrl = url.trim();
     const platform = info.platform;
 
     // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
@@ -844,7 +844,7 @@
     void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
 
     libreState = { kind: "preparing", platform };
-    url = "";
+    if (url.trim() === currentUrl) url = "";
 
     try {
       await invoke<DownloadStarted>("download_from_url", {

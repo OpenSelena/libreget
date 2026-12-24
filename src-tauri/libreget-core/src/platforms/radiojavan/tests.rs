@@ -3567,10 +3567,7 @@ async fn concurrent_colliding_collections_file_vs_collection_and_shared_dir_batc
         res1.file_path, res2.file_path,
         "concurrent colliding playlists must not share the same output folder"
     );
-    assert_eq!(
-        list_dir_names(&out_dir),
-        vec!["Road Trip", "Road Trip (2)"]
-    );
+    assert_eq!(list_dir_names(&out_dir), vec!["Road Trip", "Road Trip (2)"]);
 
     // Verify both playlists preserved their own Track 1 metadata intact.
     let p1_t1 = res1.file_path.join("01 - Art1 - Track.mp3");
@@ -3606,8 +3603,7 @@ async fn concurrent_colliding_collections_file_vs_collection_and_shared_dir_batc
 
     // 2. Concurrent single file (`Hits.flac`) + playlist titled `Hits.flac` in the same folder
     //    must reserve distinct entries so `create_dir_all` never breaks file publish.
-    let fvc_dir =
-        std::env::temp_dir().join(format!("libreget_rj_fvc_{}", uuid::Uuid::new_v4()));
+    let fvc_dir = std::env::temp_dir().join(format!("libreget_rj_fvc_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&fvc_dir).unwrap();
     let mut song_item = super::api::RjItem {
         id: "fvc-song".into(),
@@ -3664,13 +3660,24 @@ async fn concurrent_colliding_collections_file_vs_collection_and_shared_dir_batc
         ),
         dl2.download(&fvc_pl_info, &fvc_pl_opts, ftx2),
     );
-    let song_res = song_res.expect("concurrent single file must succeed alongside colliding playlist");
+    let song_res =
+        song_res.expect("concurrent single file must succeed alongside colliding playlist");
     let pl_res = pl_res.expect("concurrent playlist must succeed alongside colliding single file");
     assert!(song_res.file_path.is_file());
     assert!(pl_res.file_path.exists());
     assert_ne!(
-        song_res.file_path.file_name().unwrap().to_string_lossy().to_lowercase(),
-        pl_res.file_path.file_name().unwrap().to_string_lossy().to_lowercase()
+        song_res
+            .file_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase(),
+        pl_res
+            .file_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase()
     );
 
     // 3. Direct concurrent `download_items_into_dir` into the exact same folder must keep Batch 1's
@@ -3678,43 +3685,44 @@ async fn concurrent_colliding_collections_file_vs_collection_and_shared_dir_batc
     let shared_dir =
         std::env::temp_dir().join(format!("libreget_rj_shared_batch_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&shared_dir).unwrap();
-    let make_batch_item = |id: &str, title: &str, artist: &str, url_path: &str| super::api::RjItem {
-        id: id.into(),
-        permlink: id.into(),
-        kind: RjItemKind::Song,
-        display_title: title.into(),
-        author: artist.into(),
-        duration_seconds: Some(3.0),
-        thumbnail_url: None,
-        canonical_url: format!("https://play.radiojavan.com/song/{id}"),
-        streams: vec![RjMediaStream {
-            format_id: "flac".into(),
-            label: "FLAC".into(),
-            ext: "flac".into(),
-            url: format!("{base}{url_path}"),
-            width: 0,
-            height: 0,
-            tbr_kbps: None,
-            has_video: false,
-            has_audio: true,
-            is_hls: false,
-        }],
-        audio_meta: Some(RjAudioMeta {
-            title: title.into(),
-            artist: artist.into(),
-            album: None,
-            album_artist: None,
+    let make_batch_item =
+        |id: &str, title: &str, artist: &str, url_path: &str| super::api::RjItem {
+            id: id.into(),
+            permlink: id.into(),
+            kind: RjItemKind::Song,
+            display_title: title.into(),
+            author: artist.into(),
+            duration_seconds: Some(3.0),
+            thumbnail_url: None,
+            canonical_url: format!("https://play.radiojavan.com/song/{id}"),
+            streams: vec![RjMediaStream {
+                format_id: "flac".into(),
+                label: "FLAC".into(),
+                ext: "flac".into(),
+                url: format!("{base}{url_path}"),
+                width: 0,
+                height: 0,
+                tbr_kbps: None,
+                has_video: false,
+                has_audio: true,
+                is_hls: false,
+            }],
+            audio_meta: Some(RjAudioMeta {
+                title: title.into(),
+                artist: artist.into(),
+                album: None,
+                album_artist: None,
+                track_number: None,
+                track_total: None,
+                year: None,
+                comment: None,
+                lyrics: None,
+                source_url: None,
+                cover_url: None,
+            }),
             track_number: None,
-            track_total: None,
-            year: None,
-            comment: None,
-            lyrics: None,
-            source_url: None,
-            cover_url: None,
-        }),
-        track_number: None,
-        needs_full_meta: false,
-    };
+            needs_full_meta: false,
+        };
     let col1 = super::api::RjCollection {
         title: "Shared".into(),
         author: "A1".into(),
