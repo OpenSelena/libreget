@@ -448,7 +448,8 @@ pub fn extract_zip(zip: &Path, dst: &Path) -> Result<()> {
             .by_index(i)
             .map_err(|e| anyhow!(tr!("压缩包打不开：{error}", error = e)))?;
         let Some(rel) = e.enclosed_name() else {
-            bail!(tr!("压缩包里有不安全的路径：{path}", path = e.name()))
+            let name = e.name().unwrap_or(std::borrow::Cow::Borrowed("<invalid>"));
+            bail!(tr!("压缩包里有不安全的路径：{path}", path = name))
         };
         let out = dst.join(rel);
         if e.is_dir() {
@@ -464,9 +465,10 @@ pub fn extract_zip(zip: &Path, dst: &Path) -> Result<()> {
             let mut target = String::new();
             e.read_to_string(&mut target)?;
             if !inside(dst, &out.parent().unwrap_or(dst).join(&target)) {
+                let name = e.name().unwrap_or(std::borrow::Cow::Borrowed("<invalid>"));
                 bail!(tr!(
                     "压缩包里有不安全的路径：{path}",
-                    path = format!("{} -> {target}", e.name())
+                    path = format!("{name} -> {target}")
                 ));
             }
             let _ = std::fs::remove_file(&out);
@@ -1371,7 +1373,8 @@ pub(crate) fn extract_gallery_dl_wheel(wheel: &Path, dst: &Path) -> Result<()> {
             .by_index(i)
             .map_err(|e| anyhow!("invalid gallery-dl wheel entry: {e}"))?;
         let Some(rel) = e.enclosed_name() else {
-            bail!("unsafe path inside gallery-dl wheel: {}", e.name());
+            let name = e.name().unwrap_or(std::borrow::Cow::Borrowed("<invalid>"));
+            bail!("unsafe path inside gallery-dl wheel: {name}");
         };
         let is_pkg = rel
             .components()
