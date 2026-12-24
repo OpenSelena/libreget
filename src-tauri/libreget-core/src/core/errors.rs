@@ -3,7 +3,12 @@
 pub fn is_terminal_category(category: &str) -> bool {
     matches!(
         category,
-        "not_found" | "broken_source" | "postprocess_failed" | "restricted" | "auth_required"
+        "not_found"
+            | "broken_source"
+            | "postprocess_failed"
+            | "restricted"
+            | "auth_required"
+            | "blocked_source"
     )
 }
 
@@ -31,6 +36,29 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
         return (
             "postprocess_failed",
             "Post-processing failed: the downloaded streams are incomplete or unsupported.",
+        );
+    }
+
+    if lower.contains("requires a radio javan premium") {
+        return (
+            "blocked_source",
+            "This content requires a Radio Javan Premium account.",
+        );
+    }
+
+    if lower.contains("cloudflare-protected") {
+        return (
+            "blocked_source",
+            "Radio Javan blocked short-link resolution with Cloudflare.",
+        );
+    }
+
+    if lower.contains("cloudflare challenge")
+        || lower.contains("radio javan api returned html instead of json")
+    {
+        return (
+            "blocked_source",
+            "Radio Javan blocked this request with Cloudflare. Try again later or use a different network or proxy.",
         );
     }
 
@@ -126,5 +154,23 @@ mod tests {
         assert!(!is_terminal_category(
             classify_download_error("connection reset").0
         ));
+    }
+
+    #[test]
+    fn radiojavan_premium_and_cloudflare_are_terminal() {
+        for msg in [
+            "This Radio Javan song requires a Radio Javan Premium account.",
+            "Radio Javan album short link (rj.app/ma/2pgBBx73) cannot be resolved because of a Cloudflare-protected page. Please paste the full play.radiojavan.com/album/... URL instead.",
+            "Radio Javan blocked the request with a Cloudflare challenge (HTTP 403)",
+            "Radio Javan API returned HTML instead of JSON (endpoint: mp3)",
+        ] {
+            let (cat, hint) = classify_download_error(msg);
+            assert!(is_terminal_category(cat), "{msg} → {cat}");
+            assert_eq!(cat, "blocked_source", "{msg} → {cat}");
+            assert!(
+                !hint.contains("Paste the full play.radiojavan.com URL instead"),
+                "hint must not duplicate raw_err remediation: {hint}"
+            );
+        }
     }
 }

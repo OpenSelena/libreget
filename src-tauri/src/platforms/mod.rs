@@ -9,6 +9,7 @@ pub use libreget_core::platforms::InstagramDownloader;
 pub use libreget_core::platforms::P2pDownloader;
 pub use libreget_core::platforms::PinterestDownloader;
 pub use libreget_core::platforms::Platform;
+pub use libreget_core::platforms::RadioJavanDownloader;
 pub use libreget_core::platforms::RedditDownloader;
 pub use libreget_core::platforms::ThreadsDownloader;
 pub use libreget_core::platforms::TikTokDownloader;

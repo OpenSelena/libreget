@@ -156,7 +156,10 @@ pub async fn queue_url_with_defaults(
         .to_string();
     let ext_referer = ext_meta.as_ref().and_then(|m| m.referer.clone());
     let ext_headers = ext_meta.as_ref().and_then(|m| m.headers.clone());
-    let ext_page_url = ext_meta.as_ref().and_then(|m| m.page_url.clone());
+    let ext_page_url = ext_meta
+        .as_ref()
+        .and_then(|m| m.page_url.clone())
+        .or_else(|| (platform_name == "radiojavan").then(|| url.clone()));
     let ext_user_agent = ext_meta.as_ref().and_then(|m| m.user_agent.clone());
 
     let ext_media_info = ext_meta.as_ref().and_then(|m| {

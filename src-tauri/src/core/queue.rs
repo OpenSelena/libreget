@@ -92,7 +92,7 @@ pub fn kind_from_platform(platform: &str) -> QueueKind {
     match p.as_str() {
         "youtube" | "vimeo" | "twitch" | "bilibili" | "tiktok" | "twitter" | "x" | "instagram"
         | "reddit" | "bluesky" | "facebook" | "generic_ytdlp" => QueueKind::Video,
-        "soundcloud" | "spotify" => QueueKind::Audio,
+        "soundcloud" | "spotify" | "radiojavan" => QueueKind::Audio,
         "pinterest" => QueueKind::Image,
         "magnet" | "p2p" | "torrent" => QueueKind::Generic,
         "telegram" | "telegram_media" => QueueKind::TelegramMedia,
@@ -1924,6 +1924,8 @@ async fn spawn_download_inner(
 
             if settings.download.embed_metadata
                 && platform_name != "magnet"
+                && (platform_name != "radiojavan"
+                    || info.media_type == crate::models::media::MediaType::Video)
                 && ffmpeg::is_ffmpeg_available().await
             {
                 let metadata = MetadataEmbed {
@@ -2416,6 +2418,7 @@ mod kind_tests {
     fn audio_platforms() {
         assert_eq!(kind_from_platform("soundcloud"), QueueKind::Audio);
         assert_eq!(kind_from_platform("spotify"), QueueKind::Audio);
+        assert_eq!(kind_from_platform("radiojavan"), QueueKind::Audio);
     }
 
     #[test]

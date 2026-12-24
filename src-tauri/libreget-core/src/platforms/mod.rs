@@ -9,6 +9,7 @@ pub mod instagram;
 pub mod p2p;
 pub mod p2p_words;
 pub mod pinterest;
+pub mod radiojavan;
 pub mod reddit;
 pub mod threads;
 pub mod tiktok;
@@ -27,6 +28,7 @@ pub use generic_ytdlp::GenericYtdlpDownloader;
 pub use instagram::InstagramDownloader;
 pub use p2p::P2pDownloader;
 pub use pinterest::PinterestDownloader;
+pub use radiojavan::RadioJavanDownloader;
 pub use reddit::RedditDownloader;
 pub use threads::ThreadsDownloader;
 pub use tiktok::TikTokDownloader;
@@ -126,6 +128,7 @@ impl FromStr for Platform {
             "vimeo" => Ok(Platform::Vimeo),
             "udemy" => Ok(Platform::Udemy),
             "bilibili" | "b站" => Ok(Platform::Bilibili),
+            "radiojavan" | "rj" => Ok(Platform::Other("radiojavan".to_string())),
             _ => Err(format!("Unknown platform: {}", s)),
         }
     }
@@ -212,6 +215,10 @@ impl Platform {
             Some(Platform::Other("mgtv".to_string()))
         } else if matches("youku.com") {
             Some(Platform::Other("youku".to_string()))
+        } else if (parsed.scheme() == "http" || parsed.scheme() == "https")
+            && (matches("radiojavan.com") || matches("rj.app"))
+        {
+            Some(Platform::Other("radiojavan".to_string()))
         } else if host == "docs.google.com" && crate::core::tools::gdocs::parse(url_str).is_some() {
             Some(Platform::Other("gdocs".to_string()))
         } else if is_direct_file_url(url_str) {

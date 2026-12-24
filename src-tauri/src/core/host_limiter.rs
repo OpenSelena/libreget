@@ -79,6 +79,15 @@ fn canonicalize_host(host: &str) -> String {
     if trimmed.contains("soundcloud.com") {
         return "soundcloud".to_string();
     }
+    let matches_domain = |d: &str| trimmed == d || trimmed.ends_with(&format!(".{d}"));
+    if matches_domain("radiojavan.com")
+        || matches_domain("rj.app")
+        || matches_domain("media-rj.com")
+        || matches_domain("rjmedia-content.app")
+        || matches_domain("rjassets.com")
+    {
+        return "radiojavan".to_string();
+    }
     if trimmed.contains("facebook.com") || trimmed.contains("fbcdn.net") {
         return "facebook".to_string();
     }
@@ -189,5 +198,31 @@ mod tests {
     fn limits_have_sensible_defaults() {
         assert!(limit_for_host("youtube") <= DEFAULT_PER_HOST_LIMIT);
         assert!(limit_for_host("example.org") == DEFAULT_PER_HOST_LIMIT);
+    }
+
+    #[test]
+    fn radiojavan_variants_canonicalize() {
+        assert_eq!(
+            host_key_for_url("https://play.radiojavan.com/podcast/yalda-mix-2026-deejay-al"),
+            "radiojavan"
+        );
+        assert_eq!(
+            host_key_for_url("https://www.radiojavan.com/api2/mp3?id=ahllam-jorm"),
+            "radiojavan"
+        );
+        assert_eq!(host_key_for_url("https://rj.app/m/zE1gnaal"), "radiojavan");
+        assert_eq!(
+            host_key_for_url("https://host2.media-rj.com/media/mp3/mp3-256/1.mp3"),
+            "radiojavan"
+        );
+        assert_eq!(
+            host_key_for_url("https://host2.rjmedia-content.app/media/podcast/1.mp3"),
+            "radiojavan"
+        );
+        assert_ne!(host_key_for_url("https://evilrj.app/m/abc"), "radiojavan");
+        assert_ne!(
+            host_key_for_url("https://rj.app.evil.com/m/abc"),
+            "radiojavan"
+        );
     }
 }

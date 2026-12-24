@@ -353,3 +353,55 @@ test("Google Slides: standard presentation and pubembed", () => {
   );
   assertUnsupported("https://docs.google.com/presentation/u/0/", "gdocs", "unknown");
 });
+
+// ── Radio Javan ──────────────────────────────────────────────────────────
+
+test("Radio Javan: songs, podcasts, videos, albums, playlists, shows, artists", () => {
+  assertSupported("https://play.radiojavan.com/song/ahllam-jorm?utm=share", "radiojavan", "audio");
+  assertSupported("https://play.radiojavan.com/mp3/ahllam-jorm", "radiojavan", "audio");
+  assertSupported("https://play.radiojavan.com/podcast/yalda-mix-2026-deejay-al", "radiojavan", "audio");
+  assertSupported("https://play.radiojavan.com/podcast/show/4-Shanbe-Soori-Mix", "radiojavan", "playlist");
+  assertSupported("https://play.radiojavan.com/video/sasy-zakaria/", "radiojavan", "video");
+  assertSupported("https://play.radiojavan.com/album/Sami-Beigi-Padeshah", "radiojavan", "playlist");
+  assertSupported("https://play.radiojavan.com/playlist/mp3/301b2173e6e9", "radiojavan", "playlist");
+  assertSupported("https://play.radiojavan.com/playlist/video/abc123", "radiojavan", "playlist");
+  assertSupported("https://play.radiojavan.com/playlist/abc123", "radiojavan", "playlist");
+  assertSupported("https://play.radiojavan.com/artist/sami+beigi", "radiojavan", "profile");
+  assertSupported("https://play.radiojavan.com/artist/deejay+al/podcasts", "radiojavan", "profile");
+});
+
+test("Radio Javan: legacy www URLs and rj.app short links", () => {
+  assertSupported("https://www.radiojavan.com/mp3s/mp3/Ahllam-Jorm", "radiojavan", "audio");
+  assertSupported("https://www.radiojavan.com/mp3s/album/Sami-Beigi-Padeshah", "radiojavan", "playlist");
+  assertSupported("https://www.radiojavan.com/podcasts/podcast/yalda-mix-2026-deejay-al", "radiojavan", "audio");
+  assertSupported("https://www.radiojavan.com/podcasts/show/4-Shanbe-Soori-Mix", "radiojavan", "playlist");
+  assertSupported("https://www.radiojavan.com/podcasts/podcast/show/4-Shanbe-Soori-Mix", "radiojavan", "playlist");
+  assertSupported("https://www.radiojavan.com/videos/video/sasy-zakaria", "radiojavan", "video");
+  assertSupported("https://www.radiojavan.com/playlists/playlist/mp3/301b2173e6e9", "radiojavan", "playlist");
+  assertSupported("https://rj.app/m/zE1gnaal", "radiojavan", "audio");
+  assertSupported("https://rj.app/p/grzRNGrW", "radiojavan", "audio");
+  assertSupported("https://rj.app/v/dN37aeND", "radiojavan", "video");
+  assertSupported("https://rj.app/pm/jxoM6XD4", "radiojavan", "playlist");
+  assertSupported("https://rj.app/pv/xyz987", "radiojavan", "playlist");
+  assertSupported("https://rj.app/ma/2pgBBx73", "radiojavan", "playlist");
+  assertSupported("https://rj.app/a/wMyqLvAx", "radiojavan", "profile");
+  assertSupported("https://rj.app/ps/WLR4Qg0z", "radiojavan", "playlist");
+});
+
+test("Radio Javan: invalid paths and spoofed domains", () => {
+  assertUnsupported("https://play.radiojavan.com/", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/apps", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/song/", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/song/%20", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/artist/%20", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/artist/++", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/podcast/show", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/podcast/show/%20", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/podcasts/show/", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/playlist/podcast/abc123", "radiojavan", "unknown");
+  assertUnsupported("https://play.radiojavan.com/playlist/mp3/", "radiojavan", "unknown");
+  assertUnsupported("https://rj.app/ps/", "radiojavan", "unknown");
+  assertNull("https://evilradiojavan.com/song/foo");
+  assertNull("https://radiojavan.com.evil.com/song/foo");
+  assertNull("https://notrj.app/m/abc");
+});

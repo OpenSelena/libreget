@@ -48,6 +48,25 @@ pub fn parse_url(url_str: &str) -> Option<ParsedUrl> {
             "douyin" => parse_douyin(&segments),
             "tencentvideo" => parse_tencent(&segments),
             "xiaohongshu" => parse_xiaohongshu(&segments),
+            "radiojavan" => {
+                match libreget_core::platforms::radiojavan::parse_url_summary(url_str) {
+                    Some(summary) => {
+                        let ty = match summary.content_type {
+                            libreget_core::platforms::radiojavan::RjContentKind::Audio => {
+                                ParsedContentType::Audio
+                            }
+                            libreget_core::platforms::radiojavan::RjContentKind::Video => {
+                                ParsedContentType::Video
+                            }
+                            libreget_core::platforms::radiojavan::RjContentKind::Playlist => {
+                                ParsedContentType::Playlist
+                            }
+                        };
+                        (Some(summary.content_id), ty)
+                    }
+                    None => (None, ParsedContentType::Unknown),
+                }
+            }
             "gdocs" => {
                 if let Some(info) = libreget_core::core::tools::gdocs::parse(url_str) {
                     (Some(info.id), ParsedContentType::Post)
@@ -363,4 +382,80 @@ fn parse_xiaohongshu(segments: &[&str]) -> (Option<String>, ParsedContentType) {
         return (Some(segments[2].to_string()), ParsedContentType::Post);
     }
     (None, ParsedContentType::Post)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_radiojavan_podcast_shows_and_short_links() {
+        let show =
+            parse_url("https://play.radiojavan.com/podcast/show/4-Shanbe-Soori-Mix").unwrap();
+        assert_eq!(show.content_id.as_deref(), Some("4-Shanbe-Soori-Mix"));
+        assert_eq!(show.content_type, ParsedContentType::Playlist);
+
+        let bare_show = parse_url("https://play.radiojavan.com/podcast/show").unwrap();
+        assert_eq!(bare_show.content_id, None);
+        assert_eq!(bare_show.content_type, ParsedContentType::Unknown);
+
+        let legacy_show =
+            parse_url("https://www.radiojavan.com/podcasts/show/4-Shanbe-Soori-Mix").unwrap();
+        assert_eq!(
+            legacy_show.content_id.as_deref(),
+            Some("4-Shanbe-Soori-Mix")
+        );
+        assert_eq!(legacy_show.content_type, ParsedContentType::Playlist);
+
+        let legacy_nested =
+            parse_url("https://www.radiojavan.com/podcasts/podcast/show/4-Shanbe-Soori-Mix")
+                .unwrap();
+        assert_eq!(
+            legacy_nested.content_id.as_deref(),
+            Some("4-Shanbe-Soori-Mix")
+        );
+        assert_eq!(legacy_nested.content_type, ParsedContentType::Playlist);
+
+        let short_show = parse_url("https://rj.app/ps/WLR4Qg0z").unwrap();
+        assert_eq!(short_show.content_id.as_deref(), Some("WLR4Qg0z"));
+        assert_eq!(short_show.content_type, ParsedContentType::Playlist);
+
+        let pod =
+            parse_url("https://play.radiojavan.com/podcast/yalda-mix-2026-deejay-al").unwrap();
+        assert_eq!(pod.content_id.as_deref(), Some("yalda-mix-2026-deejay-al"));
+        assert_eq!(pod.content_type, ParsedContentType::Audio);
+
+        let artist = parse_url("https://play.radiojavan.com/artist/sami+beigi").unwrap();
+        assert_eq!(artist.content_id.as_deref(), Some("sami beigi"));
+        assert_eq!(artist.content_type, ParsedContentType::Playlist);
+
+        for empty in [
+            "https://play.radiojavan.com/song/",
+            "https://play.radiojavan.com/video/",
+            "https://play.radiojavan.com/album/",
+            "https://play.radiojavan.com/artist/",
+            "https://play.radiojavan.com/artists/",
+            "https://play.radiojavan.com/artist/%20",
+            "https://play.radiojavan.com/artist/++",
+            "https://play.radiojavan.com/playlist/",
+            "https://play.radiojavan.com/playlist/mp3/",
+            "https://play.radiojavan.com/playlist/video/",
+            "https://play.radiojavan.com/playlist/podcast/abc123",
+            "https://www.radiojavan.com/mp3s/mp3/",
+            "https://www.radiojavan.com/mp3s/album/",
+            "https://www.radiojavan.com/videos/video/",
+            "https://www.radiojavan.com/playlists/playlist/",
+            "https://www.radiojavan.com/playlists/playlist/mp3/",
+            "https://www.radiojavan.com/podcasts/show/",
+            "https://rj.app/ps/",
+        ] {
+            let parsed = parse_url(empty).unwrap();
+            assert_eq!(parsed.content_id, None, "expected None id for {empty}");
+            assert_eq!(
+                parsed.content_type,
+                ParsedContentType::Unknown,
+                "expected Unknown content_type for {empty}"
+            );
+        }
+    }
 }

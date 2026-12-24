@@ -114,6 +114,15 @@ pub async fn detect_platform(url: String) -> Result<PlatformInfo, String> {
 #[tauri::command]
 pub async fn get_media_formats(url: String) -> Result<Vec<FormatInfo>, String> {
     let _timer_start = std::time::Instant::now();
+    if libreget_core::platforms::RadioJavanDownloader::is_radiojavan_url(&url) {
+        let formats = libreget_core::platforms::RadioJavanDownloader::shared()
+            .get_formats(&url)
+            .await
+            .map_err(|e| format!("Failed to get formats: {}", e))?;
+        tracing::debug!("[perf] get_media_formats took {:?}", _timer_start.elapsed());
+        return Ok(formats);
+    }
+
     let ytdlp_path = ytdlp::ensure_ytdlp()
         .await
         .map_err(|e| format!("yt-dlp unavailable: {}", e))?;
@@ -836,6 +845,21 @@ pub async fn livechat_fetch(url: String) -> Result<LiveChatResult, String> {
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn playlist_entries(url: String) -> Result<Vec<PlaylistEntryInfo>, String> {
+    if libreget_core::platforms::RadioJavanDownloader::is_radiojavan_url(&url) {
+        let entries = libreget_core::platforms::RadioJavanDownloader::shared()
+            .get_playlist_entries(&url)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(entries
+            .into_iter()
+            .map(|e| PlaylistEntryInfo {
+                index: e.index,
+                title: e.title,
+                url: e.url,
+            })
+            .collect());
+    }
+
     let ytdlp_path = ytdlp::find_ytdlp_cached()
         .await
         .ok_or_else(|| "yt-dlp unavailable".to_string())?;
@@ -931,7 +955,18 @@ pub async fn download_from_url(
     let ytdlp_path = ytdlp::find_ytdlp_cached().await;
 
     let cached_info = {
-        let info = queue::try_get_cached_info(&url).await;
+        let mut info = queue::try_get_cached_info(&url).await;
+        if info.is_none()
+            && platform_name == "radiojavan"
+            && playlist_items.as_ref().is_some_and(|sel| !sel.is_empty())
+        {
+            info = Some(
+                downloader
+                    .get_media_info(&url)
+                    .await
+                    .map_err(|e| e.to_string())?,
+            );
+        }
         match (info, &playlist_items) {
             (Some(mut info), Some(sel))
                 if !sel.is_empty() && info.media_type == MediaType::Playlist =>
@@ -944,6 +979,9 @@ pub async fn download_from_url(
                     .filter(|(i, _)| set.contains(&((*i as u32) + 1)))
                     .map(|(_, q)| q.clone())
                     .collect();
+                if filtered.is_empty() && platform_name == "radiojavan" {
+                    return Err("No selected playlist items matched".to_string());
+                }
                 if !filtered.is_empty() {
                     info.available_qualities = filtered;
                 }
@@ -951,6 +989,12 @@ pub async fn download_from_url(
             }
             (info, _) => info,
         }
+    };
+
+    let page_url = if platform_name == "radiojavan" {
+        Some(url.clone())
+    } else {
+        None
     };
 
     let state_to_emit = {
@@ -966,7 +1010,7 @@ pub async fn download_from_url(
             format_id,
             referer,
             None,
-            None,
+            page_url,
             None,
             cached_info,
             None,
