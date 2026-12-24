@@ -601,12 +601,26 @@ impl InstagramDownloader {
         msg.contains("HTML instead of media")
     }
 
+    fn instagram_filename_template(template: Option<&str>) -> String {
+        let default = crate::models::settings::default_filename_template();
+        match template.map(str::trim) {
+            None | Some("") => {
+                crate::models::settings::LEGACY_DEFAULT_FILENAME_TEMPLATE.to_string()
+            }
+            Some(t) if t == default => {
+                crate::models::settings::LEGACY_DEFAULT_FILENAME_TEMPLATE.to_string()
+            }
+            Some(t) => t.to_string(),
+        }
+    }
+
     async fn ytdlp_download_post(
         post_url: &str,
         opts: &DownloadOptions,
         progress: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<DownloadResult> {
         let ytdlp_path = crate::core::ytdlp::ensure_ytdlp().await?;
+        let template = Self::instagram_filename_template(opts.filename_template.as_deref());
         crate::core::ytdlp::download_video(
             &ytdlp_path,
             post_url,
@@ -615,7 +629,7 @@ impl InstagramDownloader {
             progress,
             opts.download_mode.as_deref(),
             opts.format_id.as_deref(),
-            opts.filename_template.as_deref(),
+            Some(template.as_str()),
             opts.referer
                 .as_deref()
                 .or(Some("https://www.instagram.com/")),
@@ -979,6 +993,25 @@ mod tests {
             media_type: MediaType::Video,
             file_size_bytes: None,
         }
+    }
+
+    #[test]
+    fn instagram_filename_template_includes_id_for_default() {
+        let expected = crate::models::settings::LEGACY_DEFAULT_FILENAME_TEMPLATE;
+        assert_eq!(
+            InstagramDownloader::instagram_filename_template(None),
+            expected
+        );
+        assert_eq!(
+            InstagramDownloader::instagram_filename_template(Some(
+                &crate::models::settings::default_filename_template()
+            )),
+            expected
+        );
+        assert_eq!(
+            InstagramDownloader::instagram_filename_template(Some("%(uploader)s-%(id)s.%(ext)s")),
+            "%(uploader)s-%(id)s.%(ext)s"
+        );
     }
 
     #[test]

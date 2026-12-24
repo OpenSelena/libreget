@@ -386,8 +386,9 @@ impl PlatformDownloader for GenericYtdlpDownloader {
         }
 
         if selected.format == "direct_video" || selected.format == "direct_audio" {
-            let title = sanitize_filename::sanitize(&info.title);
-            let output_path = opts.output_dir.join(&title);
+            let filename = direct_media_filename(&info.title, &selected.url, &selected.format);
+            let output_path =
+                crate::core::tools::blogs::unique_path(opts.output_dir.join(&filename));
 
             let mut builder =
                 crate::core::http_client::apply_global_proxy(reqwest::Client::builder())
@@ -560,6 +561,42 @@ fn platform_extra_flags(url: &str) -> Vec<String> {
     }
 }
 
+fn direct_media_filename(title: &str, url: &str, format: &str) -> String {
+    let allowed: &[&str] = if format == "direct_audio" {
+        &["mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm"]
+    } else {
+        &["mp4", "webm", "m4v", "mkv", "avi", "mov", "flv", "ts"]
+    };
+    let default_ext = if format == "direct_audio" {
+        "m4a"
+    } else {
+        "mp4"
+    };
+    let base = sanitize_filename::sanitize(title);
+    let base = if base.trim().is_empty() {
+        "download".to_string()
+    } else {
+        base
+    };
+    let lower = base.to_lowercase();
+    if allowed
+        .iter()
+        .any(|ext| lower.ends_with(&format!(".{}", ext)))
+    {
+        return base;
+    }
+    let ext = url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            let last = u.path().rsplit('/').next()?;
+            let (_, candidate) = last.rsplit_once('.')?;
+            let candidate = candidate.to_lowercase();
+            allowed.contains(&candidate.as_str()).then_some(candidate)
+        })
+        .unwrap_or_else(|| default_ext.to_string());
+    format!("{base}.{ext}")
+}
+
 fn platform_referer(url: &str) -> Option<&'static str> {
     let lower = url.to_lowercase();
 
@@ -664,6 +701,54 @@ mod tests {
     #[test]
     fn hls_referer_empty_for_unparseable_url() {
         assert_eq!(build_hls_referer(None, None, "not a url"), "");
+    }
+
+    #[test]
+    fn direct_media_filename_appends_extension_and_keeps_known_ext() {
+        assert_eq!(
+            super::direct_media_filename(
+                "Xiaohongshu Note",
+                "https://sns-bak-v6.xhscdn.com/clip-4k.mp4?sign=123",
+                "direct_video"
+            ),
+            "Xiaohongshu Note.mp4"
+        );
+        assert_eq!(
+            super::direct_media_filename(
+                "2026.05.01 recap",
+                "https://cdn.example.com/stream",
+                "direct_video"
+            ),
+            "2026.05.01 recap.mp4"
+        );
+        assert_eq!(
+            super::direct_media_filename(
+                "Clip",
+                "https://cdn.example.com/video.webm?tok=1",
+                "direct_video"
+            ),
+            "Clip.webm"
+        );
+        assert_eq!(
+            super::direct_media_filename(
+                "Already.MP4",
+                "https://cdn.example.com/stream",
+                "direct_video"
+            ),
+            "Already.MP4"
+        );
+        assert_eq!(
+            super::direct_media_filename(
+                "Track",
+                "https://cdn.example.com/song.mp3",
+                "direct_audio"
+            ),
+            "Track.mp3"
+        );
+        assert_eq!(
+            super::direct_media_filename("", "https://cdn.example.com/stream", "direct_video"),
+            "download.mp4"
+        );
     }
 
     #[test]
