@@ -597,7 +597,7 @@ impl RadioJavanDownloader {
 
         let embed_prefs = current_embed_prefs();
         if (embed_prefs.metadata || embed_prefs.thumbnail)
-            && matches!(final_ext, "mp3" | "m4a" | "flac" | "opus" | "ogg")
+            && matches!(final_ext, "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav")
             && (item.audio_meta.is_some() || extract_audio)
         {
             let _ = progress

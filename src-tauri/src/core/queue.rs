@@ -1941,7 +1941,7 @@ async fn spawn_download_inner(
                         .is_some_and(|ext| {
                             matches!(
                                 ext.to_ascii_lowercase().as_str(),
-                                "mp3" | "m4a" | "flac" | "opus" | "ogg"
+                                "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav"
                             )
                         }));
             if settings.download.embed_metadata

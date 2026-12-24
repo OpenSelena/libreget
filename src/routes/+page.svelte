@@ -558,8 +558,8 @@
     listChoice = next;
     if (
       next === "list" &&
-      !playlistLoading &&
-      (playlistEntries.length === 0 || selectedCookieSlug !== lastLoadedPlaylistCookieSlug)
+      ((!playlistLoading && playlistEntries.length === 0) ||
+        selectedCookieSlug !== lastLoadedPlaylistCookieSlug)
     ) {
       loadPlaylistEntries(url.trim(), selectedCookieSlug);
     }

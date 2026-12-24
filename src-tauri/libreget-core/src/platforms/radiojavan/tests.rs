@@ -2663,7 +2663,7 @@ async fn real_ffmpeg_extract_audio_and_lofty_tagging_across_formats() {
     };
     let cover = (Arc::<[u8]>::from(fake_jpeg()), MimeType::Jpeg);
 
-    for ext in ["mp3", "m4a", "flac", "opus", "ogg"] {
+    for ext in ["mp3", "m4a", "flac", "opus", "ogg", "wav"] {
         let out_audio = dir.join(format!("out.{ext}"));
         let size = extract_audio_from_video(&src_mp4, &out_audio, ext, &cancel)
             .await
