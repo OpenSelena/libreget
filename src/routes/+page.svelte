@@ -85,6 +85,8 @@
   let playlistEntries = $state<{ index: number; title: string; url: string }[]>([]);
   let selectedPlaylistItems = $state<Set<number>>(new Set());
   let playlistLoading = $state(false);
+  let playlistError = $state(false);
+  let playlistFetchGeneration = 0;
   let listChoice = $state<"video" | "list">("video");
   let videoOrList = $derived(videoOrListLink(url.trim()));
   let torrentEntries = $state<{ index: number; path: string; size_bytes: number }[]>([]);
@@ -398,6 +400,8 @@
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = false;
+    playlistError = false;
+    playlistFetchGeneration++;
     torrentEntries = [];
     selectedTorrentFiles = new Set();
     torrentLoading = false;
@@ -500,20 +504,27 @@
   }
 
   async function loadPlaylistEntries(targetUrl: string) {
+    const gen = ++playlistFetchGeneration;
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = true;
+    playlistError = false;
     try {
       const entries = await invoke<{ index: number; title: string; url: string }[]>(
         "playlist_entries",
         { url: targetUrl }
       );
+      if (gen !== playlistFetchGeneration || url.trim() !== targetUrl) return;
       playlistEntries = entries;
       selectedPlaylistItems = new Set(entries.map((e) => e.index));
     } catch {
+      if (gen !== playlistFetchGeneration || url.trim() !== targetUrl) return;
       playlistEntries = [];
+      playlistError = true;
     } finally {
-      playlistLoading = false;
+      if (gen === playlistFetchGeneration) {
+        playlistLoading = false;
+      }
     }
   }
 
@@ -729,6 +740,16 @@
       const code = trimmed.replace(/^p2p:/, "");
       p2pReceiveUrl = trimmed;
       p2pReceiveCode = code;
+      return;
+    }
+
+    if (wantsList(info) && playlistLoading) {
+      showToast("info", $t("librebox.playlist_loading") as string);
+      return;
+    }
+
+    if (wantsList(info) && playlistError) {
+      showToast("error", $t("librebox.playlist_empty") as string);
       return;
     }
 
@@ -1213,7 +1234,12 @@
                   {#if playlistLoading}
                     <div class="playlist-status"><span class="feedback-spinner"></span> {$t('librebox.playlist_loading')}</div>
                   {:else if playlistEntries.length === 0}
-                    <span class="playlist-status">{$t('librebox.playlist_empty')}</span>
+                    <div class="playlist-status">
+                      <span>{$t('librebox.playlist_empty')}</span>
+                      {#if playlistError}
+                        <button type="button" class="playlist-link" onclick={() => loadPlaylistEntries(url.trim())}>{$t('librebox.retry')}</button>
+                      {/if}
+                    </div>
                   {:else}
                     <ul class="playlist-list">
                       {#each playlistEntries as entry (entry.index)}
@@ -1274,7 +1300,7 @@
                   <button class="download-primary-btn" onclick={handleAction}>{$t(libreState.info.platform === "udemy" ? 'librebox.go_to_udemy' : 'librebox.go_to_hotmart')}</button>
                 {/if}
               {:else}
-                {@const playlistBlocked = wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0}
+                {@const playlistBlocked = wantsList(libreState.info) && (playlistLoading || playlistError || (playlistEntries.length > 0 && selectedPlaylistItems.size === 0))}
                 {@const torrentBlocked = torrentEntries.length > 0 && selectedTorrentFiles.size === 0}
                 {#if libreState.info.platform === "bilibili"}
                   <BilibiliPreviewExtras {url} accountSlug={selectedCookieSlug && selectedCookieSlug !== "_anonymous" ? selectedCookieSlug : null} />
