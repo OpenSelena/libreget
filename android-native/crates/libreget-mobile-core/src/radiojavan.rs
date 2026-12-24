@@ -174,18 +174,22 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-/// Strict UTF-8 percent-decoder. Leaves malformed `%` literals intact; rejects invalid UTF-8.
+/// Strict UTF-8 percent-decoder matching `decodeURIComponent`: rejects malformed `%`
+/// sequences (incomplete escapes or non-hex digits) and invalid UTF-8.
 fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
             }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -247,14 +251,15 @@ fn parse_target(url_str: &str) -> Option<RjTarget> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    if !is_rj_host(&host) {
+    let host_owned = parsed.host_str()?.to_ascii_lowercase();
+    let host = host_owned.strip_suffix('.').unwrap_or(&host_owned);
+    if !is_rj_host(host) {
         return None;
     }
     let segments: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
     let s0 = decode_segment(segments.first()?, false)?.to_ascii_lowercase();
 
-    if is_short_host(&host)
+    if is_short_host(host)
         || matches!(
             s0.as_str(),
             "m" | "p" | "v" | "pm" | "pv" | "ma" | "a" | "ps"
@@ -316,17 +321,15 @@ fn parse_target(url_str: &str) -> Option<RjTarget> {
         }
         "artist" | "artists" => {
             let name = decode_segment(segments.get(1)?, true)?;
-            let tab = match segments
-                .get(2)
-                .and_then(|s| decode_segment(s, false))
-                .map(|s| s.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("mp3s" | "songs" | "tracks") => ArtistTab::Songs,
-                Some("videos") => ArtistTab::Videos,
-                Some("podcasts") => ArtistTab::Podcasts,
-                Some("albums") => ArtistTab::Albums,
-                _ => ArtistTab::All,
+            let tab = match segments.get(2) {
+                None => ArtistTab::All,
+                Some(seg) => match decode_segment(seg, false)?.to_ascii_lowercase().as_str() {
+                    "mp3s" | "songs" | "tracks" => ArtistTab::Songs,
+                    "videos" => ArtistTab::Videos,
+                    "podcasts" => ArtistTab::Podcasts,
+                    "albums" => ArtistTab::Albums,
+                    _ => ArtistTab::All,
+                },
             };
             Some(RjTarget::Artist { name, tab })
         }
@@ -365,10 +368,17 @@ async fn probe_target(
             let client = match no_redirect_http {
                 Some(c) => c,
                 None => {
-                    fallback = crate::net::build_with_redirect(
+                    fallback = crate::net::try_build_with_redirect(
                         &crate::net::effective(&crate::config::Settings::default()),
                         false,
-                    );
+                    )
+                    .map_err(|e| {
+                        errors::by_code(
+                            ErrorCode::Network,
+                            original_url,
+                            format!("Failed to build no-redirect HTTP client: {e}"),
+                        )
+                    })?;
                     &fallback
                 }
             };
@@ -2001,7 +2011,11 @@ mod tests {
             "https://play.radiojavan.com/song/%20%20",
             "https://play.radiojavan.com/artist/+",
             "https://play.radiojavan.com/song/bad%FF",
+            "https://play.radiojavan.com/song/%ZZ",
+            "https://play.radiojavan.com/song/abc%2",
             "https://play.radiojavan.com/song/foo%00bar",
+            "https://play.radiojavan.com/artist/foo/%ZZ",
+            "https://play.radiojavan.com../song/abc",
             "https://rj.app/unknown/abc",
             "https://rj.app/m",
         ] {
@@ -2009,11 +2023,44 @@ mod tests {
             assert!(!handles(bad), "{bad}");
         }
         assert!(handles("https://play.radiojavan.com/song/ahllam-jorm"));
+        assert!(handles("https://play.radiojavan.com./song/ahllam-jorm"));
+        assert!(handles("https://rj.app./m/zE1gnaal"));
+        assert_eq!(
+            crate::detect::known_site("https://play.radiojavan.com./song/ahllam-jorm"),
+            Some("Radio Javan")
+        );
+        assert_eq!(
+            crate::detect::known_site("https://rj.app./m/zE1gnaal"),
+            Some("Radio Javan")
+        );
+        assert_eq!(
+            crate::detect::detect("https://play.radiojavan.com./song/ahllam-jorm")
+                .and_then(|d| d.plat),
+            Some("radiojavan")
+        );
+        assert_eq!(
+            crate::errors::site_name("https://play.radiojavan.com./song/ahllam-jorm"),
+            Some("Radio Javan")
+        );
+        assert_eq!(
+            crate::errors::site_name("https://rj.app./m/zE1gnaal"),
+            Some("Radio Javan")
+        );
+        assert_eq!(
+            crate::detect::known_site("https://play.radiojavan.com../song/ahllam-jorm"),
+            None
+        );
+        assert_eq!(
+            crate::errors::site_name("https://play.radiojavan.com../song/ahllam-jorm"),
+            None
+        );
         assert_eq!(percent_encode("sami beigi"), "sami%20beigi");
         assert_eq!(
             percent_decode("sami%20beigi").as_deref(),
             Some("sami beigi")
         );
+        assert_eq!(percent_decode("%ZZ"), None);
+        assert_eq!(percent_decode("abc%2"), None);
     }
 
     #[test]

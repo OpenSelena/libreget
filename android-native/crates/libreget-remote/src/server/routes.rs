@@ -509,8 +509,16 @@ async fn probe(State(r): St, body: Bytes) -> Response {
         return bad(tr!("链接好像不完整，检查一下是不是少复制了开头的 https://"));
     }
     let core = &r.0.core;
-    let (tools, http) = (core.toolbox(), core.http());
-    match libreget_mobile_core::probe::probe(&tools, &http, &url, &Default::default()).await {
+    let (tools, (http, no_redirect_http)) = (core.toolbox(), core.http_pair());
+    match libreget_mobile_core::probe::probe_with_no_redirect(
+        &tools,
+        &http,
+        Some(&no_redirect_http),
+        &url,
+        &Default::default(),
+    )
+    .await
+    {
         Ok(p) => Json(p).into_response(),
         Err(e) => fail(e),
     }

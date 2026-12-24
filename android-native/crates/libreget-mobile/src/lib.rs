@@ -201,13 +201,20 @@ async fn probe_inner(
         )
     })?;
     let tools = core.toolbox();
-    let http = core.http();
+    let (http, no_redirect_http) = core.http_pair();
     let headers = Default::default();
     if platform != Platform::IosStore || d.kind != Kind::Page {
         let auth = core.auth_for_url(&url).await;
-        let p = libreget_mobile_core::probe::probe_with_auth(&tools, &http, &url, &headers, &auth)
-            .await
-            .map_err(|e| fail(e, &url))?;
+        let p = libreget_mobile_core::probe::probe_with_auth_and_no_redirect(
+            &tools,
+            &http,
+            Some(&no_redirect_http),
+            &url,
+            &headers,
+            &auth,
+        )
+        .await
+        .map_err(|e| fail(e, &url))?;
         return Ok(p.into());
     }
     // 上架版读网页：认得的 yt-dlp 网站直接说「在电脑上下」，别的找网页里直接写着的媒体地址
@@ -230,9 +237,15 @@ async fn probe_inner(
     };
     let mut h = std::collections::BTreeMap::new();
     h.insert("Referer".to_string(), url.clone());
-    let p = libreget_mobile_core::probe::probe(&tools, &http, &first, &h)
-        .await
-        .map_err(|e| fail(e, &first))?;
+    let p = libreget_mobile_core::probe::probe_with_no_redirect(
+        &tools,
+        &http,
+        Some(&no_redirect_http),
+        &first,
+        &h,
+    )
+    .await
+    .map_err(|e| fail(e, &first))?;
     let mut p: MobileProbe = p.into();
     if found.title.is_some() {
         p.title = found.title;

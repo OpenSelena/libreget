@@ -158,7 +158,7 @@ private fun hostOf(raw: String): String? {
   val uriHost = runCatching { URI(withScheme).host }.getOrNull()
     ?.lowercase()
     ?.removeSuffix(".")
-    ?.takeIf { it.isNotEmpty() && !it.startsWith('.') && ".." !in it }
+    ?.takeIf { it.isNotEmpty() && !it.startsWith('.') && !it.endsWith('.') && ".." !in it }
   if (uriHost != null) return uriHost
   // Fall back strictly to the authority segment for partially typed URLs with unencoded spaces.
   val authority = withScheme.substringAfter("://")
@@ -168,12 +168,17 @@ private fun hostOf(raw: String): String? {
   if ('\\' in authority) return null
   val hostPort = authority.substringAfterLast('@')
   if (hostPort.startsWith('[')) return null
+  if (':' in hostPort) {
+    val portStr = hostPort.substringAfter(':')
+    val port = portStr.toIntOrNull()
+    if (portStr.any { it !in '0'..'9' } || port == null || port !in 1..65535) return null
+  }
   val host = hostPort.substringBefore(':').lowercase().removeSuffix(".")
   val badHostChar = host.any { ch ->
     ch.isWhitespace() || Character.isSpaceChar(ch) || Character.isISOControl(ch)
   }
   return host.takeIf {
-    it.isNotEmpty() && !badHostChar && !it.startsWith('.') && ".." !in it
+    it.isNotEmpty() && !badHostChar && !it.startsWith('.') && !it.endsWith('.') && ".." !in it
   }
 }
 

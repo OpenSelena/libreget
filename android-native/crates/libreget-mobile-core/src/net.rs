@@ -552,7 +552,10 @@ pub fn build_with(eff: &Effective) -> reqwest::Client {
     build_with_redirect(eff, true)
 }
 
-pub fn build_with_redirect(eff: &Effective, follow_redirects: bool) -> reqwest::Client {
+pub fn try_build_with_redirect(
+    eff: &Effective,
+    follow_redirects: bool,
+) -> Result<reqwest::Client, reqwest::Error> {
     let mut b = reqwest::Client::builder()
         .user_agent(UA)
         .connect_timeout(Duration::from_secs(15));
@@ -576,7 +579,17 @@ pub fn build_with_redirect(eff: &Effective, follow_redirects: bool) -> reqwest::
     if let Some(tls) = platform_tls() {
         b = b.use_preconfigured_tls(tls);
     }
-    b.build().unwrap_or_else(|_| reqwest::Client::new())
+    b.build()
+}
+
+pub fn build_with_redirect(eff: &Effective, follow_redirects: bool) -> reqwest::Client {
+    try_build_with_redirect(eff, follow_redirects).unwrap_or_else(|e| {
+        tracing::error!(
+            "[net] failed to build HTTP client (follow_redirects={follow_redirects}, proxy_active={}): {e}",
+            eff.active()
+        );
+        reqwest::Client::new()
+    })
 }
 
 // ------------------------------------------------------------------ 手机上的证书校验

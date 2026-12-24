@@ -290,12 +290,20 @@ pub fn media_kind_of_ext(ext: &str) -> &'static str {
 /// 手机上架版据此说「这个网站在电脑上下」（crates/libreget-mobile）
 pub fn known_site(input: &str) -> Option<&'static str> {
     let url = Url::parse(input.trim()).ok()?;
-    let host = url
+    let host_raw = url
         .host_str()?
         .trim_start_matches("www.")
         .to_ascii_lowercase();
+    let rj_host = host_raw.strip_suffix('.').unwrap_or(&host_raw);
     PLAT.iter()
-        .find(|(k, _, _)| host == *k || host.ends_with(&format!(".{k}")))
+        .find(|(k, _, _)| {
+            let h = if matches!(*k, "radiojavan.com" | "rj.app") {
+                rj_host
+            } else {
+                host_raw.as_str()
+            };
+            h == *k || h.ends_with(&format!(".{k}"))
+        })
         .map(|(_, name, _)| *name)
 }
 
@@ -305,11 +313,16 @@ pub fn detect(input: &str) -> Option<Detected> {
         return None;
     }
     let host = url.host_str()?.trim_start_matches("www.").to_string();
+    let rj_host = host.strip_suffix('.').unwrap_or(&host);
     let path = url.path().to_ascii_lowercase();
-    if let Some((_, name, plat)) = PLAT
-        .iter()
-        .find(|(k, _, _)| host == *k || host.ends_with(&format!(".{k}")))
-    {
+    if let Some((_, name, plat)) = PLAT.iter().find(|(k, _, _)| {
+        let h = if matches!(*k, "radiojavan.com" | "rj.app") {
+            rj_host
+        } else {
+            host.as_str()
+        };
+        h == *k || h.ends_with(&format!(".{k}"))
+    }) {
         return Some(Detected {
             label: format!("{name} 视频"),
             plat: *plat,

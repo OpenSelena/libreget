@@ -396,9 +396,17 @@ pub fn site_name(url: &str) -> Option<&'static str> {
         ("radiojavan.com", "Radio Javan"),
         ("rj.app", "Radio Javan"),
     ];
+    let rj_host = host.strip_suffix('.').unwrap_or(&host);
     SITES
         .iter()
-        .find(|(d, _)| host == *d || host.ends_with(&format!(".{d}")))
+        .find(|(d, _)| {
+            let h = if matches!(*d, "radiojavan.com" | "rj.app") {
+                rj_host
+            } else {
+                host.as_str()
+            };
+            h == *d || h.ends_with(&format!(".{d}"))
+        })
         .map(|(_, n)| *n)
 }
 

@@ -33,7 +33,17 @@ pub fn info_from_json(v: &Value) -> MediaInfo {
         .map(|m| m.keys().filter(|k| *k != "live_chat").cloned().collect())
         .unwrap_or_default();
     subs.sort();
+    let is_storyboard = |f: &Value| {
+        f.get("ext")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.eq_ignore_ascii_case("mhtml"))
+            || (f.get("vcodec").and_then(Value::as_str) == Some("none")
+                && f.get("acodec").and_then(Value::as_str) == Some("none"))
+    };
     let is_audio_only_fmt = |f: &Value| {
+        if is_storyboard(f) {
+            return false;
+        }
         let vnone = f.get("vcodec").and_then(Value::as_str) == Some("none");
         let has_audio = match f.get("acodec").and_then(Value::as_str) {
             Some("none") => false,
@@ -46,7 +56,19 @@ pub fn info_from_json(v: &Value) -> MediaInfo {
         vnone && has_audio
     };
     let audio_only = match v.get("formats").and_then(Value::as_array) {
-        Some(fs) if !fs.is_empty() => fs.iter().all(is_audio_only_fmt),
+        Some(fs) if !fs.is_empty() => {
+            let mut saw_audio = false;
+            let mut all_ok = true;
+            for f in fs {
+                if is_audio_only_fmt(f) {
+                    saw_audio = true;
+                } else if !is_storyboard(f) {
+                    all_ok = false;
+                    break;
+                }
+            }
+            saw_audio && all_ok
+        }
         _ => is_audio_only_fmt(v),
     };
     MediaInfo {
@@ -76,6 +98,7 @@ pub struct Shape {
     pub vertical: bool,
     pub image: bool,
     pub audio: bool,
+    pub prefer_native_audio: bool,
 }
 
 impl Shape {
@@ -90,6 +113,10 @@ impl Shape {
                 .as_deref()
                 .is_some_and(|e| crate::detect::media_kind_of_ext(e) == "image"),
             audio: m.audio_only,
+            prefer_native_audio: m.audio_only
+                && m.extractor
+                    .as_deref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("radiojavan")),
         }
     }
 }
@@ -182,15 +209,30 @@ pub fn download_args(
         // 单张图片（picsum、Truth Social 引用帖）：照原样存，不装进 MP4（FIXES 第 8 项）
     } else if req.audio_only {
         a.push("-x".into());
-        // Sort native container first so yt-dlp avoids lossy cross-container transcodes.
+        // Scope native-container sorting to Radio Javan so YouTube/Bandcamp/SoundCloud keep
+        // yt-dlp's default audio quality ordering (e.g. opus 160k > m4a 128k, flac > mp3-128).
         let (sort, af) = match fmt.as_str() {
-            "MP3" => ("aext:mp3,abr,tbr", Some("mp3")),
-            "AAC" | "M4A" => ("aext:m4a:aac,abr,tbr", Some("m4a")),
-            "FLAC" => ("aext:flac,abr,tbr", Some("flac")),
-            "WAV" => ("aext:wav,abr,tbr", Some("wav")),
-            _ => ("abr,tbr", None),
+            "MP3" => (
+                shape.prefer_native_audio.then_some("aext:mp3,abr,tbr"),
+                Some("mp3"),
+            ),
+            "AAC" | "M4A" => (
+                shape.prefer_native_audio.then_some("aext:m4a:aac,abr,tbr"),
+                Some("m4a"),
+            ),
+            "FLAC" => (
+                shape.prefer_native_audio.then_some("aext:flac,abr,tbr"),
+                Some("flac"),
+            ),
+            "WAV" => (
+                shape.prefer_native_audio.then_some("aext:wav,abr,tbr"),
+                Some("wav"),
+            ),
+            _ => (shape.prefer_native_audio.then_some("abr,tbr"), None),
         };
-        a.extend(["-S".into(), sort.into()]);
+        if let Some(s) = sort {
+            a.extend(["-S".into(), s.into()]);
+        }
         if let Some(af) = af {
             a.extend([
                 "--audio-format".into(),
@@ -2938,6 +2980,7 @@ mod tests {
                 vertical: false,
                 image: true,
                 audio: false,
+                prefer_native_audio: false,
             },
             true,
         );
@@ -2954,6 +2997,7 @@ mod tests {
                 vertical: true,
                 image: false,
                 audio: false,
+                prefer_native_audio: false,
             },
             true,
         );
@@ -3056,6 +3100,7 @@ mod tests {
                 vertical: false,
                 image: true,
                 audio: false,
+                prefer_native_audio: false,
             },
             true,
         );
@@ -3084,6 +3129,12 @@ mod tests {
     fn args_audio() {
         let at = |a: &[String], k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
         let tmp = Path::new("/o/.libreget-tmp/x");
+        // Radio Javan audio-only prefers native container to avoid lossy cross-container transcodes.
+        let rj_audio_shape = Shape {
+            audio: true,
+            prefer_native_audio: true,
+            ..Shape::default()
+        };
         for (req_fmt, expected_sort, expected_af) in [
             ("MP3", "aext:mp3,abr,tbr", Some("mp3")),
             ("AAC", "aext:m4a:aac,abr,tbr", Some("m4a")),
@@ -3104,11 +3155,43 @@ mod tests {
                 None,
                 None,
                 false,
-                Shape::default(),
+                rj_audio_shape,
                 true,
             );
             assert_eq!(at(&a, "-f").as_deref(), Some("ba/b"), "{req_fmt}");
             assert_eq!(at(&a, "-S").as_deref(), Some(expected_sort), "{req_fmt}");
+            assert_eq!(
+                at(&a, "--audio-format").as_deref(),
+                expected_af,
+                "{req_fmt}"
+            );
+            assert!(a.contains(&"-x".to_string()), "{req_fmt}");
+        }
+
+        // Generic extractors (YouTube/Bandcamp/SoundCloud) keep yt-dlp's default audio sort.
+        for (req_fmt, expected_af) in [
+            ("MP3", Some("mp3")),
+            ("M4A", Some("m4a")),
+            ("FLAC", Some("flac")),
+            ("OPUS", None),
+        ] {
+            let r = AddRequest {
+                audio_only: true,
+                format: Some(req_fmt.into()),
+                ..Default::default()
+            };
+            let a = download_args(
+                &r,
+                Path::new("/o"),
+                tmp,
+                None,
+                None,
+                false,
+                Shape::default(),
+                true,
+            );
+            assert_eq!(at(&a, "-f").as_deref(), Some("ba/b"), "{req_fmt}");
+            assert_eq!(at(&a, "-S"), None, "{req_fmt} must not override -S");
             assert_eq!(
                 at(&a, "--audio-format").as_deref(),
                 expected_af,
@@ -3246,5 +3329,26 @@ mod tests {
             ]
         }));
         assert!(!empty_acodec.audio_only);
+
+        // Audio streams alongside a storyboard mhtml format remain audio_only.
+        let audio_plus_storyboard = info_from_json(&serde_json::json!({
+            "extractor_key": "RadioJavan",
+            "formats": [
+                {"format_id": "mp3-320", "ext": "mp3", "vcodec": "none", "acodec": "mp3"},
+                {"format_id": "sb0", "ext": "mhtml", "vcodec": "none", "acodec": "none"},
+            ]
+        }));
+        assert!(audio_plus_storyboard.audio_only);
+        assert!(Shape::of(Some(&audio_plus_storyboard)).prefer_native_audio);
+
+        let generic_audio = info_from_json(&serde_json::json!({
+            "extractor_key": "Soundcloud",
+            "formats": [
+                {"format_id": "flac", "ext": "flac", "vcodec": "none", "acodec": "flac"},
+                {"format_id": "sb0", "ext": "mhtml", "vcodec": "none"},
+            ]
+        }));
+        assert!(generic_audio.audio_only);
+        assert!(!Shape::of(Some(&generic_audio)).prefer_native_audio);
     }
 }
