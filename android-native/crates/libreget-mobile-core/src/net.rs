@@ -543,6 +543,101 @@ pub fn effective_from(mode: &str, manual: &str) -> Effective {
     }
 }
 
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(a) => {
+            let [x, y, z, _] = a.octets();
+            !(x == 0
+                || x == 10
+                || x == 127
+                || x >= 224
+                || (x == 100 && (64..=127).contains(&y))
+                || (x == 169 && y == 254)
+                || (x == 172 && (16..=31).contains(&y))
+                || (x == 192 && (y == 0 || y == 168 || (y == 88 && z == 99)))
+                || (x == 198 && (y == 18 || y == 19 || (y == 51 && z == 100)))
+                || (x == 203 && y == 0 && z == 113))
+        }
+        std::net::IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return is_public_ip(std::net::IpAddr::V4(v4));
+            }
+            let s = a.segments();
+            (s[0] & 0xe000) == 0x2000
+                && s[0] != 0x2002
+                && !(s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
+                && !(s[0] == 0x3fff && s[1] <= 0x0fff)
+        }
+    }
+}
+
+pub fn check_public_url(url: &reqwest::Url) -> Result<(), String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!("unsupported scheme: {}", url.scheme()));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("URLs with userinfo are not allowed".to_string());
+    }
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let host = name.trim_end_matches('.').to_ascii_lowercase();
+            if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+                return Err(format!("local host is not allowed: {name}"));
+            }
+            Ok(())
+        }
+        Some(url::Host::Ipv4(ip)) => {
+            if is_public_ip(ip.into()) {
+                Ok(())
+            } else {
+                Err(format!("non-public IP is not allowed: {ip}"))
+            }
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            if is_public_ip(ip.into()) {
+                Ok(())
+            } else {
+                Err(format!("non-public IP is not allowed: {ip}"))
+            }
+        }
+        None => Err("missing host".to_string()),
+    }
+}
+
+pub fn safe_redirect_policy(max_hops: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= max_hops {
+            return attempt.stop();
+        }
+        let is_downgrade = attempt
+            .previous()
+            .last()
+            .is_some_and(|prev| prev.scheme() == "https")
+            && attempt.url().scheme() == "http";
+        if is_downgrade || check_public_url(attempt.url()).is_err() {
+            return attempt.stop();
+        }
+        attempt.follow()
+    })
+}
+
+fn downgrade_redirect_policy(max_hops: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= max_hops {
+            return attempt.stop();
+        }
+        let is_downgrade = attempt
+            .previous()
+            .last()
+            .is_some_and(|prev| prev.scheme() == "https")
+            && attempt.url().scheme() == "http";
+        if is_downgrade {
+            return attempt.stop();
+        }
+        attempt.follow()
+    })
+}
+
 /// 共用的 HTTP 客户端（M3U8、直链 HEAD、自动更新、翻译接口）。
 pub fn build_client(s: &Settings) -> reqwest::Client {
     build_with(&effective(s))
@@ -551,6 +646,7 @@ pub fn build_client(s: &Settings) -> reqwest::Client {
 pub fn build_with(eff: &Effective) -> reqwest::Client {
     let mut b = reqwest::Client::builder()
         .user_agent(UA)
+        .redirect(downgrade_redirect_policy(10))
         .connect_timeout(Duration::from_secs(15));
     if eff.unknown {
         // 读不到系统代理：交给 reqwest 自己读（macos-system-configuration / 环境变量）
@@ -1006,5 +1102,133 @@ org.gnome.system.proxy.https port 7890
             (Some("10.0.0.2:3128"), Some("10.0.0.2:3128"))
         );
         assert_eq!(from_env(|_| None), SystemProxy::default());
+    }
+
+    #[test]
+    fn is_public_ip_rules() {
+        use std::net::IpAddr;
+        for raw in ["1.1.1.1", "8.8.8.8"] {
+            let ip: IpAddr = raw.parse().unwrap();
+            assert!(is_public_ip(ip), "{raw}");
+        }
+        let ip: IpAddr = "2606:4700:4700::1111".parse().unwrap();
+        assert!(is_public_ip(ip));
+        for raw in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "224.0.0.1",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "2001:db8::1",
+            "2002::1",
+            "::ffff:127.0.0.1",
+        ] {
+            let ip: IpAddr = raw.parse().unwrap();
+            assert!(!is_public_ip(ip), "{raw}");
+        }
+    }
+
+    #[test]
+    fn check_public_url_rules() {
+        for raw in [
+            "https://example.com/file.zip",
+            "http://1.1.1.1/file.zip",
+            "https://[2606:4700:4700::1111]/file.zip",
+        ] {
+            assert!(check_public_url(&raw.parse().unwrap()).is_ok(), "{raw}");
+        }
+        for raw in [
+            "https://user:pass@example.com/file.zip",
+            "https://user@example.com/file.zip",
+            "file:///etc/passwd",
+            "ftp://example.com/file",
+            "http://localhost/file",
+            "http://app.localhost/file",
+            "http://printer.local/file",
+            "http://127.0.0.1:8080/file",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::ffff:127.0.0.1]/file",
+        ] {
+            assert!(check_public_url(&raw.parse().unwrap()).is_err(), "{raw}");
+        }
+    }
+
+    async fn spawn_http_server(
+        response: String,
+    ) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let response = response.clone();
+                let server_hits = server_hits.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 8192];
+                    let _ = stream.read(&mut buf).await;
+                    server_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+        (port, hits)
+    }
+
+    #[tokio::test]
+    async fn safe_redirect_policy_stops_redirect_to_private_ip() {
+        let (port_b, hits_b) = spawn_http_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+        )
+        .await;
+        let location = format!("http://127.0.0.1:{port_b}/final");
+        let (port_a, _) = spawn_http_server(format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(safe_redirect_policy(10))
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port_a}/start"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 302);
+        assert_eq!(hits_b.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn build_with_redirect_policy_still_follows_http_redirects() {
+        let (port_b, hits_b) = spawn_http_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+        )
+        .await;
+        let location = format!("http://127.0.0.1:{port_b}/final");
+        let (port_a, _) = spawn_http_server(format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        let client = build_with(&Effective::direct());
+        let resp = client
+            .get(format!("http://127.0.0.1:{port_a}/start"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(hits_b.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

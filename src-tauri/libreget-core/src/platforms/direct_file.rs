@@ -41,14 +41,77 @@ fn filename_from_url(url: &str) -> String {
         .unwrap_or_else(|| "download".to_string())
 }
 
+type ClientCache = std::sync::LazyLock<tokio::sync::RwLock<Option<(u64, reqwest::Client)>>>;
+
+static PROBE_CLIENT_CACHE: ClientCache =
+    std::sync::LazyLock::new(|| tokio::sync::RwLock::new(None));
+static DOWNLOAD_CLIENT_CACHE: ClientCache =
+    std::sync::LazyLock::new(|| tokio::sync::RwLock::new(None));
+
+fn is_rejected_url(parsed: &url::Url) -> bool {
+    !matches!(parsed.scheme(), "http" | "https") || crate::core::redirect::is_private_host(parsed)
+}
+
 async fn probe_client() -> Option<reqwest::Client> {
-    http_client::apply_global_proxy(reqwest::Client::builder())
+    let epoch = http_client::client_epoch();
+    {
+        let cache = PROBE_CLIENT_CACHE.read().await;
+        if let Some((cached_epoch, client)) = cache.as_ref() {
+            if *cached_epoch == epoch {
+                return Some(client.clone());
+            }
+        }
+    }
+    let client = http_client::apply_global_proxy_public(reqwest::Client::builder())
         .timeout(std::time::Duration::from_secs(10))
         .build()
-        .ok()
+        .ok()?;
+    let mut cache = PROBE_CLIENT_CACHE.write().await;
+    *cache = Some((epoch, client.clone()));
+    Some(client)
+}
+
+async fn download_client(
+    jar: Option<std::sync::Arc<reqwest::cookie::Jar>>,
+    user_agent: Option<&str>,
+) -> anyhow::Result<reqwest::Client> {
+    if jar.is_none() && user_agent.is_none() {
+        let epoch = http_client::client_epoch();
+        {
+            let cache = DOWNLOAD_CLIENT_CACHE.read().await;
+            if let Some((cached_epoch, client)) = cache.as_ref() {
+                if *cached_epoch == epoch {
+                    return Ok(client.clone());
+                }
+            }
+        }
+        let client = http_client::apply_global_proxy_public(reqwest::Client::builder())
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| anyhow!("Failed to build HTTP client: {}", e))?;
+        let mut cache = DOWNLOAD_CLIENT_CACHE.write().await;
+        *cache = Some((epoch, client.clone()));
+        return Ok(client);
+    }
+
+    let mut builder = http_client::apply_global_proxy_public(reqwest::Client::builder())
+        .connect_timeout(std::time::Duration::from_secs(30));
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
+    if let Some(jar) = jar {
+        builder = builder.cookie_provider(jar);
+    }
+    builder
+        .build()
+        .map_err(|e| anyhow!("Failed to build HTTP client: {}", e))
 }
 
 async fn probe_file(url: &str) -> Option<crate::core::http_fetcher::RemoteProbe> {
+    let parsed = url::Url::parse(url).ok()?;
+    if is_rejected_url(&parsed) {
+        return None;
+    }
     let client = probe_client().await?;
     crate::core::http_fetcher::probe_remote(&client, url, None, std::time::Duration::from_secs(8))
         .await
@@ -218,6 +281,16 @@ impl PlatformDownloader for DirectFileDownloader {
             .filter(|u| !u.is_empty())
             .ok_or_else(|| anyhow!("No URL available"))?;
 
+        let parsed_url = url::Url::parse(file_url).map_err(|_| anyhow!("Invalid URL"))?;
+        if !matches!(parsed_url.scheme(), "http" | "https") {
+            return Err(anyhow!("Unsupported URL scheme: {}", parsed_url.scheme()));
+        }
+        if crate::core::redirect::is_private_host(&parsed_url) {
+            return Err(anyhow!(
+                "Refusing to download from a private or local address"
+            ));
+        }
+
         let filename = sanitize_filename::sanitize(&info.title);
         let filename = if filename.is_empty() {
             filename_from_url(file_url)
@@ -226,26 +299,14 @@ impl PlatformDownloader for DirectFileDownloader {
         };
         let output_path = opts.output_dir.join(&filename);
 
-        let mut builder = http_client::apply_global_proxy(reqwest::Client::builder())
-            .connect_timeout(std::time::Duration::from_secs(30));
-
-        if let Some(ua) = opts.user_agent.as_deref() {
-            builder = builder.user_agent(ua);
-        }
-
         let jar =
             crate::core::cookie_parser::load_extension_cookies_for_url(file_url).or_else(|| {
                 opts.referer
                     .as_deref()
                     .and_then(crate::core::cookie_parser::load_extension_cookies_for_url)
             });
-        if let Some(jar) = jar {
-            builder = builder.cookie_provider(jar);
-        }
 
-        let client = builder
-            .build()
-            .map_err(|e| anyhow!("Failed to build HTTP client: {}", e))?;
+        let client = download_client(jar, opts.user_agent.as_deref()).await?;
 
         let mut headers = reqwest::header::HeaderMap::new();
         if let Some(ref r) = opts.referer {
