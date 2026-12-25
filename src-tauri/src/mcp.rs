@@ -1,6 +1,6 @@
 //! Servidor MCP embutido (estudos 22 e 23): as tools da seção Tools expostas
-//! como ferramentas MCP em `POST /mcp` no bridge local, com o mesmo bearer
-//! da extensão. Transporte "Streamable HTTP" só com respostas JSON (sem SSE),
+//! como ferramentas MCP em `POST /mcp` no bridge local, com um bearer MCP
+//! dedicado (nunca o da extensão). Transporte "Streamable HTTP" só com respostas JSON (sem SSE),
 //! que é o que Claude Code, Cursor, Goose e o `mcp-remote` do Claude Desktop
 //! aceitam. Sem crate de MCP: o protocolo aqui é JSON-RPC com quatro métodos.
 
@@ -604,8 +604,21 @@ pub async fn handle(app: &AppHandle, msg: &Value) -> Option<Value> {
     })
 }
 
+pub const MAX_BATCH_ITEMS: usize = 50;
+
+pub fn batch_too_large(body: &Value) -> bool {
+    body.as_array().is_some_and(|a| a.len() > MAX_BATCH_ITEMS)
+}
+
 /// Corpo inteiro (mensagem única ou lote) → resposta pronta para o HTTP.
 pub async fn handle_body(app: &AppHandle, body: &Value) -> Option<Value> {
+    if batch_too_large(body) {
+        return Some(rpc_error(
+            Value::Null,
+            -32600,
+            format!("batch too large: max {} items", MAX_BATCH_ITEMS),
+        ));
+    }
     match body {
         Value::Array(items) => {
             let mut out = Vec::new();
@@ -624,8 +637,10 @@ pub async fn handle_body(app: &AppHandle, body: &Value) -> Option<Value> {
     }
 }
 
-/// Trechos de configuração para os clientes, com a URL e o token deste app.
-pub fn client_snippets(url: &str, token: &str) -> Vec<(String, String)> {
+/// Trechos de configuração para os clientes, com a URL e o token MCP
+/// dedicado deste app (nunca o token da extensão).
+pub fn client_snippets(url: &str, mcp_token: &str) -> Vec<(String, String)> {
+    let token = mcp_token;
     let auth = format!("Authorization: Bearer {}", token);
     vec![
         ("Claude Code".into(), format!("claude mcp add --transport http libreget {} --header \"{}\"", url, auth)),
@@ -772,6 +787,15 @@ mod tests {
             }),
             "error"
         );
+    }
+
+    #[test]
+    fn batch_over_limit_is_rejected() {
+        let at_limit = Value::Array(vec![json!({}); MAX_BATCH_ITEMS]);
+        assert!(!batch_too_large(&at_limit));
+        let over = Value::Array(vec![json!({}); MAX_BATCH_ITEMS + 1]);
+        assert!(batch_too_large(&over));
+        assert!(!batch_too_large(&json!({ "jsonrpc": "2.0" })));
     }
 
     #[test]

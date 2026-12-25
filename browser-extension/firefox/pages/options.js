@@ -278,7 +278,7 @@ if (typeof document !== "undefined") {
   // --- Auto-pairing -----------------------------------------------------------
   // The desktop app opens a single-use ~120s pairing window when the user
   // clicks "Pair extension" in Settings. While this page is visible we poll
-  // `GET /v1/pair` every 5 seconds so pairing completes within seconds of that
+  // `POST /v1/pair` every 5 seconds so pairing completes within seconds of that
   // click (the background service worker only retries once per minute).
   const AUTOPAIR_POLL_MS = 5000;
   let pairPollTimer = null;

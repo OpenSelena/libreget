@@ -26,10 +26,11 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 static ACTIVE_TOKEN: RwLock<Option<String>> = RwLock::new(None);
+static ACTIVE_MCP_TOKEN: RwLock<Option<String>> = RwLock::new(None);
 
 pub fn update_token(new_token: &str) {
     if let Ok(mut lock) = ACTIVE_TOKEN.write() {
@@ -39,6 +40,16 @@ pub fn update_token(new_token: &str) {
 
 pub fn active_token() -> Option<String> {
     ACTIVE_TOKEN.read().ok().and_then(|l| l.clone())
+}
+
+pub fn update_mcp_token(new_token: &str) {
+    if let Ok(mut lock) = ACTIVE_MCP_TOKEN.write() {
+        *lock = Some(new_token.to_string());
+    }
+}
+
+pub fn active_mcp_token() -> Option<String> {
+    ACTIVE_MCP_TOKEN.read().ok().and_then(|l| l.clone())
 }
 
 use axum::{
@@ -56,7 +67,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
 use tokio_util::io::ReaderStream;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use crate::extension_storage::{
     cookie_limit, write_extension_metadata, ExtensionCookie, ExtensionPayload,
@@ -269,6 +280,7 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
             HeaderName::from_static("content-range"),
             format!("bytes */{total}").parse().expect("valid header"),
         );
+        add_media_security_headers(&mut headers);
         return (status, headers, Body::empty()).into_response();
     }
     let length = end - start + 1;
@@ -299,8 +311,20 @@ async fn media_stream(AxumPath(token): AxumPath<String>, headers: HeaderMap) -> 
                 .expect("valid header"),
         );
     }
+    add_media_security_headers(&mut response_headers);
 
     (status, response_headers, Body::from_stream(stream)).into_response()
+}
+
+fn add_media_security_headers(headers: &mut HeaderMap) {
+    headers.insert(
+        HeaderName::from_static("cache-control"),
+        "private, no-store".parse().expect("valid header"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        "nosniff".parse().expect("valid header"),
+    );
 }
 
 /// One parsed `Range` header. Multi-range requests are refused (nobody sends
@@ -313,7 +337,10 @@ enum ByteRange {
 /// `bytes=start-end`, `bytes=start-` or `bytes=-suffix`.
 fn parse_byte_range(raw: &str) -> Result<ByteRange, ()> {
     let spec = raw.strip_prefix("bytes=").ok_or(())?;
-    let spec = spec.split(',').next().ok_or(())?.trim();
+    if spec.contains(',') {
+        return Err(());
+    }
+    let spec = spec.trim();
     let (start_str, end_str) = spec.split_once('-').ok_or(())?;
     if start_str.is_empty() {
         let suffix: u64 = end_str.trim().parse().map_err(|_| ())?;
@@ -334,9 +361,12 @@ fn parse_byte_range(raw: &str) -> Result<ByteRange, ()> {
 #[derive(Clone)]
 pub struct BridgeState {
     pub app: AppHandle,
-    /// Authoritative copy of the bearer token, kept in `Arc` so cloning the
-    /// state for each handler doesn't allocate, and so reading it is lock-free.
+    /// Extension bearer token, kept in `Arc` so cloning the state for each
+    /// handler doesn't allocate.
     pub token: Arc<String>,
+    /// Separate MCP bearer token. `/mcp` accepts only this; extension and
+    /// slides routes accept only `token`.
+    pub mcp_token: Arc<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -389,6 +419,239 @@ pub fn generate_token() -> String {
     let mut buf = [0u8; 32];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+}
+
+fn is_valid_port_suffix(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().map(|p| p > 0).unwrap_or(false)
+}
+
+/// True for `127.0.0.1`, `localhost`, `[::1]`, each with an optional port.
+/// Rejects userinfo, paths, queries and fragments (DNS-rebinding hosts).
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim();
+    if host.is_empty()
+        || host.contains('@')
+        || host.contains('/')
+        || host.contains('?')
+        || host.contains('#')
+        || host.contains('\\')
+    {
+        return false;
+    }
+    if let Some(ipv6) = host.strip_prefix('[') {
+        return match ipv6.split_once(']') {
+            Some((inner, rest)) => {
+                inner == "::1"
+                    && (rest.is_empty() || rest.strip_prefix(':').is_some_and(is_valid_port_suffix))
+            }
+            None => false,
+        };
+    }
+    let (hostname, port_ok) = match host.split_once(':') {
+        Some((hostname, port)) => {
+            // `127.0.0.1:80:90` and friends: any extra ':' fails the digit check.
+            (hostname, is_valid_port_suffix(port))
+        }
+        None => (host, true),
+    };
+    port_ok
+        && matches!(
+            hostname.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(origin.trim()) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
+/// `chrome-extension://<32 chars a-p>` (exact, optional trailing `/`).
+fn is_chrome_extension_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("chrome-extension://")
+        .is_some_and(|id| {
+            let id = id.strip_suffix('/').unwrap_or(id);
+            id.len() == 32 && id.bytes().all(|b| matches!(b, b'a'..=b'p'))
+        })
+}
+
+fn is_moz_extension_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("moz-extension://")
+        .is_some_and(|id| is_uuid_str(id.strip_suffix('/').unwrap_or(id)))
+}
+
+fn is_safari_extension_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("safari-web-extension://")
+        .is_some_and(|id| {
+            let id = id.strip_suffix('/').unwrap_or(id);
+            !id.is_empty()
+                && id.len() <= 253
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+                && !id.contains("..")
+        })
+}
+
+fn is_uuid_str(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                *b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// CORS predicate for extension routes: extension schemes, Tauri, loopback.
+/// Never used on `/mcp` or `/media/{token}`.
+fn is_allowed_cors_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    is_chrome_extension_origin(o)
+        || is_moz_extension_origin(o)
+        || is_safari_extension_origin(o)
+        || o == "tauri://localhost"
+        || o == "http://tauri.localhost"
+        || o == "https://tauri.localhost"
+        || is_loopback_origin(o)
+}
+
+/// CORS predicate for slides routes: the bookmarklet runs on Google Slides.
+fn is_allowed_slides_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    o == "https://docs.google.com" || is_allowed_cors_origin(o)
+}
+
+async fn require_loopback_host(
+    request: axum::http::Request<Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let valid = request
+        .headers()
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_loopback_host);
+    if !valid {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+fn mcp_token_path() -> Option<PathBuf> {
+    crate::core::paths::app_data_dir().map(|d| d.join("mcp-token.txt"))
+}
+
+fn write_token_to_file(path: &Path, token: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(token.as_bytes())
+            .map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, token).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn persist_mcp_token_file(token: &str) -> Result<(), String> {
+    let path = mcp_token_path().ok_or("no data dir")?;
+    let parent = path.parent().ok_or("no data dir")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let tmp_path = parent.join(format!(
+        "mcp-token.txt.tmp-{}-{}",
+        std::process::id(),
+        generate_token()
+    ));
+    let written = write_token_to_file(&tmp_path, token);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&tmp_path, &path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// Load the persisted MCP token, generating and persisting a fresh CSPRNG
+/// one when missing. The MCP token is stored beside settings because
+/// `BridgeSettings` (libreget-core) has no `mcp_token` field; it must stay
+/// distinct from the extension token.
+pub fn load_or_create_mcp_token(app: &AppHandle) -> Result<String, String> {
+    let _ = app;
+    if let Some(existing) = active_mcp_token().filter(|t| !t.trim().is_empty()) {
+        // Keep the in-memory value in sync with the file if it was rotated.
+        if let Some(path) = mcp_token_path() {
+            if let Ok(on_disk) = std::fs::read_to_string(&path) {
+                let on_disk = on_disk.trim().to_string();
+                if !on_disk.is_empty()
+                    && on_disk != existing
+                    && on_disk != active_token().unwrap_or_default()
+                {
+                    update_mcp_token(&on_disk);
+                    return Ok(on_disk);
+                }
+            }
+        }
+        return Ok(existing);
+    }
+    if let Some(path) = mcp_token_path() {
+        if let Ok(on_disk) = std::fs::read_to_string(&path) {
+            let candidate = on_disk.trim().to_string();
+            let ext = active_token().unwrap_or_default();
+            if !candidate.is_empty() && candidate != ext {
+                update_mcp_token(&candidate);
+                return Ok(candidate);
+            }
+        }
+    }
+    let mut token = generate_token();
+    // Never silently reuse the extension token as the MCP token.
+    while token == active_token().unwrap_or_default() {
+        token = generate_token();
+    }
+    persist_mcp_token_file(&token)?;
+    update_mcp_token(&token);
+    Ok(token)
+}
+
+pub fn get_mcp_token(app: &AppHandle) -> Result<String, String> {
+    load_or_create_mcp_token(app)
+}
+
+pub fn rotate_mcp_token(app: &AppHandle) -> Result<String, String> {
+    let mut token = generate_token();
+    while token == active_token().unwrap_or_default() || Some(&token) == active_mcp_token().as_ref()
+    {
+        token = generate_token();
+    }
+    persist_mcp_token_file(&token)?;
+    update_mcp_token(&token);
+    Ok(token)
 }
 
 /// Bind a TCP listener on `127.0.0.1:port` with `SO_REUSEADDR` enabled so
@@ -483,48 +746,83 @@ pub async fn spawn(app: AppHandle) {
     };
 
     update_token(&token);
+    let mcp_token = match load_or_create_mcp_token(&app) {
+        Ok(t) => t,
+        Err(error) => {
+            tracing::warn!("failed to persist MCP token: {}", error);
+            return;
+        }
+    };
     BOUND_PORT.store(port, Ordering::SeqCst);
 
     let state = BridgeState {
         app: app.clone(),
         token: Arc::new(token),
+        mcp_token: Arc::new(mcp_token),
     };
 
-    let cors = CorsLayer::new()
-        // The token is the actual auth boundary, so we accept any browser
-        // origin (extension or webpage). Requests without a valid bearer are
-        // still rejected by the handler.
-        .allow_origin(Any)
+    // Per-route CORS: extension routes get a scoped predicate; slides get
+    // the Google Slides origin; `/mcp`, `/v1/pair` and `/media/{token}` get
+    // no permissive CORS at all.
+    let extension_cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin.to_str().map(is_allowed_cors_origin).unwrap_or(false)
+        }))
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers(Any);
+    let slides_cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin
+                .to_str()
+                .map(is_allowed_slides_origin)
+                .unwrap_or(false)
+        }))
+        .allow_methods([Method::POST, Method::OPTIONS])
+        .allow_headers(Any);
 
-    let router = Router::new()
+    let extension_router = Router::new()
         .route("/v1/health", get(health))
-        .route("/v1/pair", get(pair))
-        // Media grants are their own capability: the token in the path is
-        // unguessable and short-lived, so this stays out of the bearer check.
-        .route("/media/{token}", get(media_stream))
         .route(
             "/v1/enqueue",
-            // The extension may attach the full text of a captured HLS playlist
-            // (`manifestText`), which it caps at 4 MiB. Axum's default cap is
-            // 2 MiB, and hitting it fails the whole enqueue with a 413 — the
-            // download would not merely lose its manifest, it would never be
-            // queued at all.
             post(enqueue).layer(DefaultBodyLimit::max(ENQUEUE_BODY_LIMIT)),
         )
         .route("/v1/queue", get(queue_state))
         .route("/v1/log/{id}", get(download_log))
-        .route("/v1/cookies", post(cookies_export))
-        .route("/mcp", post(mcp_post).get(mcp_get).delete(mcp_get))
-        .route("/api/reset", post(slides_reset))
+        .route(
+            "/v1/cookies",
+            post(cookies_export).layer(DefaultBodyLimit::max(ENQUEUE_BODY_LIMIT)),
+        )
+        .layer(extension_cors);
+
+    let slides_router = Router::new()
+        .route(
+            "/api/reset",
+            post(slides_reset).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route(
             "/api/slide",
             post(slides_receive).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
-        .route("/api/compile", post(slides_compile))
+        .route(
+            "/api/compile",
+            post(slides_compile).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .layer(slides_cors);
+
+    let router = Router::new()
+        .merge(extension_router)
+        .merge(slides_router)
+        .route("/v1/pair", post(pair))
+        .route("/media/{token}", get(media_stream))
+        .route(
+            "/mcp",
+            post(mcp_post)
+                .get(mcp_get)
+                .delete(mcp_get)
+                .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .with_state(state)
-        .layer(cors);
+        .layer(axum::middleware::from_fn(require_loopback_host));
 
     tracing::info!("local bridge listening on http://127.0.0.1:{port}");
 
@@ -574,9 +872,16 @@ async fn health() -> Json<HealthResponse> {
 /// app. The window is single-use (closed on the first successful hand-out).
 pub const PAIR_WINDOW_SECS: i64 = 120;
 
-/// Unix-ms deadline until which `GET /v1/pair` will return the token.
-/// `0` means the pairing window is closed.
-static PAIR_OPEN_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+struct PairWindow {
+    until_ms: i64,
+    origin: Option<String>,
+}
+
+static PAIR_WINDOW: OnceLock<Mutex<Option<PairWindow>>> = OnceLock::new();
+
+fn pair_window() -> &'static Mutex<Option<PairWindow>> {
+    PAIR_WINDOW.get_or_init(|| Mutex::new(None))
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -587,12 +892,43 @@ fn now_ms() -> i64 {
 
 /// Opens the user-consented pairing window. Returns the window length (s).
 pub fn open_pairing_window() -> i64 {
-    PAIR_OPEN_UNTIL_MS.store(now_ms() + PAIR_WINDOW_SECS * 1000, Ordering::SeqCst);
+    open_pairing_window_at(pair_window(), now_ms() + PAIR_WINDOW_SECS * 1000);
     PAIR_WINDOW_SECS
 }
 
-fn pairing_open() -> bool {
-    PAIR_OPEN_UNTIL_MS.load(Ordering::SeqCst) > now_ms()
+fn open_pairing_window_at(window: &Mutex<Option<PairWindow>>, until_ms: i64) {
+    if let Ok(mut guard) = window.lock() {
+        *guard = Some(PairWindow {
+            until_ms,
+            origin: None,
+        });
+    }
+}
+
+/// Atomic single-use claim: clears the window inside the same lock acquisition
+/// that checks it, so two concurrent pair requests cannot both win.
+fn claim_pairing_window_at(window: &Mutex<Option<PairWindow>>, origin: &str, now: i64) -> bool {
+    let Ok(mut guard) = window.lock() else {
+        return false;
+    };
+    let Some(current) = guard.as_ref() else {
+        return false;
+    };
+    if current.until_ms <= now {
+        *guard = None;
+        return false;
+    }
+    if let Some(bound) = &current.origin {
+        if bound != origin {
+            return false;
+        }
+    }
+    guard.take();
+    true
+}
+
+fn claim_pairing_window(origin: &str) -> bool {
+    claim_pairing_window_at(pair_window(), origin, now_ms())
 }
 
 #[derive(Debug, Serialize)]
@@ -604,37 +940,35 @@ struct PairResponse {
 
 fn is_allowed_pair_origin(origin: &str) -> bool {
     let o = origin.trim();
-    if o.starts_with("chrome-extension://")
-        || o.starts_with("moz-extension://")
-        || o.starts_with("safari-web-extension://")
-        || o.starts_with("tauri://")
-    {
-        return true;
+    is_chrome_extension_origin(o)
+        || is_moz_extension_origin(o)
+        || is_safari_extension_origin(o)
+        || o == "tauri://localhost"
+}
+
+fn pair_origin(headers: &HeaderMap) -> Option<String> {
+    let origin = headers.get("origin")?.to_str().ok()?.trim();
+    if is_allowed_pair_origin(origin) {
+        Some(origin.to_string())
+    } else {
+        None
     }
-    if let Ok(parsed) = url::Url::parse(o) {
-        if matches!(parsed.scheme(), "http" | "https") {
-            return matches!(parsed.host_str(), Some("localhost" | "127.0.0.1"));
-        }
-    }
-    false
 }
 
 async fn pair(State(state): State<BridgeState>, headers: HeaderMap) -> Response {
-    if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
-        if !is_allowed_pair_origin(origin) {
-            tracing::warn!("[bridge] rejected pairing request from untrusted origin: {origin}");
-            return (
-                StatusCode::FORBIDDEN,
-                Json(PairResponse {
-                    ok: false,
-                    token: None,
-                }),
-            )
-                .into_response();
-        }
-    }
+    let Some(origin) = pair_origin(&headers) else {
+        tracing::warn!("[bridge] pairing request rejected (missing or untrusted Origin)");
+        return (
+            StatusCode::FORBIDDEN,
+            Json(PairResponse {
+                ok: false,
+                token: None,
+            }),
+        )
+            .into_response();
+    };
 
-    if !pairing_open() {
+    if !claim_pairing_window(&origin) {
         return (
             StatusCode::FORBIDDEN,
             Json(PairResponse {
@@ -644,7 +978,6 @@ async fn pair(State(state): State<BridgeState>, headers: HeaderMap) -> Response 
         )
             .into_response();
     }
-    PAIR_OPEN_UNTIL_MS.store(0, Ordering::SeqCst);
     tracing::info!("[bridge] pairing token handed out (window closed, single-use)");
 
     // Tell the Settings UI that pairing actually succeeded, so it can flip
@@ -680,35 +1013,67 @@ fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, body).into_response()
 }
 
-fn check_bearer(headers: &HeaderMap, fallback: &str) -> bool {
-    let header = match headers.get("authorization") {
-        Some(v) => v,
-        None => return false,
-    };
-    let raw = match header.to_str() {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    let provided = match raw
-        .strip_prefix("Bearer ")
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get("authorization")?.to_str().ok()?;
+    raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))
-    {
-        Some(s) => s.trim(),
-        None => return false,
+        .map(str::trim)
+}
+
+fn token_matches(provided: &str, expected: &str) -> bool {
+    !expected.is_empty()
+        && constant_time_eq::constant_time_eq(provided.as_bytes(), expected.as_bytes())
+}
+
+fn check_bearer(headers: &HeaderMap, fallback: &str) -> bool {
+    let Some(provided) = bearer_token(headers) else {
+        return false;
     };
     let current_token = active_token();
     let expected = current_token.as_deref().unwrap_or(fallback);
-    constant_time_eq::constant_time_eq(provided.as_bytes(), expected.as_bytes())
+    token_matches(provided, expected)
+}
+
+fn check_mcp_bearer(headers: &HeaderMap, fallback: &str) -> bool {
+    let Some(provided) = bearer_token(headers) else {
+        return false;
+    };
+    let current_mcp = active_mcp_token();
+    let expected_mcp = current_mcp.as_deref().unwrap_or(fallback);
+    if !token_matches(provided, expected_mcp) {
+        return false;
+    }
+    // The extension token must never double as the MCP token; fail closed
+    // even if the two tokens somehow collide.
+    let ext = active_token().unwrap_or_default();
+    if !ext.is_empty() && token_matches(provided, &ext) {
+        return false;
+    }
+    true
+}
+
+fn parse_json_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Response> {
+    serde_json::from_slice(body).map_err(|e| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("invalid JSON body: {e}"),
+        )
+    })
 }
 
 async fn enqueue(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    Json(request): Json<EnqueueRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
+    let request: EnqueueRequest = match parse_json_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
 
     if let Some(client_version) = request.protocol_version {
         if client_version > HOST_MAX_PROTOCOL_VERSION {
@@ -814,11 +1179,15 @@ async fn enqueue(
 async fn cookies_export(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    Json(request): Json<CookiesRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
+    let request: CookiesRequest = match parse_json_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
 
     if let Some(client_version) = request.protocol_version {
         if client_version > HOST_MAX_PROTOCOL_VERSION {
@@ -890,14 +1259,21 @@ pub fn build_pairing_url(port: u16) -> String {
 
 // ── MCP (Streamable HTTP, só JSON) ─────────────────────────────────────
 
-/// `POST /mcp`: JSON-RPC do MCP. Mesmo bearer da extensão; 403 quando a
-/// tool "Servidor MCP" está desligada; 202 sem corpo para notificações.
+fn has_origin(headers: &HeaderMap) -> bool {
+    headers.contains_key("origin")
+}
+
+/// `POST /mcp`: JSON-RPC do MCP. Aceita apenas o bearer MCP dedicado (nunca
+/// o da extensão); rejeita qualquer `Origin`; 403 quando a tool está desligada.
 async fn mcp_post(
     State(state): State<BridgeState>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !check_bearer(&headers, &state.token) {
+    if has_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !check_mcp_bearer(&headers, &state.mcp_token) {
         return unauthorized();
     }
     if !crate::mcp::enabled() {
@@ -920,7 +1296,10 @@ async fn mcp_post(
 }
 
 /// Sem canal SSE: quem pedir GET recebe 405 e continua só com POST.
-async fn mcp_get() -> Response {
+async fn mcp_get(headers: HeaderMap) -> Response {
+    if has_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 
@@ -973,6 +1352,17 @@ struct SlideResetBody {
     title: Option<String>,
 }
 
+/// Optional JSON body for `/api/reset` and `/api/compile`: empty or
+/// whitespace-only bytes parse as the default (no title). Callers must
+/// check the bearer before calling this, so unauthenticated requests
+/// never reach JSON parsing.
+fn parse_optional_slide_reset_body(body: &[u8]) -> Result<SlideResetBody, Response> {
+    if body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(SlideResetBody::default());
+    }
+    parse_json_body(body)
+}
+
 #[derive(Debug, Deserialize)]
 struct SlideReceiveBody {
     index: usize,
@@ -981,19 +1371,65 @@ struct SlideReceiveBody {
     title: Option<String>,
 }
 
+const SLIDES_MAX_COUNT: usize = 200;
+const SLIDES_MAX_INDEX: usize = 10_000;
+const SLIDES_MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+const SLIDES_MAX_TITLE_BYTES: usize = 512;
+
+fn slides_title_too_long(title: Option<&str>) -> bool {
+    title.is_some_and(|t| t.len() > SLIDES_MAX_TITLE_BYTES)
+}
+
+/// Pure admission check for one incoming slide, unit-testable without the
+/// global buffer. `replaced_len` is the byte length of the slide being
+/// replaced at the same index, or 0 for a new slide.
+fn check_slide_admission(
+    existing_count: usize,
+    existing_bytes: usize,
+    replaced_len: usize,
+    is_replace: bool,
+    index: usize,
+    incoming_len: usize,
+) -> Result<(), StatusCode> {
+    if index >= SLIDES_MAX_INDEX {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if !is_replace && existing_count >= SLIDES_MAX_COUNT {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let total = existing_bytes - replaced_len.min(existing_bytes) + incoming_len;
+    if total > SLIDES_MAX_TOTAL_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    Ok(())
+}
+
+fn slides_error(status: StatusCode, detail: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({ "status": "error", "detail": detail })),
+    )
+        .into_response()
+}
+
 async fn slides_reset(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    body: Option<Json<SlideResetBody>>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
+    let parsed: SlideResetBody = match parse_optional_slide_reset_body(&body) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    if slides_title_too_long(parsed.title.as_deref()) {
+        return slides_error(StatusCode::BAD_REQUEST, "title too long");
+    }
     if let Ok(mut guard) = slides_buffer().lock() {
         guard.slides.clear();
-        guard.title = body
-            .and_then(|b| b.0.title)
-            .filter(|t| !t.trim().is_empty());
+        guard.title = parsed.title.filter(|t| !t.trim().is_empty());
     }
     let _ = state.app.emit(
         "gslides-bridge-progress",
@@ -1009,12 +1445,40 @@ async fn slides_reset(
 async fn slides_receive(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    Json(data): Json<SlideReceiveBody>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
+    let data: SlideReceiveBody = match parse_json_body(&body) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if slides_title_too_long(data.title.as_deref()) {
+        return slides_error(StatusCode::BAD_REQUEST, "title too long");
+    }
+    if data.index >= SLIDES_MAX_INDEX {
+        return slides_error(StatusCode::BAD_REQUEST, "slide index too large");
+    }
     let count = if let Ok(mut guard) = slides_buffer().lock() {
+        let existing_bytes: usize = guard.slides.iter().map(|(_, s)| s.len()).sum();
+        let replaced_len = guard
+            .slides
+            .iter()
+            .find(|(idx, _)| *idx == data.index)
+            .map(|(_, s)| s.len())
+            .unwrap_or(0);
+        let is_replace = guard.slides.iter().any(|(idx, _)| *idx == data.index);
+        if let Err(status) = check_slide_admission(
+            guard.slides.len(),
+            existing_bytes,
+            replaced_len,
+            is_replace,
+            data.index,
+            data.svg_content.len(),
+        ) {
+            return slides_error(status, "slides buffer limit exceeded");
+        }
         if let Some(t) = data.title.filter(|t| !t.trim().is_empty()) {
             guard.title = Some(t);
         }
@@ -1041,17 +1505,21 @@ async fn slides_receive(
 async fn slides_compile(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    body: Option<Json<SlideResetBody>>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
+    let parsed: SlideResetBody = match parse_optional_slide_reset_body(&body) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    if slides_title_too_long(parsed.title.as_deref()) {
+        return slides_error(StatusCode::BAD_REQUEST, "title too long");
+    }
     let (mut indexed_svgs, title) = match slides_buffer().lock() {
         Ok(mut guard) => {
-            if let Some(t) = body
-                .and_then(|b| b.0.title)
-                .filter(|t| !t.trim().is_empty())
-            {
+            if let Some(t) = parsed.title.filter(|t| !t.trim().is_empty()) {
                 guard.title = Some(t);
             }
             (
@@ -1201,19 +1669,164 @@ mod tests {
     #[test]
     fn allowed_pair_origin_rejects_spoofed_subdomains() {
         assert!(is_allowed_pair_origin(
-            "chrome-extension://abcdefghijklmnop"
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
         ));
-        assert!(is_allowed_pair_origin("moz-extension://1234-5678"));
+        assert!(is_allowed_pair_origin(
+            "moz-extension://12345678-1234-1234-1234-123456789abc"
+        ));
         assert!(is_allowed_pair_origin("tauri://localhost"));
-        assert!(is_allowed_pair_origin("http://localhost:1420"));
-        assert!(is_allowed_pair_origin("https://localhost:47720"));
-        assert!(is_allowed_pair_origin("http://127.0.0.1:47720"));
+        assert!(is_allowed_pair_origin(
+            "safari-web-extension://com.example.ext"
+        ));
+        // Arbitrary webpages, including loopback http pages, must not pair.
+        assert!(!is_allowed_pair_origin("http://localhost:1420"));
+        assert!(!is_allowed_pair_origin("https://localhost:47720"));
+        assert!(!is_allowed_pair_origin("http://127.0.0.1:47720"));
         assert!(!is_allowed_pair_origin("https://localhost.evil.com"));
         assert!(!is_allowed_pair_origin(
             "http://localhost.attacker.tld:8080"
         ));
         assert!(!is_allowed_pair_origin("http://127.0.0.1.evil.com"));
         assert!(!is_allowed_pair_origin("https://evil.com"));
+        assert!(!is_allowed_pair_origin("chrome-extension://short"));
+        assert!(!is_allowed_pair_origin("moz-extension://1234-5678"));
+        assert!(!is_allowed_pair_origin("tauri://evil.com"));
+    }
+
+    #[test]
+    fn pair_origin_requires_origin_header() {
+        let mut headers = HeaderMap::new();
+        assert!(pair_origin(&headers).is_none());
+        headers.insert("origin", HeaderValue::from_static("https://evil.com"));
+        assert!(pair_origin(&headers).is_none());
+        headers.insert(
+            "origin",
+            HeaderValue::from_static("chrome-extension://abcdefghijklmnopabcdefghijklmnop"),
+        );
+        assert!(pair_origin(&headers).is_some());
+    }
+
+    #[test]
+    fn loopback_host_validation() {
+        assert!(is_loopback_host("127.0.0.1:47720"));
+        assert!(is_loopback_host("localhost:47720"));
+        assert!(is_loopback_host("[::1]:47720"));
+        assert!(is_loopback_host("[::1]"));
+        assert!(is_loopback_host("LOCALHOST"));
+        assert!(!is_loopback_host("evil.com"));
+        assert!(!is_loopback_host("localhost.evil.com"));
+        assert!(!is_loopback_host("127.0.0.1.evil.com"));
+        assert!(!is_loopback_host("user@localhost:47720"));
+        assert!(!is_loopback_host("localhost:47720/path"));
+        assert!(!is_loopback_host(""));
+        assert!(!is_loopback_host("0177.0.0.1"));
+        // Port suffix must be strict ASCII digits in 1..=65535.
+        assert!(!is_loopback_host("localhost:abc"));
+        assert!(!is_loopback_host("[::1]:evil"));
+        assert!(!is_loopback_host("127.0.0.1:80:90"));
+        assert!(!is_loopback_host("localhost:"));
+        assert!(!is_loopback_host("localhost:0"));
+        assert!(!is_loopback_host("[::1]:0"));
+        assert!(!is_loopback_host("127.0.0.1:0"));
+        assert!(!is_loopback_host("localhost:65536"));
+        assert!(!is_loopback_host("localhost:+80"));
+        assert!(!is_loopback_host("localhost:-1"));
+        assert!(is_loopback_host("localhost:65535"));
+        assert!(is_loopback_host("[::1]:65535"));
+    }
+
+    #[test]
+    fn pairing_window_is_atomic_single_use() {
+        let window = Mutex::new(None);
+        assert!(!claim_pairing_window_at(
+            &window,
+            "chrome-extension://a",
+            1000
+        ));
+        open_pairing_window_at(&window, 2000);
+        assert!(claim_pairing_window_at(
+            &window,
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+            1500
+        ));
+        // Second claim loses even with a valid origin.
+        assert!(!claim_pairing_window_at(
+            &window,
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+            1500
+        ));
+        // Expired window cannot be claimed.
+        open_pairing_window_at(&window, 1200);
+        assert!(!claim_pairing_window_at(
+            &window,
+            "chrome-extension://x",
+            1500
+        ));
+    }
+
+    #[test]
+    fn mcp_rejects_origin_and_extension_token() {
+        let mut with_origin = header_with_auth("Bearer mcpsecret");
+        with_origin.insert(
+            "origin",
+            HeaderValue::from_static("chrome-extension://abcdefghijklmnopabcdefghijklmnop"),
+        );
+        assert!(has_origin(&with_origin));
+        let no_origin = header_with_auth("Bearer mcpsecret");
+        assert!(!has_origin(&no_origin));
+        // MCP and extension tokens are distinct comparisons.
+        assert!(token_matches("mcpsecret", "mcpsecret"));
+        assert!(!token_matches("extsecret", "mcpsecret"));
+        assert!(!token_matches("mcpsecret", "extsecret"));
+        assert!(!token_matches("", "mcpsecret"));
+    }
+
+    #[test]
+    fn slides_caps_reject_overflow() {
+        assert!(check_slide_admission(0, 0, 0, false, 0, 10).is_ok());
+        assert_eq!(
+            check_slide_admission(0, 0, 0, false, SLIDES_MAX_INDEX, 10),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            check_slide_admission(SLIDES_MAX_COUNT, 0, 0, false, 0, 10),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+        // Replacing an existing slide at the cap is allowed.
+        assert!(check_slide_admission(SLIDES_MAX_COUNT, 100, 100, true, 0, 100).is_ok());
+        assert_eq!(
+            check_slide_admission(1, SLIDES_MAX_TOTAL_BYTES, 0, false, 1, 1),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+        assert!(slides_title_too_long(Some(&"x".repeat(513))));
+        assert!(!slides_title_too_long(Some(&"x".repeat(512))));
+    }
+
+    #[test]
+    fn media_security_headers_are_set() {
+        let mut headers = HeaderMap::new();
+        add_media_security_headers(&mut headers);
+        assert_eq!(
+            headers.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some("private, no-store")
+        );
+        assert_eq!(
+            headers
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+    }
+
+    #[test]
+    fn auth_checked_before_json_parse() {
+        // Handlers for enqueue/cookies/slide check the bearer first, then
+        // call parse_json_body. An unauthenticated request with garbage
+        // must fail the bearer check regardless of the body.
+        let headers = HeaderMap::new();
+        assert!(!check_bearer(&headers, "abc"));
+        let err = parse_json_body::<serde_json::Value>(b"not json").unwrap_err();
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -1228,10 +1841,8 @@ mod tests {
         // Whitespace, a single range out of a multi-range request, and an
         // end before start are all part of the contract.
         assert!(matches!(parse_byte_range("bytes=0 -"), Ok(From(0, None))));
-        assert!(matches!(
-            parse_byte_range("bytes=0-9, 50-59"),
-            Ok(From(0, Some(9)))
-        ));
+        // Multi-range requests are refused, matching the doc comment.
+        assert!(parse_byte_range("bytes=0-9, 50-59").is_err());
         assert!(parse_byte_range("bytes=9-0").is_err());
         assert!(parse_byte_range("attachments=0-9").is_err());
     }
