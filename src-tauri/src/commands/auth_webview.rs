@@ -41,6 +41,35 @@ const AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const COOKIE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 const HINT_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Returns `scheme://host/path` for logging, stripping userinfo, query
+/// string, and fragment so OAuth codes/tokens in callback URLs never reach
+/// the logs. Falls back to truncating at the first `?`/`#` (and stripping
+/// any `user@` userinfo) when the input does not parse as a URL.
+fn redact_url(raw: &str) -> String {
+    match url::Url::parse(raw) {
+        Ok(mut url) => {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+        Err(_) => {
+            let end = raw.find(['?', '#']).unwrap_or(raw.len());
+            let base = &raw[..end];
+            if let Some(scheme_end) = base.find("://") {
+                let after = &base[scheme_end + 3..];
+                if let Some(at) = after.find('@') {
+                    if after.find('/').map_or(true, |slash| at < slash) {
+                        return format!("{}{}", &base[..scheme_end + 3], &after[at + 1..]);
+                    }
+                }
+            }
+            base.to_string()
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn open_auth_webview(
     app: AppHandle,
@@ -48,7 +77,7 @@ pub async fn open_auth_webview(
 ) -> Result<AuthWebviewResult, String> {
     tracing::info!(
         "[auth_webview] opening: url={}, success_pattern={:?}, wait_for={:?}, domains={:?}",
-        request.url,
+        redact_url(&request.url),
         request.success_url_contains,
         request.wait_for_cookie,
         request.cookie_domains
@@ -93,7 +122,7 @@ pub async fn open_auth_webview(
     let webview_window = builder
         .on_navigation(move |url| {
             let url_str = url.to_string();
-            tracing::debug!("[auth_webview] navigation: {}", url_str);
+            tracing::debug!("[auth_webview] navigation: {}", redact_url(&url_str));
 
             if is_success_navigation(
                 &url_str,
@@ -166,7 +195,7 @@ async fn wait_for_login(
             msg = rx.recv() => match msg {
                 Some(AuthSignal::Navigated(url)) => {
                     if targets.is_empty() {
-                        tracing::info!("[auth_webview] signal: {}", url);
+                        tracing::info!("[auth_webview] signal: {}", redact_url(&url));
                         let cookies = extract_after_signal(window, &default_domain, domains).await;
                         return Ok((cookies, url));
                     }
@@ -174,7 +203,7 @@ async fn wait_for_login(
                     if has_any_cookie(&cookies, &targets) {
                         tracing::info!(
                             "[auth_webview] signal: {} with session cookie after {:.1}s",
-                            url,
+                            redact_url(&url),
                             started.elapsed().as_secs_f64()
                         );
                         return Ok((cookies, url));
@@ -182,7 +211,7 @@ async fn wait_for_login(
                     if hint.is_none() {
                         tracing::info!(
                             "[auth_webview] url hint {} without {:?} yet, polling the cookie store",
-                            url,
+                            redact_url(&url),
                             targets
                         );
                         hint = Some((url, std::time::Instant::now()));
@@ -220,7 +249,7 @@ async fn wait_for_login(
                 if past_login && has_any_cookie(&cookies, &targets) {
                     tracing::info!(
                         "[auth_webview] session cookie present at {} after {:.1}s",
-                        current,
+                        redact_url(&current),
                         started.elapsed().as_secs_f64()
                     );
                     return Ok((cookies, current));
@@ -231,7 +260,7 @@ async fn wait_for_login(
                             "[auth_webview] {:?} never appeared within {:.0}s of {}, returning what the store has",
                             targets,
                             HINT_GRACE.as_secs_f64(),
-                            url
+                            redact_url(url)
                         );
                         let cookies = extract_cookies(window, &default_domain, domains).await;
                         return Ok((cookies, url.clone()));
@@ -592,13 +621,17 @@ async fn extract_cookies_native(
             Ok(batch) => {
                 tracing::debug!(
                     "[auth_webview] native cookies from {}: {}",
-                    uri,
+                    redact_url(uri),
                     batch.len()
                 );
                 merge_cookie_batch(&mut all_cookies, batch);
             }
             Err(e) => {
-                tracing::warn!("[auth_webview] GetCookies({}) failed: {}", uri, e);
+                tracing::warn!(
+                    "[auth_webview] GetCookies({}) failed: {}",
+                    redact_url(uri),
+                    e
+                );
             }
         }
     }
@@ -799,13 +832,17 @@ async fn extract_cookies_native(
             Ok(batch) => {
                 tracing::debug!(
                     "[auth_webview] native cookies from {}: {}",
-                    uri,
+                    redact_url(uri),
                     batch.len()
                 );
                 merge_cookie_batch(&mut all_cookies, batch);
             }
             Err(e) => {
-                tracing::warn!("[auth_webview] get_cookies({}) failed: {}", uri, e);
+                tracing::warn!(
+                    "[auth_webview] get_cookies({}) failed: {}",
+                    redact_url(uri),
+                    e
+                );
             }
         }
     }
@@ -931,6 +968,44 @@ mod tests {
             http_only: true,
             secure: true,
         }
+    }
+
+    #[test]
+    fn redact_url_strips_oauth_query_token() {
+        assert_eq!(
+            redact_url("https://example.com/callback?code=secret123&state=xyz"),
+            "https://example.com/callback"
+        );
+    }
+
+    #[test]
+    fn redact_url_strips_fragment_token() {
+        assert_eq!(
+            redact_url("https://example.com/cb#access_token=tok123"),
+            "https://example.com/cb"
+        );
+    }
+
+    #[test]
+    fn redact_url_strips_userinfo() {
+        assert_eq!(
+            redact_url("https://user:pass@example.com/path?code=secret"),
+            "https://example.com/path"
+        );
+    }
+
+    #[test]
+    fn redact_url_fallback_never_leaks_query_or_fragment() {
+        assert_eq!(redact_url("not a url?code=secret"), "not a url");
+        assert_eq!(
+            redact_url("example.com/cb#access_token=tok123"),
+            "example.com/cb"
+        );
+        assert_eq!(redact_url(""), "");
+        assert_eq!(
+            redact_url("https://example.com/path"),
+            "https://example.com/path"
+        );
     }
 
     #[test]
