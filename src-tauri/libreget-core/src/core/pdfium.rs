@@ -205,19 +205,24 @@ pub async fn ensure_pdfium_with_variant(variant: Option<String>) -> anyhow::Resu
 
     tracing::info!("Downloading pdfium from {}", url);
 
-    let client = crate::core::http_client::apply_global_proxy(reqwest::Client::builder())
-        .timeout(std::time::Duration::from_secs(600))
-        .build()?;
-
-    let response = client.get(&url).send().await?;
-    if !response.status().is_success() {
-        return Err(anyhow!(
-            "Failed to download pdfium from {}: HTTP {}",
-            url,
-            response.status()
-        ));
-    }
-    let bytes = response.bytes().await?.to_vec();
+    // Fail-closed: resolve the asset for this exact (possibly variant-pinned)
+    // archive name through the GitHub releases API and require its SHA-256
+    // digest to be present and match (`allow_unverified = false`) before
+    // anything is extracted.
+    let client = crate::core::tools::github::client()?;
+    let asset =
+        crate::core::tools::github::asset(&client, "bblanchon/pdfium-binaries", None, |name| {
+            name == archive_name
+        })
+        .await?;
+    let bytes = crate::core::tools::github::download(
+        &client,
+        &asset,
+        false,
+        &crate::core::tools::noop_progress(),
+        "pdfium",
+    )
+    .await?;
     if bytes.len() < 100_000 {
         return Err(anyhow!(
             "Downloaded pdfium archive is too small ({} bytes) — likely an error page",
@@ -305,6 +310,24 @@ fn extract_pdfium_archive(
     for entry in tar_archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?.to_path_buf();
+        // Zip-slip guard: entry paths are never used as destinations (the
+        // lib goes to a fixed temp name in `target_dir`), traversal or
+        // `__MACOSX` components are rejected outright, and only regular
+        // files are read — symlinks/hardlinks in the archive are skipped.
+        if path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::RootDir
+            ) || c.as_os_str() == "__MACOSX"
+        }) {
+            continue;
+        }
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::GNUSparse
+        ) {
+            continue;
+        }
         let file_name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -317,10 +340,9 @@ fn extract_pdfium_archive(
             let tmp = target_dir.join(format!(".{}.tmp", lib_filename));
             std::fs::write(&tmp, &buf)
                 .with_context(|| format!("writing temp pdfium lib {}", tmp.display()))?;
-            if target_path.exists() {
-                let _ = std::fs::remove_file(target_path);
-            }
-            std::fs::rename(&tmp, target_path)
+            // Tmp + rename via the shared helper: atomic on unix, `.old`
+            // rollback on Windows, and the previous lib survives a failure.
+            crate::core::dependencies::replace_managed_binary(&tmp, target_path)
                 .with_context(|| format!("moving pdfium to {}", target_path.display()))?;
             found_lib = true;
         } else if file_name == "VERSION" {
@@ -364,5 +386,110 @@ mod tests {
 
         let archive_marker = "8076 (pdfium-win-x64.tgz)";
         assert_eq!(clean_version_marker(archive_marker), "8076");
+    }
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "libreget-pdfium-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut builder = tar::Builder::new(enc);
+        for (path, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(path).unwrap();
+            header.set_size(data.len() as u64);
+            header.set_cksum();
+            builder.append(&header, *data).unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn variant_pins_resolve_to_the_matching_archive_name() {
+        assert_eq!(
+            archive_name_for_variant(Some("win-x64-v8")),
+            "pdfium-v8-win-x64.tgz"
+        );
+        assert_eq!(
+            archive_name_for_variant(Some("mac-arm64")),
+            "pdfium-mac-arm64.tgz"
+        );
+        assert_eq!(
+            archive_name_for_variant(Some("linux-musl-x64")),
+            "pdfium-linux-musl-x64.tgz"
+        );
+        for fallback in [None, Some(""), Some("auto")] {
+            let name = archive_name_for_variant(fallback);
+            assert!(
+                name.starts_with("pdfium-") && name.ends_with(".tgz"),
+                "{name}"
+            );
+            assert_eq!(name, archive_name_for_variant(None));
+        }
+    }
+
+    #[test]
+    fn extraction_writes_lib_via_tmp_and_reads_version() {
+        let dir = temp_test_dir("extract-ok");
+        let lib = pdfium_lib_filename();
+        let bytes = tar_gz(&[(lib, b"fake-lib"), ("VERSION", b"BUILD=8076\n")]);
+        let target = dir.join(lib);
+        let version = extract_pdfium_archive(&bytes, &target, &dir, lib).unwrap();
+        assert_eq!(version.as_deref(), Some("8076"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"fake-lib");
+        assert!(!dir.join(format!(".{lib}.tmp")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn traversal_and_symlink_entries_are_never_extracted() {
+        let dir = temp_test_dir("extract-traversal");
+        let lib = pdfium_lib_filename();
+        let target = dir.join(lib);
+
+        // A `../` entry must not land outside the target dir (or anywhere).
+        let evil_path = format!("../{lib}");
+        let bytes = tar_gz(&[(evil_path.as_str(), b"evil")]);
+        assert!(extract_pdfium_archive(&bytes, &target, &dir, lib).is_err());
+        assert!(!target.exists());
+        assert!(!dir.parent().unwrap().join(lib).exists());
+
+        // A symlink entry masquerading as the lib must be skipped, not followed.
+        let enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut builder = tar::Builder::new(enc);
+        let mut header = tar::Header::new_gnu();
+        header.set_path(lib).unwrap();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_link_name("/etc/passwd").unwrap();
+        header.set_size(0);
+        header.set_cksum();
+        builder.append(&header, std::io::empty()).unwrap();
+        let bytes = builder.into_inner().unwrap().finish().unwrap();
+        assert!(extract_pdfium_archive(&bytes, &target, &dir, lib).is_err());
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sha256_mismatch_is_fail_closed() {
+        // The download path verifies with this helper (via `tools::github`)
+        // before extraction; any byte difference must abort the install.
+        let pinned = "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa";
+        assert!(crate::core::dependencies::integrity::verify_sha256(
+            b"tampered archive",
+            pinned,
+            "pdfium-win-x64.tgz"
+        )
+        .is_err());
     }
 }
