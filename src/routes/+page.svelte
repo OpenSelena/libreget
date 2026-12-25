@@ -572,6 +572,10 @@
     return info.content_type === "playlist" && (!videoOrList || listChoice === "list");
   }
 
+  function isPlaylistLoading(info: PlatformInfo): boolean {
+    return wantsList(info) && playlistLoading;
+  }
+
   function isTorrentUrl(value: string): boolean {
     const v = value.trim().toLowerCase();
     return v.startsWith("magnet:") || v.endsWith(".torrent");
@@ -762,6 +766,11 @@
       const code = trimmed.replace(/^p2p:/, "");
       p2pReceiveUrl = trimmed;
       p2pReceiveCode = code;
+      return;
+    }
+
+    if (isPlaylistLoading(info)) {
+      showToast("info", $t("librebox.playlist_loading") as string);
       return;
     }
 
@@ -1207,7 +1216,10 @@
               bind:inputEl={urlInput}
               busy={libreState.kind === "detecting" || libreState.kind === "searching"}
               busyLabel={libreState.kind === "detecting" ? $t('librebox.detecting') : libreState.kind === "searching" ? $t('librebox.searching') : ""}
-              showSubmit={libreState.kind === "detected" || (libreState.kind === "idle" && url.trim().length > 0)}
+              showSubmit={
+                (libreState.kind === "detected" && !isPlaylistLoading(libreState.info)) ||
+                (libreState.kind === "idle" && url.trim().length > 0)
+              }
               onInput={handleInput}
               onSubmit={handleSubmit}
               onMore={handleHomeMoreAction}
@@ -1365,7 +1377,9 @@
                   <button class="download-primary-btn" onclick={handleAction}>{$t(libreState.info.platform === "udemy" ? 'librebox.go_to_udemy' : 'librebox.go_to_hotmart')}</button>
                 {/if}
               {:else}
-                {@const playlistBlocked = wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0}
+                {@const playlistBlocked =
+                  isPlaylistLoading(libreState.info) ||
+                  (wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0)}
                 {@const torrentBlocked = torrentEntries.length > 0 && selectedTorrentFiles.size === 0}
                 {#if libreState.info.platform === "bilibili"}
                   <BilibiliPreviewExtras {url} accountSlug={selectedCookieSlug && selectedCookieSlug !== "_anonymous" ? selectedCookieSlug : null} />
