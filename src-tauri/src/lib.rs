@@ -17,6 +17,7 @@ pub mod core;
 pub mod extension_storage;
 pub mod external_url;
 pub mod hotkey;
+pub mod ipc_guard;
 pub mod local_bridge;
 pub mod mcp;
 pub mod models;
@@ -876,7 +877,7 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(ipc_guard::guard(tauri::generate_handler![
             local_bridge::media_stream_url,
             commands::auth_webview::open_auth_webview,
             commands::bilibili_auth::bilibili_qr_generate,
@@ -1314,7 +1315,7 @@ pub fn run() {
             commands::nami::nami_pull_all_creators,
             commands::nami::nami_detect_browsers,
             commands::nami::nami_extract_browser_cookies,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
