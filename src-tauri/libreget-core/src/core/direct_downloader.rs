@@ -10,17 +10,23 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::http_fetcher::{
-    get_global_max_concurrent_segments, probe_remote, HttpFetcher, HttpFetcherConfig,
+    get_global_max_concurrent_segments, is_strong_etag, probe_remote, strong_etag, HttpFetcher,
+    HttpFetcherConfig, RemoteProbe,
 };
 use crate::core::media_signature::{looks_like_html, sniff_media_format};
 use crate::models::progress::ProgressUpdate;
 
-const CHUNK_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_RETRIES: u32 = 3;
 const CHUNK_SIZE: u64 = 10 * 1024 * 1024;
-const CHUNK_THRESHOLD: u64 = 10 * 1024 * 1024;
+const CHUNK_THRESHOLD: u64 = 256 * 1024;
 const MAX_PARALLEL: usize = 12;
 const MAX_PER_HOST: usize = 16;
+/// No-progress window for the single-stream loop: fail and retry a request
+/// that delivers nothing for this long (tracked via `last_progress`), instead
+/// of one blind 45 s wait per chunk.
+const STALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// Bytes re-requested and compared against disk when resuming a partial file.
+const VERIFY_OVERLAP: u64 = 64;
 /// Bytes read back from the finished file to tell media from an error page.
 const SNIFF_BYTES: usize = 512;
 
@@ -40,9 +46,14 @@ pub async fn get_host_semaphore(url: &str) -> Arc<Semaphore> {
         .clone()
 }
 
+#[derive(Clone)]
 struct ProbeResult {
     content_length: Option<u64>,
     accept_ranges: bool,
+    /// The full probe (including its strong ETag), reused by `HttpFetcher`
+    /// so the chunked path does not repeat the HEAD/range probe
+    /// `download_attempt` already paid for.
+    remote: Option<RemoteProbe>,
 }
 
 pub async fn download_direct(
@@ -144,6 +155,87 @@ fn part_path_for(output: &Path) -> PathBuf {
     PathBuf::from(part)
 }
 
+fn etag_path_for(part_path: &Path) -> PathBuf {
+    let mut etag = part_path.as_os_str().to_owned();
+    etag.push(".etag");
+    PathBuf::from(etag)
+}
+
+/// Strong ETag saved next to a partial file, if any. Weak or malformed values
+/// are ignored so they can never be sent back as `If-Range`.
+fn saved_etag(part_path: &Path) -> Option<String> {
+    std::fs::read_to_string(etag_path_for(part_path))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| is_strong_etag(s))
+}
+
+/// Persists the response's strong ETag for a future resume, or drops the
+/// saved one when this response has none (the resource identity changed).
+fn remember_etag(part_path: &Path, headers: &reqwest::header::HeaderMap) {
+    let path = etag_path_for(part_path);
+    let result = match strong_etag(headers) {
+        Some(etag) => std::fs::write(&path, etag),
+        None => std::fs::remove_file(&path),
+    };
+    if let Err(e) = result {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!("[direct] could not update the resume ETag: {}", e);
+        }
+    }
+}
+
+fn discard_etag(part_path: &Path) {
+    let _ = std::fs::remove_file(etag_path_for(part_path));
+}
+
+/// Start offset of the resume-overlap window, when there is one to verify.
+fn overlap_start(existing_bytes: u64) -> Option<u64> {
+    (existing_bytes >= VERIFY_OVERLAP).then(|| existing_bytes - VERIFY_OVERLAP)
+}
+
+fn overlap_matches(on_disk: &[u8], received: &[u8]) -> bool {
+    on_disk.len() as u64 == VERIFY_OVERLAP
+        && received.len() as u64 == VERIFY_OVERLAP
+        && on_disk == received
+}
+
+/// Last `VERIFY_OVERLAP` bytes of the partial file, if it is that long.
+fn read_tail(path: &Path, existing_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    if overlap_start(existing_bytes).is_none() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(existing_bytes - VERIFY_OVERLAP))
+        .ok()?;
+    let mut buf = vec![0u8; VERIFY_OVERLAP as usize];
+    file.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Where a resume response body belongs: `Some(offset)` to write at that
+/// offset, `None` for a non-success status. A `200` on a resume (range
+/// ignored / resource changed) maps to offset 0: restart from byte 0 with
+/// this body, never append it to the partial file.
+fn resume_offset(status: reqwest::StatusCode, existing_bytes: u64) -> Option<u64> {
+    if !status.is_success() {
+        return None;
+    }
+    if existing_bytes > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT {
+        Some(existing_bytes)
+    } else {
+        Some(0)
+    }
+}
+
+fn apply_identity_encoding(headers: &mut reqwest::header::HeaderMap) {
+    headers.insert(
+        reqwest::header::ACCEPT_ENCODING,
+        reqwest::header::HeaderValue::from_static("identity"),
+    );
+}
+
 fn is_fatal_error(err: &anyhow::Error) -> bool {
     let msg = err.to_string();
     for code in &[
@@ -226,6 +318,7 @@ async fn probe_url(
         Ok(p) => Ok(ProbeResult {
             content_length: p.content_length,
             accept_ranges: p.accept_ranges,
+            remote: Some(p),
         }),
         Err(e) if e.to_string().starts_with("unreachable") => Err(e),
         Err(e) => {
@@ -233,6 +326,7 @@ async fn probe_url(
             Ok(ProbeResult {
                 content_length: None,
                 accept_ranges: false,
+                remote: None,
             })
         }
     }
@@ -257,7 +351,17 @@ async fn download_attempt(
         probe.accept_ranges && probe.content_length.is_some_and(|s| s > CHUNK_THRESHOLD);
 
     if use_chunked {
-        match run_http_fetcher(client, url, output, progress_tx, headers.clone(), cancel).await {
+        match run_http_fetcher(
+            client,
+            url,
+            output,
+            progress_tx,
+            headers.clone(),
+            cancel,
+            probe.remote.clone(),
+        )
+        .await
+        {
             Ok(size) => return Ok(size),
             Err(fetch_err) => {
                 if is_fatal_error(&fetch_err) {
@@ -325,6 +429,7 @@ async fn download_attempt(
     }
 
     std::fs::rename(&part_path, output)?;
+    discard_etag(&part_path);
     let _ = progress_tx.send(ProgressUpdate::percent(100.0)).await;
 
     let size = std::fs::metadata(output)?.len();
@@ -338,6 +443,7 @@ async fn run_http_fetcher(
     progress_tx: &mpsc::Sender<ProgressUpdate>,
     headers: Option<reqwest::header::HeaderMap>,
     cancel: Option<&CancellationToken>,
+    pre_probe: Option<RemoteProbe>,
 ) -> anyhow::Result<u64> {
     // B35: o numero de Config vira **teto**, nao valor fixo. Um CDN que estrangula
     // com 8 conexoes entrega mais com 4, e so medindo da para saber qual e o caso
@@ -355,15 +461,26 @@ async fn run_http_fetcher(
     };
     let inicio = std::time::Instant::now();
     let _active = super::adaptive_concurrency::ActiveDownloadGuard::new();
+    // Adaptive segment hint from the probe already fetched: total/concurrent
+    // clamped to [512 KiB, CHUNK_SIZE], so small files still split usefully
+    // and huge ones do not fragment into slivers.
+    let seg_hint = pre_probe
+        .as_ref()
+        .and_then(|p| p.content_length)
+        .map(|total| (total / concurrent.max(1) as u64).clamp(512 * 1024, CHUNK_SIZE))
+        .unwrap_or(CHUNK_SIZE);
     let cfg = HttpFetcherConfig {
         min_size_for_chunked: 0,
         concurrent_segments: concurrent,
-        segment_size_hint: CHUNK_SIZE,
+        segment_size_hint: seg_hint,
         ..Default::default()
     };
 
     let mut fetcher =
         HttpFetcher::new(client.clone(), url.to_string(), output.to_path_buf()).with_config(cfg);
+    if let Some(p) = pre_probe {
+        fetcher = fetcher.with_probe(p);
+    }
     if let Some(h) = headers {
         fetcher = fetcher.with_headers(h);
     }
@@ -460,6 +577,40 @@ fn read_head(path: &Path, max: usize) -> anyhow::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Fetches the 64 B window ending at `existing_bytes` from the remote file
+/// for the resume-overlap comparison. `None` on any non-206 answer (including
+/// a 200 that ignored the range), short body, or timeout: all of those mean
+/// "do not trust the partial file".
+async fn fetch_overlap_bytes(
+    client: &reqwest::Client,
+    url: &str,
+    part_path: &Path,
+    existing_bytes: u64,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<Vec<u8>> {
+    let start = overlap_start(existing_bytes)?;
+    let mut req = client.get(url).headers(headers.clone());
+    req = req.header(
+        reqwest::header::RANGE,
+        format!("bytes={}-{}", start, start + VERIFY_OVERLAP - 1),
+    );
+    if let Some(etag) = saved_etag(part_path) {
+        req = req.header(reqwest::header::IF_RANGE, etag);
+    }
+    let resp = tokio::time::timeout(STALL_TIMEOUT, req.send())
+        .await
+        .ok()?
+        .ok()?;
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let bytes = tokio::time::timeout(STALL_TIMEOUT, resp.bytes())
+        .await
+        .ok()?
+        .ok()?;
+    Some(bytes.to_vec())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn download_single_stream(
     client: &reqwest::Client,
@@ -471,40 +622,69 @@ async fn download_single_stream(
     headers: Option<reqwest::header::HeaderMap>,
     cancel: Option<&CancellationToken>,
 ) -> anyhow::Result<()> {
-    let mut request = client.get(url);
-    if let Some(mut h) = headers {
-        if existing_bytes > 0 {
-            // The 403 ladder may have added `Range: bytes=0-`; a resume needs
-            // its own range, and `RequestBuilder::header` appends, so leaving
-            // both in would send two Range headers on the same request.
-            h.remove(reqwest::header::RANGE);
-        }
-        request = request.headers(h);
-    }
-
+    let mut h = headers.unwrap_or_default();
     if existing_bytes > 0 {
+        // The 403 ladder may have added `Range: bytes=0-`; a resume needs its
+        // own range, and `RequestBuilder::header` appends, so leaving both in
+        // would send two Range headers on the same request.
+        h.remove(reqwest::header::RANGE);
+    }
+    // Identity encoding on every request: a compressed body would corrupt
+    // both the resume offsets and the Content-Length accounting below.
+    apply_identity_encoding(&mut h);
+
+    let mut effective_existing = existing_bytes;
+    if effective_existing > 0 {
         if let Some(total) = total_size {
-            if existing_bytes >= total {
+            if effective_existing >= total {
                 return Ok(());
             }
         }
-        request = request.header("Range", format!("bytes={}-", existing_bytes));
+        // 64 B overlap verify: re-request the last 64 B already on disk
+        // (with If-Range when a strong ETag is saved) and compare. Any
+        // mismatch or non-206 answer restarts cleanly from byte 0.
+        if overlap_start(effective_existing).is_some() {
+            let verified = match (
+                read_tail(part_path, effective_existing),
+                fetch_overlap_bytes(client, url, part_path, effective_existing, &h).await,
+            ) {
+                (Some(on_disk), Some(remote)) => overlap_matches(&on_disk, &remote),
+                _ => false,
+            };
+            if !verified {
+                tracing::warn!(
+                    "[direct] resume overlap check failed at {} bytes; restarting from byte 0",
+                    effective_existing
+                );
+                effective_existing = 0;
+                discard_etag(part_path);
+            }
+        }
+    }
+
+    let mut request = client.get(url).headers(h);
+    if effective_existing > 0 {
+        request = request.header("Range", format!("bytes={}-", effective_existing));
+        if let Some(etag) = saved_etag(part_path) {
+            request = request.header(reqwest::header::IF_RANGE, etag);
+        }
     }
 
     let response = request.send().await?;
 
-    let mut offset = 0u64;
-    if existing_bytes > 0 {
-        if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-            offset = existing_bytes;
-        } else if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-            let _ = std::fs::remove_file(part_path);
-            return Err(anyhow!("Range not satisfiable, restarting"));
-        } else if !response.status().is_success() {
-            return Err(anyhow!("HTTP {} downloading {}", response.status(), url));
-        }
-    } else if !response.status().is_success() {
-        return Err(anyhow!("HTTP {} downloading {}", response.status(), url));
+    if effective_existing > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        let _ = std::fs::remove_file(part_path);
+        discard_etag(part_path);
+        return Err(anyhow!("Range not satisfiable, restarting"));
+    }
+    // 200 on a resume maps to offset 0 (restart with this body, truncating
+    // via File::create below); only a 206 appends to the partial file.
+    let offset = match resume_offset(response.status(), effective_existing) {
+        Some(o) => o,
+        None => return Err(anyhow!("HTTP {} downloading {}", response.status(), url)),
+    };
+    if offset == 0 {
+        remember_etag(part_path, response.headers());
     }
 
     if let Some(ct) = response.headers().get("content-type") {
@@ -532,6 +712,7 @@ async fn download_single_stream(
     let mut speed_anchor_bytes = downloaded;
     let mut speed_anchor_time = std::time::Instant::now();
     let mut speed_ema: f64 = 0.0;
+    let mut last_progress = std::time::Instant::now();
 
     loop {
         if let Some(token) = cancel {
@@ -541,9 +722,18 @@ async fn download_single_stream(
             }
         }
 
-        let chunk_result = tokio::time::timeout(CHUNK_TIMEOUT, stream.next()).await;
+        let remaining = STALL_TIMEOUT.saturating_sub(last_progress.elapsed());
+        if remaining.is_zero() {
+            file.flush()?;
+            return Err(anyhow!(
+                "Download timeout — no data received for {} seconds",
+                STALL_TIMEOUT.as_secs()
+            ));
+        }
+        let chunk_result = tokio::time::timeout(remaining, stream.next()).await;
         match chunk_result {
             Ok(Some(Ok(chunk))) => {
+                last_progress = std::time::Instant::now();
                 file.write_all(&chunk)
                     .map_err(|e| anyhow!("Write error (disk full?): {}", e))?;
                 downloaded += chunk.len() as u64;
@@ -596,7 +786,8 @@ async fn download_single_stream(
             Err(_) => {
                 file.flush()?;
                 return Err(anyhow!(
-                    "Download timeout — no data received for 30 seconds"
+                    "Download timeout — no data received for {} seconds",
+                    STALL_TIMEOUT.as_secs()
                 ));
             }
         }
@@ -700,8 +891,117 @@ mod tests {
     }
 
     #[test]
-    fn threshold_gte_chunk_size() {
-        assert!(CHUNK_THRESHOLD >= CHUNK_SIZE);
+    fn threshold_is_256_kib_and_below_chunk_size() {
+        // Lowered intentionally (was 10 MiB, same as CHUNK_SIZE): files above
+        // 256 KiB now take the chunked path, with segment sizes still capped
+        // by CHUNK_SIZE through the adaptive hint in `run_http_fetcher`.
+        assert_eq!(CHUNK_THRESHOLD, 256 * 1024);
+        assert!(CHUNK_THRESHOLD < CHUNK_SIZE);
+        assert_eq!(CHUNK_SIZE, 10 * 1024 * 1024);
+    }
+
+    #[test]
+    fn resume_offset_appends_only_on_206_and_restarts_on_200() {
+        use reqwest::StatusCode;
+        assert_eq!(
+            resume_offset(StatusCode::PARTIAL_CONTENT, 5000),
+            Some(5000),
+            "206 on a resume appends"
+        );
+        assert_eq!(
+            resume_offset(StatusCode::OK, 5000),
+            Some(0),
+            "200 on a resume restarts from byte 0, never appends"
+        );
+        assert_eq!(resume_offset(StatusCode::OK, 0), Some(0));
+        assert_eq!(resume_offset(StatusCode::PARTIAL_CONTENT, 0), Some(0));
+        assert_eq!(resume_offset(StatusCode::NOT_FOUND, 5000), None);
+        assert_eq!(resume_offset(StatusCode::RANGE_NOT_SATISFIABLE, 5000), None);
+        assert_eq!(resume_offset(StatusCode::TOO_MANY_REQUESTS, 0), None);
+    }
+
+    #[test]
+    fn overlap_window_and_match_require_exactly_64_bytes() {
+        assert_eq!(overlap_start(63), None);
+        assert_eq!(overlap_start(64), Some(0));
+        assert_eq!(overlap_start(1000), Some(936));
+
+        let disk = [7u8; 64];
+        assert!(overlap_matches(&disk, &[7u8; 64]));
+        let mut different = [7u8; 64];
+        different[0] = 9;
+        assert!(!overlap_matches(&disk, &different));
+        assert!(!overlap_matches(&disk, &[7u8; 63]));
+        assert!(!overlap_matches(&[7u8; 63], &[7u8; 63]));
+    }
+
+    #[test]
+    fn read_tail_returns_last_64_bytes_only_when_long_enough() {
+        let path = temp_file(
+            "tail.bin.part",
+            &(0u8..=255).cycle().take(200).collect::<Vec<u8>>(),
+        );
+        let tail = read_tail(&path, 200).unwrap();
+        assert_eq!(tail.len(), 64);
+        assert_eq!(tail, (136u8..=199).collect::<Vec<u8>>());
+        assert!(read_tail(&path, 63).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn only_strong_etags_are_saved_and_reloaded_for_resume() {
+        let dir = std::env::temp_dir().join(format!("libreget-direct-etag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("file.bin.part");
+
+        std::fs::write(etag_path_for(&part), "W/\"weak\"").unwrap();
+        assert_eq!(saved_etag(&part), None, "weak etag must never be reused");
+        std::fs::write(etag_path_for(&part), "w/\"weak\"").unwrap();
+        assert_eq!(saved_etag(&part), None);
+        std::fs::write(etag_path_for(&part), "  \"v1\"  \n").unwrap();
+        assert_eq!(saved_etag(&part).as_deref(), Some("\"v1\""));
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ETAG,
+            reqwest::header::HeaderValue::from_static("\"v2\""),
+        );
+        remember_etag(&part, &headers);
+        assert_eq!(saved_etag(&part).as_deref(), Some("\"v2\""));
+
+        headers.insert(
+            reqwest::header::ETAG,
+            reqwest::header::HeaderValue::from_static("W/\"v3\""),
+        );
+        remember_etag(&part, &headers);
+        assert_eq!(
+            saved_etag(&part),
+            None,
+            "a response without a strong etag drops the saved one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identity_encoding_replaces_caller_accept_encoding() {
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert(
+            reqwest::header::ACCEPT_ENCODING,
+            reqwest::header::HeaderValue::from_static("gzip, br"),
+        );
+        apply_identity_encoding(&mut h);
+        assert_eq!(
+            h.get_all(reqwest::header::ACCEPT_ENCODING).iter().count(),
+            1,
+            "insert replaces: never two Accept-Encoding headers"
+        );
+        assert_eq!(h.get(reqwest::header::ACCEPT_ENCODING).unwrap(), "identity");
+    }
+
+    #[test]
+    fn stall_window_is_in_the_5_to_10_second_range() {
+        assert!(STALL_TIMEOUT >= Duration::from_secs(5));
+        assert!(STALL_TIMEOUT <= Duration::from_secs(10));
     }
 
     #[test]

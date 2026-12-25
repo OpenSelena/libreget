@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::anyhow;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -17,7 +17,7 @@ const SEG_RUNNING: u8 = 1;
 const SEG_DONE: u8 = 2;
 const SEG_FAILED: u8 = 3;
 
-const DEFAULT_MIN_SIZE_FOR_CHUNKED: u64 = 50 * 1024 * 1024;
+const DEFAULT_MIN_SIZE_FOR_CHUNKED: u64 = 256 * 1024;
 const DEFAULT_SEGMENT_SIZE_HINT: u64 = 4 * 1024 * 1024;
 const DEFAULT_CONCURRENT_SEGMENTS: usize = 8;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
@@ -26,6 +26,18 @@ const DEFAULT_MAX_RETRIES_PER_SEGMENT: u32 = 3;
 const DEFAULT_STEAL_THRESHOLD_SECS: u64 = 3;
 const DEFAULT_STEAL_MIN_CHUNK_SIZE: u64 = 512 * 1024;
 const DEFAULT_RESUME_SAVE_INTERVAL_SECS: u64 = 2;
+/// Bounds for the adaptive segment-size hint (matches OmniGet).
+const ADAPTIVE_MIN_SEGMENT_SIZE: u64 = 512 * 1024;
+const ADAPTIVE_MAX_SEGMENT_SIZE: u64 = 10 * 1024 * 1024;
+/// Bytes re-requested and compared against disk when a segment resumes.
+pub const VERIFY_OVERLAP_BYTES: u64 = 64;
+/// No-progress window for streaming loops: a request that delivers nothing
+/// for this long is failed and retried instead of waiting out read_timeout.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// Marker in segment errors that mean "the remote resource changed (or the
+/// range was ignored) since the partial file was written". `download` turns
+/// these into a clean restart from byte 0 via the single-stream path.
+const FILE_CHANGED_MARKER: &str = "file changed on resume";
 
 static GLOBAL_MAX_CONCURRENT_SEGMENTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -86,6 +98,10 @@ pub struct ResumeState {
     pub url_hash: String,
     pub total_bytes: u64,
     pub segments: Vec<ResumeSegment>,
+    /// Strong ETag the partial segments were fetched under. `None` in
+    /// sidecars written before ETag tracking (still loadable).
+    #[serde(default)]
+    pub etag: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +173,75 @@ fn now_unix_nanos() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether `v` is a strong ETag: quoted on both ends and not weak
+/// (`W/"..."` / `w/"..."`). Only strong ETags may be sent back in `If-Range`;
+/// a weak ETag or a `Last-Modified` date never proves byte identity.
+pub fn is_strong_etag(v: &str) -> bool {
+    let v = v.trim();
+    v.len() >= 2
+        && v.starts_with('"')
+        && v.ends_with('"')
+        && !v.starts_with("W/\"")
+        && !v.starts_with("w/\"")
+}
+
+/// The response's strong ETag, if it has one.
+pub fn strong_etag(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let raw = headers.get(reqwest::header::ETAG)?.to_str().ok()?.trim();
+    is_strong_etag(raw).then(|| raw.to_string())
+}
+
+/// Forces `Accept-Encoding: identity` so a compressed body can never shift
+/// byte-range offsets or break Content-Length checks. Caller headers passed
+/// through [`headers_without_range_or_encoding`] first, so this is the only
+/// `Accept-Encoding` on the wire.
+fn apply_identity_encoding(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    req.header(reqwest::header::ACCEPT_ENCODING, "identity")
+}
+
+/// How many already-downloaded bytes a resume re-verifies (0 when there is
+/// nothing to verify, capped at the overlap window).
+fn overlap_len(already_downloaded: u64) -> u64 {
+    already_downloaded.min(VERIFY_OVERLAP_BYTES)
+}
+
+fn overlap_bytes_match(on_disk: &[u8], received: &[u8]) -> bool {
+    !on_disk.is_empty() && on_disk.len() == received.len() && on_disk == received
+}
+
+/// Effective no-progress window for a streaming loop.
+fn stall_window(cfg: &HttpFetcherConfig) -> Duration {
+    cfg.read_timeout.min(STALL_TIMEOUT)
+}
+
+fn is_stalled(
+    last_progress: std::time::Instant,
+    now: std::time::Instant,
+    window: Duration,
+) -> bool {
+    now.saturating_duration_since(last_progress) >= window
+}
+
+/// Adaptive segment size: `total / concurrent`, clamped to
+/// [512 KiB, 10 MiB]. Used when the config carries the default hint; an
+/// explicitly configured hint is left alone.
+fn effective_segment_hint(total: u64, cfg: &HttpFetcherConfig) -> u64 {
+    if cfg.segment_size_hint != DEFAULT_SEGMENT_SIZE_HINT {
+        return cfg.segment_size_hint.max(1);
+    }
+    let concurrent = cfg.concurrent_segments.max(1) as u64;
+    (total / concurrent).clamp(ADAPTIVE_MIN_SEGMENT_SIZE, ADAPTIVE_MAX_SEGMENT_SIZE)
+}
+
+/// Reads `len` bytes of `path` starting at `offset` (resume overlap check).
+async fn read_range(path: &Path, offset: u64, len: usize) -> anyhow::Result<Vec<u8>> {
+    let mut file = tokio::fs::File::open(path).await?;
+    file.seek(std::io::SeekFrom::Start(offset)).await?;
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
 pub struct HttpFetcher {
     client: reqwest::Client,
     url: String,
@@ -164,6 +249,7 @@ pub struct HttpFetcher {
     headers: Option<reqwest::header::HeaderMap>,
     cancel: Option<CancellationToken>,
     config: HttpFetcherConfig,
+    pre_probe: Option<RemoteProbe>,
 }
 
 impl HttpFetcher {
@@ -175,7 +261,15 @@ impl HttpFetcher {
             headers: None,
             cancel: None,
             config: HttpFetcherConfig::default(),
+            pre_probe: None,
         }
+    }
+
+    /// Reuses a probe the caller already fetched instead of repeating the
+    /// HEAD/range probe inside [`download`](Self::download).
+    pub fn with_probe(mut self, probe: RemoteProbe) -> Self {
+        self.pre_probe = Some(probe);
+        self
     }
 
     pub fn with_headers(mut self, headers: reqwest::header::HeaderMap) -> Self {
@@ -201,7 +295,10 @@ impl HttpFetcher {
         &self,
         progress_tx: mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<HttpFetcherResult> {
-        let probe = self.probe().await?;
+        let probe = match &self.pre_probe {
+            Some(p) => p.clone(),
+            None => self.probe().await?,
+        };
 
         let part_path = part_path_for(&self.output_path);
         if let Some(parent) = self.output_path.parent() {
@@ -226,6 +323,7 @@ impl HttpFetcher {
                     st.r#type == "http_segmented"
                         && st.total_bytes == total
                         && st.url_hash == url_hash
+                        && st.etag.as_deref() == probe.etag.as_deref()
                 })
                 .map(|st| st.segments)
         } else {
@@ -236,7 +334,7 @@ impl HttpFetcher {
             Some(segs) if !segs.is_empty() => segs,
             _ => plan_segments(
                 total,
-                self.config.segment_size_hint,
+                effective_segment_hint(total, &self.config),
                 self.config.concurrent_segments,
             ),
         };
@@ -250,9 +348,21 @@ impl HttpFetcher {
                 segments,
                 &resume_path,
                 &url_hash,
+                probe.etag.clone(),
                 &progress_tx,
             )
             .await;
+
+        // The resource changed under the partial file (200 on a ranged
+        // resume, or the 64 B overlap no longer matches disk). Never append
+        // to the stale bytes: restart cleanly from byte 0, streaming.
+        if let Err(e) = &result {
+            if e.to_string().contains(FILE_CHANGED_MARKER) {
+                tracing::warn!("[http_fetcher] {}: restarting download from byte 0", e);
+                let _ = tokio::fs::remove_file(&resume_path).await;
+                return self.download_streaming(&part_path, &progress_tx).await;
+            }
+        }
 
         match result {
             Ok(()) => {
@@ -275,7 +385,7 @@ impl HttpFetcher {
         }
     }
 
-    async fn probe(&self) -> anyhow::Result<ProbeResult> {
+    async fn probe(&self) -> anyhow::Result<RemoteProbe> {
         let remote = probe_remote(
             &self.client,
             &self.url,
@@ -289,10 +399,7 @@ impl HttpFetcher {
             remote.accept_ranges,
             remote.method
         );
-        Ok(ProbeResult {
-            content_length: remote.content_length,
-            accept_ranges: remote.accept_ranges,
-        })
+        Ok(remote)
     }
 
     async fn download_streaming(
@@ -304,9 +411,9 @@ impl HttpFetcher {
 
         let mut req = self.client.get(&self.url);
         if let Some(h) = &self.headers {
-            req = req.headers(h.clone());
+            req = req.headers(headers_without_range_or_encoding(h));
         }
-        let resp = req.send().await?;
+        let resp = apply_identity_encoding(req).send().await?;
         if !resp.status().is_success() {
             return Err(anyhow!("HTTP {} downloading {}", resp.status(), self.url));
         }
@@ -320,6 +427,8 @@ impl HttpFetcher {
         let mut anchor_bytes = 0u64;
         let mut anchor_time = std::time::Instant::now();
         let mut speed_ema: f64 = 0.0;
+        let mut last_progress = std::time::Instant::now();
+        let window = stall_window(&self.config);
 
         loop {
             if let Some(token) = &self.cancel {
@@ -327,8 +436,14 @@ impl HttpFetcher {
                     return Err(anyhow!("Download cancelled"));
                 }
             }
-            match tokio::time::timeout(self.config.read_timeout, stream.next()).await {
+            let now = std::time::Instant::now();
+            if is_stalled(last_progress, now, window) {
+                return Err(anyhow!("read stalled: no data for {:?}", window));
+            }
+            let remaining = window.saturating_sub(now.saturating_duration_since(last_progress));
+            match tokio::time::timeout(remaining, stream.next()).await {
                 Ok(Some(Ok(chunk))) => {
+                    last_progress = std::time::Instant::now();
                     file.write_all(&chunk).await?;
                     downloaded += chunk.len() as u64;
                     if last_emit.elapsed() >= Duration::from_millis(250) {
@@ -374,12 +489,7 @@ impl HttpFetcher {
                 }
                 Ok(Some(Err(e))) => return Err(anyhow!("stream error: {}", e)),
                 Ok(None) => break,
-                Err(_) => {
-                    return Err(anyhow!(
-                        "read timed out after {:?}",
-                        self.config.read_timeout
-                    ))
-                }
+                Err(_) => return Err(anyhow!("read stalled: no data for {:?}", window)),
             }
         }
 
@@ -399,6 +509,7 @@ impl HttpFetcher {
         seg_specs: Vec<ResumeSegment>,
         resume_path: &Path,
         url_hash: &str,
+        etag: Option<String>,
         progress_tx: &mpsc::Sender<ProgressUpdate>,
     ) -> anyhow::Result<()> {
         let segments: Arc<Mutex<Vec<Arc<Segment>>>> = Arc::new(Mutex::new(
@@ -481,6 +592,7 @@ impl HttpFetcher {
             let url_hash = url_hash.to_string();
             let cancel = cancel.clone();
             let interval = self.config.resume_save_interval;
+            let etag = etag.clone();
             Some(tokio::spawn(async move {
                 loop {
                     if cancel.is_cancelled() {
@@ -502,6 +614,7 @@ impl HttpFetcher {
                         url_hash: url_hash.clone(),
                         total_bytes: total,
                         segments: snapshot,
+                        etag: etag.clone(),
                     };
                     if let Err(e) = save_resume_state(&resume_path, &state).await {
                         tracing::trace!("[http_fetcher] resume save failed: {}", e);
@@ -525,8 +638,9 @@ impl HttpFetcher {
             let headers = headers.clone();
             let part_path = part_path_arc.clone();
             let cfg = self.config.clone();
+            let etag = etag.clone();
             tasks.push(tokio::spawn(async move {
-                worker_loop(client, url, headers, part_path, segments, cancel, cfg).await
+                worker_loop(client, url, headers, part_path, segments, cancel, cfg, etag).await
             }));
         }
 
@@ -579,11 +693,6 @@ impl HttpFetcher {
     }
 }
 
-struct ProbeResult {
-    content_length: Option<u64>,
-    accept_ranges: bool,
-}
-
 /// O que dá para saber de um recurso remoto antes de baixar.
 #[derive(Debug, Clone)]
 pub struct RemoteProbe {
@@ -594,6 +703,9 @@ pub struct RemoteProbe {
     pub filename: Option<String>,
     /// `"HEAD"` ou `"GET range"`: por onde a resposta veio.
     pub method: &'static str,
+    /// Strong ETag from the probe response, if the server sent one. Weak
+    /// ETags are dropped here so they can never reach `If-Range`.
+    pub etag: Option<String>,
 }
 
 /// `Content-Length` lido do cabeçalho, não do corpo.
@@ -662,9 +774,9 @@ pub async fn probe_remote(
 ) -> anyhow::Result<RemoteProbe> {
     let mut req = client.head(url);
     if let Some(h) = headers {
-        req = req.headers(h.clone());
+        req = req.headers(headers_without_range_or_encoding(h));
     }
-    let head = match tokio::time::timeout(timeout, req.send()).await {
+    let head = match tokio::time::timeout(timeout, apply_identity_encoding(req).send()).await {
         Ok(Ok(r)) if r.status().is_success() => Some(r),
         Ok(Ok(r)) => {
             tracing::debug!("[http_fetcher] HEAD returned HTTP {}", r.status());
@@ -706,14 +818,16 @@ pub async fn probe_remote(
                     .map(|s| s.to_string()),
                 filename: header_filename(h),
                 method: "HEAD",
+                etag: strong_etag(h),
             });
         }
     }
 
     let mut req = client.get(url).header(reqwest::header::RANGE, "bytes=0-0");
     if let Some(h) = headers {
-        req = req.headers(headers_without_range(h));
+        req = req.headers(headers_without_range_or_encoding(h));
     }
+    let req = apply_identity_encoding(req);
     let resp = match tokio::time::timeout(timeout, req.send()).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return Err(anyhow!("probe failed: {}", e)),
@@ -736,6 +850,7 @@ pub async fn probe_remote(
             content_type,
             filename,
             method: "GET range",
+            etag: strong_etag(&h),
         }
     } else {
         RemoteProbe {
@@ -744,6 +859,7 @@ pub async fn probe_remote(
             content_type,
             filename,
             method: "GET range",
+            etag: strong_etag(&h),
         }
     };
     // Não ler o corpo: fechar a conexão é mais barato do que drenar um GET
@@ -790,6 +906,7 @@ async fn worker_loop(
     segments: Arc<Mutex<Vec<Arc<Segment>>>>,
     cancel: CancellationToken,
     cfg: HttpFetcherConfig,
+    etag: Option<String>,
 ) -> anyhow::Result<()> {
     loop {
         if cancel.is_cancelled() {
@@ -815,6 +932,7 @@ async fn worker_loop(
                 &seg,
                 &cancel,
                 &cfg,
+                etag.as_deref(),
             )
             .await
             {
@@ -933,6 +1051,7 @@ fn try_steal(segs: &mut Vec<Arc<Segment>>, cfg: &HttpFetcherConfig) -> Option<Ar
     Some(helper)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_segment(
     client: &reqwest::Client,
     url: &str,
@@ -941,6 +1060,7 @@ async fn download_segment(
     seg: &Arc<Segment>,
     cancel: &CancellationToken,
     cfg: &HttpFetcherConfig,
+    etag: Option<&str>,
 ) -> anyhow::Result<()> {
     let begin = seg.begin;
     let end = seg.end_ceiling.load(Ordering::Relaxed);
@@ -948,16 +1068,48 @@ async fn download_segment(
     if begin + already > end {
         return Ok(());
     }
-    let range_start = begin + already;
+    // Resume overlap verify: when at least 64 B of this segment are already
+    // on disk, re-request from `already - 64` and compare those bytes before
+    // appending anything new. Shorter resumes have nothing to verify.
+    let overlap = if already >= VERIFY_OVERLAP_BYTES {
+        overlap_len(already)
+    } else {
+        0
+    };
+    let logical_start = begin + already;
+    let req_start = logical_start - overlap;
+    let disk_overlap: Vec<u8> = if overlap > 0 {
+        match read_range(part_path, req_start, overlap as usize).await {
+            Ok(bytes) if bytes.len() == overlap as usize => bytes,
+            _ => {
+                return Err(anyhow!(
+                    "{}: cannot read {} resume-overlap bytes at {}",
+                    FILE_CHANGED_MARKER,
+                    overlap,
+                    req_start
+                ))
+            }
+        }
+    } else {
+        Vec::new()
+    };
 
     let mut req = client.get(url);
     if let Some(h) = headers {
-        req = req.headers(headers_without_range(h));
+        req = req.headers(headers_without_range_or_encoding(h));
     }
     req = req.header(
         reqwest::header::RANGE,
-        format!("bytes={}-{}", range_start, end),
+        format!("bytes={}-{}", req_start, end),
     );
+    // Strong-ETag-only If-Range on resumes. Weak ETags and Last-Modified are
+    // never sent: they cannot prove the partial bytes still match.
+    if already > 0 {
+        if let Some(v) = etag.filter(|v| is_strong_etag(v)) {
+            req = req.header(reqwest::header::IF_RANGE, v);
+        }
+    }
+    req = apply_identity_encoding(req);
 
     let resp = tokio::time::timeout(cfg.connect_timeout, req.send())
         .await
@@ -966,7 +1118,14 @@ async fn download_segment(
     let status = resp.status();
     if status != reqwest::StatusCode::PARTIAL_CONTENT {
         if status.is_success() {
-            return Err(anyhow!("server did not honor Range (HTTP 200)"));
+            // 200 on a ranged request means the range was ignored or the
+            // resource changed. Appending this body at the segment offset
+            // would corrupt the file while keeping it the right size, so
+            // signal a clean restart from byte 0 instead of retrying.
+            return Err(anyhow!(
+                "{}: server ignored Range (HTTP 200)",
+                FILE_CHANGED_MARKER
+            ));
         }
         return Err(anyhow!("HTTP {}", status));
     }
@@ -976,11 +1135,11 @@ async fn download_segment(
     // still ends up the right size and is silently corrupt — the one failure
     // mode a segmented download cannot detect later.
     if let Some(start) = content_range_start(resp.headers()) {
-        if start != range_start {
+        if start != req_start {
             return Err(anyhow!(
                 "server answered range at byte {} but {} was requested",
                 start,
-                range_start
+                req_start
             ));
         }
     }
@@ -997,17 +1156,23 @@ async fn download_segment(
         .write(true)
         .open(part_path)
         .await?;
-    file.seek(std::io::SeekFrom::Start(range_start)).await?;
+    file.seek(std::io::SeekFrom::Start(logical_start)).await?;
 
     let mut stream = resp.bytes_stream();
     let mut written: u64 = 0;
+    let mut received: u64 = 0;
+    let mut verify_buf: Vec<u8> = Vec::new();
+    let mut verified = overlap == 0;
     let started = std::time::Instant::now();
+    let mut last_progress = std::time::Instant::now();
+    let window = stall_window(cfg);
     tracing::debug!(
-        "[http_fetcher] segment {}: GET bytes={}-{} ({} bytes)",
+        "[http_fetcher] segment {}: GET bytes={}-{} ({} bytes, overlap {})",
         seg.id,
-        range_start,
+        req_start,
         end,
-        (end - range_start) + 1
+        (end - req_start) + 1,
+        overlap
     );
     // O teto pode encolher no meio (um helper roubou a metade de trás). O
     // alvo é recalculado a cada chunk: o segmento continua até o teto atual e
@@ -1019,8 +1184,8 @@ async fn download_segment(
             return Err(anyhow!("Download cancelled"));
         }
         let cur_end = seg.end_ceiling.load(Ordering::Relaxed);
-        let target = (cur_end + 1).saturating_sub(range_start);
-        if written >= target {
+        let target = (cur_end + 1).saturating_sub(req_start);
+        if received >= target {
             stop_reason = if cur_end < end {
                 "ceiling shrank"
             } else {
@@ -1028,23 +1193,53 @@ async fn download_segment(
             };
             break;
         }
-        let res = tokio::time::timeout(cfg.read_timeout, stream.next()).await;
+        let now = std::time::Instant::now();
+        if is_stalled(last_progress, now, window) {
+            return Err(anyhow!("read stalled: no data for {:?}", window));
+        }
+        let remaining = window.saturating_sub(now.saturating_duration_since(last_progress));
+        let res = tokio::time::timeout(remaining, stream.next()).await;
         match res {
             Ok(Some(Ok(chunk))) => {
                 if chunk.is_empty() {
                     continue;
                 }
-                let mut take = chunk.len() as u64;
-                let max_allowed = target.saturating_sub(written);
-                if take > max_allowed {
-                    take = max_allowed;
-                }
-                let slice = &chunk[..take as usize];
-                file.write_all(slice).await?;
-                written += take;
-                seg.downloaded.fetch_add(take, Ordering::Relaxed);
+                last_progress = std::time::Instant::now();
                 seg.last_progress_unix_nanos
                     .store(now_unix_nanos(), Ordering::Relaxed);
+                let mut chunk_offset = 0usize;
+                if !verified {
+                    let need = (overlap as usize).saturating_sub(verify_buf.len());
+                    let take_verify = need.min(chunk.len());
+                    verify_buf.extend_from_slice(&chunk[..take_verify]);
+                    chunk_offset += take_verify;
+                    received += take_verify as u64;
+                    if verify_buf.len() == overlap as usize {
+                        if !overlap_bytes_match(&disk_overlap, &verify_buf) {
+                            return Err(anyhow!(
+                                "{}: resume overlap mismatch at byte {}",
+                                FILE_CHANGED_MARKER,
+                                req_start
+                            ));
+                        }
+                        verified = true;
+                    }
+                }
+                if chunk_offset < chunk.len() {
+                    let body = &chunk[chunk_offset..];
+                    // Never write past the current ceiling, and never count
+                    // the re-verified overlap bytes as new progress.
+                    let max_allowed = target
+                        .saturating_sub(received)
+                        .min((cur_end + 1).saturating_sub(logical_start + written));
+                    let take = (body.len() as u64).min(max_allowed) as usize;
+                    if take > 0 {
+                        file.write_all(&body[..take]).await?;
+                        written += take as u64;
+                        received += take as u64;
+                        seg.downloaded.fetch_add(take as u64, Ordering::Relaxed);
+                    }
+                }
             }
             Ok(Some(Err(e))) => {
                 tracing::debug!(
@@ -1058,11 +1253,11 @@ async fn download_segment(
             Ok(None) => break,
             Err(_) => {
                 tracing::debug!(
-                    "[http_fetcher] segment {}: read timeout after {} bytes",
+                    "[http_fetcher] segment {}: read stalled after {} bytes",
                     seg.id,
                     written
                 );
-                return Err(anyhow!("read timed out after {:?}", cfg.read_timeout));
+                return Err(anyhow!("read stalled: no data for {:?}", window));
             }
         }
     }
@@ -1097,6 +1292,9 @@ fn is_fatal(err: &anyhow::Error) -> bool {
         }
     }
     if m.contains("HTML instead of media") {
+        return true;
+    }
+    if m.contains(FILE_CHANGED_MARKER) {
         return true;
     }
     if m.contains("cancelled") {
@@ -1558,6 +1756,7 @@ mod tests {
             r#type: "http_segmented".to_string(),
             url_hash: url_hash_v.clone(),
             total_bytes: total as u64,
+            etag: None,
             segments: vec![
                 ResumeSegment {
                     begin: 0,
@@ -1592,6 +1791,7 @@ mod tests {
             r#type: "http_segmented".to_string(),
             url_hash: "deadbeef".to_string(),
             total_bytes: 1024,
+            etag: Some("\"v1\"".to_string()),
             segments: vec![
                 ResumeSegment {
                     begin: 0,
@@ -1610,6 +1810,280 @@ mod tests {
         assert_eq!(loaded.url_hash, "deadbeef");
         assert_eq!(loaded.segments.len(), 2);
         assert_eq!(loaded.segments[0].downloaded, 100);
+        assert_eq!(loaded.etag.as_deref(), Some("\"v1\""));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn strong_etag_classification() {
+        assert!(is_strong_etag("\"abc\""));
+        assert!(is_strong_etag("\"\""), "empty quoted tag is still strong");
+        assert!(is_strong_etag(" \"abc\" "), "surrounding space is trimmed");
+        assert!(!is_strong_etag("W/\"abc\""), "weak etag");
+        assert!(!is_strong_etag("w/\"abc\""), "weak etag, lowercase");
+        assert!(!is_strong_etag("\"abc"), "unterminated quote");
+        assert!(!is_strong_etag("abc\""), "missing opening quote");
+        assert!(!is_strong_etag("abc"));
+        assert!(!is_strong_etag(""));
+        assert!(!is_strong_etag("\""), "single quote char is too short");
+
+        let mut h = reqwest::header::HeaderMap::new();
+        assert_eq!(strong_etag(&h), None);
+        h.insert(
+            reqwest::header::ETAG,
+            reqwest::header::HeaderValue::from_static("W/\"weak\""),
+        );
+        assert_eq!(strong_etag(&h), None, "weak etags never reach If-Range");
+        h.insert(
+            reqwest::header::ETAG,
+            reqwest::header::HeaderValue::from_static("\"strong\""),
+        );
+        assert_eq!(strong_etag(&h).as_deref(), Some("\"strong\""));
+    }
+
+    #[test]
+    fn chunked_threshold_is_256_kib_by_default() {
+        assert_eq!(DEFAULT_MIN_SIZE_FOR_CHUNKED, 256 * 1024);
+        assert_eq!(
+            HttpFetcherConfig::default().min_size_for_chunked,
+            256 * 1024
+        );
+    }
+
+    #[test]
+    fn adaptive_segment_hint_clamps_and_preserves_explicit_hints() {
+        let cfg = HttpFetcherConfig::default();
+        // 64 MiB / 8 segments = 8 MiB, inside [512 KiB, 10 MiB].
+        assert_eq!(
+            effective_segment_hint(64 * 1024 * 1024, &cfg),
+            8 * 1024 * 1024
+        );
+        // Tiny totals clamp up to the floor (plan_segments still yields 1 segment).
+        assert_eq!(effective_segment_hint(1024, &cfg), 512 * 1024);
+        // Huge totals clamp down to the ceiling.
+        assert_eq!(
+            effective_segment_hint(1024 * 1024 * 1024, &cfg),
+            10 * 1024 * 1024
+        );
+        let explicit = HttpFetcherConfig {
+            segment_size_hint: 12345,
+            ..Default::default()
+        };
+        assert_eq!(effective_segment_hint(64 * 1024 * 1024, &explicit), 12345);
+    }
+
+    #[test]
+    fn overlap_window_and_byte_comparison() {
+        assert_eq!(overlap_len(0), 0);
+        assert_eq!(overlap_len(10), 10);
+        assert_eq!(overlap_len(64), 64);
+        assert_eq!(overlap_len(1000), 64, "capped at the 64 B window");
+
+        let disk = [7u8; 64];
+        assert!(overlap_bytes_match(&disk, &[7u8; 64]));
+        let mut different = [7u8; 64];
+        different[63] = 9;
+        assert!(!overlap_bytes_match(&disk, &different));
+        assert!(!overlap_bytes_match(&disk, &[7u8; 63]), "length must match");
+        assert!(
+            !overlap_bytes_match(&[], &[]),
+            "empty is not a verification"
+        );
+    }
+
+    #[test]
+    fn requests_send_exactly_one_identity_accept_encoding() {
+        let mut caller = reqwest::header::HeaderMap::new();
+        caller.insert(
+            reqwest::header::ACCEPT_ENCODING,
+            reqwest::header::HeaderValue::from_static("gzip, br"),
+        );
+        caller.insert(
+            reqwest::header::RANGE,
+            reqwest::header::HeaderValue::from_static("bytes=0-"),
+        );
+        let client = reqwest::Client::new();
+        let req = client
+            .get("http://127.0.0.1/file.bin")
+            .headers(headers_without_range_or_encoding(&caller));
+        let built = apply_identity_encoding(req).build().unwrap();
+        let values: Vec<_> = built
+            .headers()
+            .get_all(reqwest::header::ACCEPT_ENCODING)
+            .iter()
+            .collect();
+        assert_eq!(values.len(), 1, "exactly one Accept-Encoding header");
+        assert_eq!(values[0], "identity");
+        assert!(built.headers().get(reqwest::header::RANGE).is_none());
+    }
+
+    #[test]
+    fn stall_detection_uses_last_progress() {
+        let now = std::time::Instant::now();
+        let window = Duration::from_secs(8);
+        assert!(!is_stalled(now, now, window));
+        assert!(!is_stalled(now - Duration::from_secs(7), now, window));
+        assert!(is_stalled(now - window, now, window), "boundary is stalled");
+        assert!(is_stalled(now - Duration::from_secs(30), now, window));
+        assert_eq!(STALL_TIMEOUT, Duration::from_secs(8));
+    }
+
+    #[test]
+    fn file_changed_on_resume_is_fatal_for_the_segment() {
+        assert!(is_fatal(&anyhow!(
+            "file changed on resume: server ignored Range (HTTP 200)"
+        )));
+        assert!(is_fatal(&anyhow!(
+            "file changed on resume: resume overlap mismatch at byte 100"
+        )));
+    }
+
+    #[tokio::test]
+    async fn range_ignored_200_restarts_from_byte_zero() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("libreget_http_fetcher_200_{}", now_unix_nanos()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let payload: Vec<u8> = (0u8..=255).cycle().take(600_000).collect();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload_for_server = Arc::new(payload.clone());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let body = payload_for_server.clone();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = vec![0u8; 8192];
+                    let n = match stream.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let method = req.split_whitespace().next().unwrap_or("");
+                    if method == "HEAD" {
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        return;
+                    }
+                    // Ignore Range entirely: always the full 200 body.
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                });
+            }
+        });
+
+        let client = reqwest::Client::builder().build().unwrap();
+        let output = temp_dir.join("file.bin");
+        let url = format!("http://{}/file.bin", addr);
+        let cfg = HttpFetcherConfig {
+            min_size_for_chunked: 256 * 1024,
+            segment_size_hint: 256 * 1024,
+            concurrent_segments: 2,
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(15),
+            use_sidecar_resume: false,
+            ..Default::default()
+        };
+        let fetcher = HttpFetcher::new(client, url, output.clone()).with_config(cfg);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ProgressUpdate>(64);
+        let collector = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let res = fetcher.download(tx).await;
+        let _ = collector.await;
+        assert!(res.is_ok(), "{:?}", res.err());
+        assert_eq!(std::fs::read(&output).unwrap(), payload);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn overlap_mismatch_on_resume_restarts_from_byte_zero() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "libreget_http_fetcher_overlap_{}",
+            now_unix_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let total: usize = 1024 * 1024;
+        let payload: Vec<u8> = (0u8..=255).cycle().take(total).collect();
+        let half = total / 2;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload_for_server = Arc::new(payload.clone());
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let body = payload_for_server.clone();
+                tokio::spawn(async move {
+                    serve_range_request(stream, body).await;
+                });
+            }
+        });
+
+        let url = format!("http://{}/file.bin", addr);
+        let output = temp_dir.join("file.bin");
+        let part = part_path_for(&output);
+        // Partial file: first half present, but its last 64 bytes are wrong.
+        let mut partial = payload[..half].to_vec();
+        for b in &mut partial[half - 64..half] {
+            *b ^= 0xFF;
+        }
+        std::fs::write(&part, &partial).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+        f.set_len(total as u64).unwrap();
+        drop(f);
+        let state = ResumeState {
+            r#type: "http_segmented".to_string(),
+            url_hash: url_hash(&url),
+            total_bytes: total as u64,
+            etag: None,
+            segments: vec![
+                ResumeSegment {
+                    begin: 0,
+                    end: (half - 1) as u64,
+                    downloaded: half as u64,
+                },
+                ResumeSegment {
+                    begin: half as u64,
+                    end: (total - 1) as u64,
+                    downloaded: 0,
+                },
+            ],
+        };
+        save_resume_state(&sidecar_path_for(&part), &state)
+            .await
+            .unwrap();
+
+        let client = reqwest::Client::builder().build().unwrap();
+        let cfg = HttpFetcherConfig {
+            min_size_for_chunked: 256 * 1024,
+            segment_size_hint: 256 * 1024,
+            concurrent_segments: 2,
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(15),
+            ..Default::default()
+        };
+        let fetcher = HttpFetcher::new(client, url, output.clone()).with_config(cfg);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ProgressUpdate>(64);
+        let collector = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let res = fetcher.download(tx).await;
+        let _ = collector.await;
+        assert!(res.is_ok(), "{:?}", res.err());
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            payload,
+            "overlap mismatch must restart from byte 0, not append"
+        );
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
@@ -1625,6 +2099,17 @@ mod tests {
 fn headers_without_range(headers: &reqwest::header::HeaderMap) -> reqwest::header::HeaderMap {
     let mut out = headers.clone();
     out.remove(reqwest::header::RANGE);
+    out
+}
+
+/// Like [`headers_without_range`], plus any caller `Accept-Encoding`: every
+/// request built on these headers sets `Accept-Encoding: identity` itself, so
+/// a caller value (e.g. `gzip`) must not ride along as a second header.
+fn headers_without_range_or_encoding(
+    headers: &reqwest::header::HeaderMap,
+) -> reqwest::header::HeaderMap {
+    let mut out = headers_without_range(headers);
+    out.remove(reqwest::header::ACCEPT_ENCODING);
     out
 }
 
