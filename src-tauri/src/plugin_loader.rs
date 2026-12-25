@@ -9,6 +9,15 @@ use libreget_plugin_sdk::{
 use serde::Serialize;
 use tracing;
 
+/// Remote dynamic plugins are fail-closed until the remote plugin repos and
+/// their signing keypair are active. Rust has no stable ABI, so a downloaded
+/// native library built with a different rustc is UB even when the ABI
+/// handshake matches. Built-in plugins (linked in via `register_builtin`)
+/// are unaffected and keep loading normally.
+pub(crate) const REMOTE_PLUGINS_ENABLED: bool = false;
+pub(crate) const REMOTE_PLUGINS_DISABLED_MSG: &str =
+    "Remote plugin installation is disabled in this build; built-in plugins are already included.";
+
 pub struct LoadedPlugin {
     _lib: Option<libloading::Library>,
     pub plugin: Box<dyn LibregetPlugin>,
@@ -162,6 +171,10 @@ impl PluginManager {
     }
 
     pub fn load_one(&mut self, id: &str, host: Arc<dyn PluginHost>) -> Result<(), PluginLoadError> {
+        // Built-ins are already loaded in-process; loading one again is a no-op.
+        if self.is_builtin(id) {
+            return Ok(());
+        }
         let plugin_dir = self.plugin_dir(id).map_err(|e| PluginLoadError {
             message: e.to_string(),
             kind: "invalid_id".to_string(),
@@ -319,6 +332,16 @@ fn load_single_plugin(
     plugin_dir: &Path,
     host: Arc<dyn PluginHost>,
 ) -> Result<LoadedPlugin, PluginLoadError> {
+    // Fail-closed gate for every external dynamic library: this is the single
+    // choke point behind both `load_all` and `load_one`, and it runs before
+    // any manifest read or `libloading::Library::new`. Built-ins never reach
+    // here (they register in-process via `register_builtin`).
+    if !REMOTE_PLUGINS_ENABLED {
+        return Err(PluginLoadError::simple(
+            "remote_plugins_disabled",
+            REMOTE_PLUGINS_DISABLED_MSG,
+        ));
+    }
     let manifest_path = plugin_dir.join("plugin.json");
     let manifest_str = fs::read_to_string(&manifest_path).map_err(|e| {
         PluginLoadError::simple("manifest_read", format!("Cannot read plugin.json: {e}"))
@@ -701,5 +724,138 @@ mod plugin_id_tests {
         // `remove_dir_all` do `unregister` apagaria caminho arbitrario.
         assert!(manager.plugin_dir("../../etc").is_err());
         assert!(manager.plugin_dir("..").is_err());
+    }
+
+    struct DummyPlugin;
+
+    impl LibregetPlugin for DummyPlugin {
+        fn id(&self) -> &str {
+            "courses"
+        }
+        fn name(&self) -> &str {
+            "Dummy"
+        }
+        fn version(&self) -> &str {
+            "1.0.0"
+        }
+        fn initialize(&mut self, _host: Arc<dyn PluginHost>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn handle_command(
+            &self,
+            _command: String,
+            _args: serde_json::Value,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<serde_json::Value, String>>
+                    + Send
+                    + 'static,
+            >,
+        > {
+            Box::pin(async move { Ok(serde_json::json!(null)) })
+        }
+        fn commands(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    struct DummyHost;
+
+    impl PluginHost for DummyHost {
+        fn emit_event(&self, _name: &str, _payload: serde_json::Value) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn show_toast(&self, _toast_type: &str, _message: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn plugin_data_dir(&self, _plugin_id: &str) -> PathBuf {
+            PathBuf::from("/tmp")
+        }
+        fn plugin_frontend_dir(&self, _plugin_id: &str) -> PathBuf {
+            PathBuf::from("/tmp")
+        }
+        fn get_settings(&self, _plugin_id: &str) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        fn save_settings(
+            &self,
+            _plugin_id: &str,
+            _settings: serde_json::Value,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn proxy_config(&self) -> Option<libreget_plugin_sdk::ProxyConfig> {
+            None
+        }
+        fn tool_path(&self, _tool: &str) -> Option<PathBuf> {
+            None
+        }
+        fn default_output_dir(&self) -> PathBuf {
+            PathBuf::from("/tmp")
+        }
+        fn external_data_cache(
+            &self,
+            _plugin_id: &str,
+            _namespace: &str,
+        ) -> anyhow::Result<PathBuf> {
+            Ok(PathBuf::from("/tmp"))
+        }
+    }
+
+    fn dummy_manifest(id: &str) -> PluginManifest {
+        PluginManifest {
+            id: id.to_string(),
+            name: id.to_string(),
+            version: "1.0.0".to_string(),
+            description: String::new(),
+            author: String::new(),
+            min_libreget_version: None,
+            license: None,
+            homepage: None,
+            icon: None,
+            nav: Vec::new(),
+            events: Default::default(),
+            capabilities: Vec::new(),
+            settings_schema: None,
+            rust_crate: None,
+            frontend_dir: None,
+        }
+    }
+
+    #[test]
+    fn external_load_rejected_while_builtin_works() {
+        assert!(!REMOTE_PLUGINS_ENABLED);
+        let base = std::env::temp_dir().join(format!(
+            "libreget-plugin-loader-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut manager = PluginManager::new(base.clone());
+        let host: Arc<dyn PluginHost> = Arc::new(DummyHost);
+
+        manager
+            .register_builtin(
+                dummy_manifest("courses"),
+                Box::new(DummyPlugin),
+                host.clone(),
+            )
+            .expect("builtin registration must keep working");
+        assert!(manager.is_builtin("courses"));
+        assert!(manager.is_loaded("courses"));
+        assert!(manager.load_one("courses", host.clone()).is_ok());
+
+        let err = manager
+            .load_one("evil-plugin", host)
+            .expect_err("external dynamic load must be rejected while disabled");
+        assert_eq!(err.kind, "remote_plugins_disabled");
+        assert_eq!(err.message, REMOTE_PLUGINS_DISABLED_MSG);
+        assert!(!manager.is_builtin("evil-plugin"));
+        assert!(!manager.is_loaded("evil-plugin"));
+        assert_eq!(
+            manager.load_error("evil-plugin").map(|e| e.kind.as_str()),
+            Some("remote_plugins_disabled")
+        );
+        drop(manager);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
