@@ -15,7 +15,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +96,8 @@ pub fn trash_dir() -> PathBuf {
 
 fn safe_domain_segment(domain: &str) -> String {
     let h = domain.trim_start_matches('.').to_lowercase();
-    h.chars()
+    let cleaned: String = h
+        .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
                 c
@@ -101,7 +105,14 @@ fn safe_domain_segment(domain: &str) -> String {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    // Empty or dot-only input ("", ".", "..", "...") must never collapse onto
+    // the cookies root itself (or escape it via "..").
+    if cleaned.trim_matches('.').is_empty() {
+        "_invalid".to_string()
+    } else {
+        cleaned
+    }
 }
 
 fn safe_slug_segment(slug: &str) -> String {
@@ -123,22 +134,72 @@ fn safe_slug_segment(slug: &str) -> String {
     }
 }
 
-pub fn load_registry() -> CookieRegistry {
-    // Registro ilegível vai para quarentena antes de virar default: sem isso o
-    // `save_registry` seguinte apagaria todas as contas de cookie do usuário.
-    crate::core::state_file::load_or_quarantine(&meta_path(), "registro de cookies")
-        .unwrap_or_default()
+static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Serializes every load -> modify -> save cycle on `_meta.json`.
+/// Poison-tolerant: a panicked holder must not wedge cookie storage.
+pub fn lock_registry() -> MutexGuard<'static, ()> {
+    REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn save_registry(registry: &CookieRegistry) -> anyhow::Result<()> {
-    let path = meta_path();
+fn unique_tmp_path(path: &Path) -> PathBuf {
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tmp".to_string());
+    let tmp_name = format!("{name}.tmp-{}-{n}", std::process::id());
+    match path.parent() {
+        Some(parent) => parent.join(tmp_name),
+        None => PathBuf::from(tmp_name),
+    }
+}
+
+fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(content.as_bytes())
+}
+
+/// Writes `content` to a unique sibling temp file (mode 0600 from creation on
+/// unix), then renames it over `path`. Cleans the temp file up on error.
+/// Callers already holding `lock_registry()` rely on this NOT locking.
+fn atomic_write_private(path: &Path, content: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    let tmp = unique_tmp_path(path);
+    let result = write_private_file(&tmp, content).and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+pub fn load_registry() -> CookieRegistry {
+    load_registry_at(&meta_path())
+}
+
+fn load_registry_at(path: &Path) -> CookieRegistry {
+    // Registro ilegível vai para quarentena antes de virar default: sem isso o
+    // `save_registry` seguinte apagaria todas as contas de cookie do usuário.
+    crate::core::state_file::load_or_quarantine(path, "registro de cookies").unwrap_or_default()
+}
+
+pub fn save_registry(registry: &CookieRegistry) -> anyhow::Result<()> {
+    save_registry_at(&meta_path(), registry)
+}
+
+fn save_registry_at(path: &Path, registry: &CookieRegistry) -> anyhow::Result<()> {
     let serialized = serde_json::to_string_pretty(registry)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serialized)?;
-    fs::rename(&tmp, &path)?;
+    atomic_write_private(path, &serialized)?;
     Ok(())
 }
 
@@ -224,10 +285,10 @@ pub fn write_account_file(
     slug: &str,
     cookies: &[ExtensionCookie],
 ) -> anyhow::Result<usize> {
-    let path = account_file(domain, slug);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    write_cookie_file_at(&account_file(domain, slug), cookies)
+}
+
+fn write_cookie_file_at(path: &Path, cookies: &[ExtensionCookie]) -> anyhow::Result<usize> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -237,14 +298,7 @@ pub fn write_account_file(
     for c in cookies {
         content.push_str(&format_cookie_line(c, session_ttl));
     }
-    fs::write(&path, content)?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    }
-
+    atomic_write_private(path, &content)?;
     Ok(cookies.len())
 }
 
@@ -332,6 +386,7 @@ pub fn apply_bucket_enabled(registry: &mut CookieRegistry, domain: &str, enabled
 }
 
 pub fn set_bucket_enabled(domain: &str, enabled: bool) -> anyhow::Result<()> {
+    let _guard = lock_registry();
     let mut registry = load_registry();
     apply_bucket_enabled(&mut registry, domain, enabled);
     save_registry(&registry)?;
@@ -351,6 +406,7 @@ pub fn ingest_batch(
         by_root.entry(root).or_default().push(c.clone());
     }
 
+    let _guard = lock_registry();
     let mut registry = load_registry();
     let mut written: Vec<(String, usize)> = Vec::new();
     let now = current_unix_ms();
@@ -401,6 +457,7 @@ pub fn read_account_file(domain: &str, slug: &str) -> anyhow::Result<String> {
 }
 
 pub fn move_to_trash(domain: &str, slug: &str) -> anyhow::Result<()> {
+    let _guard = lock_registry();
     let src = account_file(domain, slug);
     if !src.exists() {
         return Ok(());
@@ -482,6 +539,7 @@ pub fn ingest_to_account(
         anyhow::bail!("no cookies in payload match domain {root}");
     }
 
+    let _guard = lock_registry();
     let mut registry = load_registry();
     let existing_slugs: BTreeSet<String> = registry
         .buckets
@@ -514,6 +572,7 @@ pub fn ingest_to_account(
 }
 
 pub fn rename_account(domain: &str, slug: &str, new_alias: &str) -> anyhow::Result<()> {
+    let _guard = lock_registry();
     let mut registry = load_registry();
     let bucket = registry
         .buckets
@@ -544,6 +603,7 @@ pub fn account_path_for_consumer(domain: &str, slug: Option<&str>) -> Option<Pat
 }
 
 pub fn touch_last_used(domain: &str, slug: &str) {
+    let _guard = lock_registry();
     let mut registry = load_registry();
     let now = current_unix_ms();
     if let Some(bucket) = registry.buckets.get_mut(domain) {
@@ -689,5 +749,92 @@ mod tests {
         apply_bucket_enabled(&mut reg, "youtube.com", true);
         assert!(is_domain_enabled(&reg, "youtube.com"));
         assert!(reg.buckets.get("youtube.com").unwrap().enabled);
+    }
+
+    #[test]
+    fn safe_domain_segment_rejects_empty_and_dot_only() {
+        for bad in ["", ".", "..", "..."] {
+            assert_eq!(safe_domain_segment(bad), "_invalid", "{bad:?}");
+        }
+        let dir = bucket_dir("..");
+        assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("_invalid"));
+        assert_eq!(dir.parent(), Some(cookies_root().as_path()));
+    }
+
+    #[test]
+    fn disabled_domains_survive_locked_unique_temp_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "libreget-cookies-test-{}-{}",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let meta = dir.join(META_FILE);
+
+        let mut reg = CookieRegistry::default();
+        apply_bucket_enabled(&mut reg, "youtube.com", false);
+        upsert_bucket_account_in_registry(
+            &mut reg,
+            "youtube.com",
+            DEFAULT_SLUG,
+            3,
+            1700000000000,
+            &IngestSource {
+                source_url: None,
+                source_label: "test".to_string(),
+                alias_hint: None,
+            },
+        );
+
+        // Holding the guard here also proves the save/load helpers do not
+        // re-lock (they would deadlock in this single-threaded test).
+        let _guard = lock_registry();
+        save_registry_at(&meta, &reg).unwrap();
+        save_registry_at(&meta, &reg).unwrap();
+        let loaded = load_registry_at(&meta);
+        drop(_guard);
+
+        assert!(loaded.disabled_domains.contains("youtube.com"));
+        assert!(!is_domain_enabled(&loaded, "youtube.com"));
+        assert!(!loaded.buckets.get("youtube.com").unwrap().enabled);
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_cookie_file_at_enforces_0600_on_overwrite() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "libreget-cookiefile-test-{}-{}",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("youtube.com").join("_default.txt");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let cookies = vec![fake_cookie(".youtube.com", "SID", "abc")];
+        assert_eq!(write_cookie_file_at(&path, &cookies).unwrap(), 1);
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains(".youtube.com\tTRUE\t/\tTRUE\t"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
