@@ -264,7 +264,10 @@ where
             }
         }
     }
-    client.invoke(request).await
+    match migrated_dc {
+        Some(dc) => client.invoke_in_dc(dc, request).await,
+        None => client.invoke(request).await,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
@@ -2981,12 +2984,16 @@ fn allowed_stream_origin(origin: &str) -> Option<String> {
     {
         return None;
     }
-    if rest.contains('@') {
+    // An HTTP Origin is strictly scheme://host[:port]: no path, query,
+    // fragment, userinfo, whitespace, or control characters.
+    if rest.contains(['/', '?', '#', '@'])
+        || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return None;
     }
-    let authority = rest.split('/').next().unwrap_or("");
+    let authority = rest;
     if is_loopback_host(authority) || is_tauri_localhost(authority) {
-        Some(origin.trim_end_matches('/').to_string())
+        Some(format!("{}://{}", scheme.to_ascii_lowercase(), authority))
     } else {
         None
     }
@@ -3413,5 +3420,17 @@ mod tests {
         );
         assert_eq!(allowed_stream_origin("https://evil.com"), None);
         assert_eq!(allowed_stream_origin("http://user@localhost"), None);
+    }
+
+    #[test]
+    fn stream_origin_rejects_non_canonical_origins() {
+        for bad in [
+            "http://localhost:1420/evil",
+            "http://localhost:1420?x=1",
+            "http://localhost:1420\r\nX-Evil: 1",
+            "http://user@localhost:1420",
+        ] {
+            assert_eq!(allowed_stream_origin(bad), None, "expected reject: {bad:?}");
+        }
     }
 }
