@@ -382,6 +382,8 @@ pub struct ProxySettings {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub bypass_system_proxy: bool,
 }
 
 impl Default for ProxySettings {
@@ -393,6 +395,7 @@ impl Default for ProxySettings {
             port: default_proxy_port(),
             username: String::new(),
             password: String::new(),
+            bypass_system_proxy: false,
         }
     }
 }
