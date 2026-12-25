@@ -38,6 +38,19 @@ impl ExternalUrlAction {
     }
 }
 
+fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(&value[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn starts_with_ci(value: &str, prefix: &str) -> bool {
+    strip_prefix_ci(value, prefix).is_some()
+}
+
 pub fn is_external_url(value: &str) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -47,7 +60,7 @@ pub fn is_external_url(value: &str) -> bool {
     let normalized = normalize_external_url(trimmed);
     let target: &str = normalized.as_deref().unwrap_or(trimmed);
 
-    if target.starts_with("magnet:") || target.starts_with("p2p:") {
+    if starts_with_ci(target, "magnet:") || starts_with_ci(target, "p2p:") {
         return true;
     }
 
@@ -67,22 +80,25 @@ pub fn is_external_url(value: &str) -> bool {
 /// explicit intent.
 pub fn arrived_via_scheme(raw_url: &str, source: &str) -> bool {
     let t = raw_url.trim_start();
-    t.starts_with("libreget:") || source == "deep-link"
+    starts_with_ci(t, "libreget:") || source == "deep-link"
+}
+
+fn queues_without_confirmation(scheme_arrival: bool, can_queue_directly: bool) -> bool {
+    can_queue_directly && !scheme_arrival
 }
 
 pub fn normalize_external_url(value: &str) -> Option<String> {
     let trimmed = value.trim();
-    let rest = trimmed
-        .strip_prefix("libreget://")
-        .or_else(|| trimmed.strip_prefix("libreget:"))?;
+    let rest = strip_prefix_ci(trimmed, "libreget://")
+        .or_else(|| strip_prefix_ci(trimmed, "libreget:"))?;
     let rest = rest.trim_start_matches('/');
     if rest.is_empty() {
         return None;
     }
-    if rest.starts_with("magnet:") || rest.starts_with("p2p:") {
+    if starts_with_ci(rest, "magnet:") || starts_with_ci(rest, "p2p:") {
         return Some(rest.to_string());
     }
-    if rest.starts_with("http://") || rest.starts_with("https://") {
+    if starts_with_ci(rest, "http://") || starts_with_ci(rest, "https://") {
         return Some(rest.to_string());
     }
     Some(format!("https://{}", rest))
@@ -328,7 +344,7 @@ pub async fn handle_external_url(
 
     let open_app_flag = crate::extension_storage::peek_extension_open_app(&url);
 
-    let action = if can_queue_directly {
+    let action = if queues_without_confirmation(scheme_arrival, can_queue_directly) {
         let outcome = queue_url_with_defaults(app, url.clone(), false, None).await?;
         if open_app_flag == Some(true) || scheme_arrival {
             crate::tray::show_window(app);
@@ -467,6 +483,31 @@ mod tests {
             "https://www.youtube.com/watch?v=abc",
             "command-line"
         ));
+    }
+
+    #[test]
+    fn queues_without_confirmation_blocks_scheme_arrival() {
+        assert!(!queues_without_confirmation(true, true));
+        assert!(queues_without_confirmation(false, true));
+        assert!(!queues_without_confirmation(false, false));
+        assert!(!queues_without_confirmation(true, false));
+    }
+
+    #[test]
+    fn scheme_prefix_checks_are_case_insensitive() {
+        assert!(arrived_via_scheme(
+            "LIBREGET://www.youtube.com/watch?v=abc",
+            "command-line"
+        ));
+        assert_eq!(
+            normalize_external_url("LibreGet://www.youtube.com/watch?v=abc"),
+            Some("https://www.youtube.com/watch?v=abc".to_string())
+        );
+        assert_eq!(
+            normalize_external_url("libreget://MAGNET:?xt=urn:btih:abc"),
+            Some("MAGNET:?xt=urn:btih:abc".to_string())
+        );
+        assert!(is_external_url("MAGNET:?xt=urn:btih:abc"));
     }
 
     #[test]
