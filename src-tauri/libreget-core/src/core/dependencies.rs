@@ -470,7 +470,7 @@ async fn check_staged_binary(path: PathBuf, version_arg: &str) -> anyhow::Result
         )
         .await;
         let sign_path = path.clone();
-        if let Err(e) = tokio::time::timeout(
+        match tokio::time::timeout(
             std::time::Duration::from_secs(15),
             crate::core::process::command("codesign")
                 .args(["-s", "-", "-f"])
@@ -480,7 +480,30 @@ async fn check_staged_binary(path: PathBuf, version_arg: &str) -> anyhow::Result
         )
         .await
         {
-            tracing::warn!("codesign -s - falhou para {}: {e}", path.display());
+            Ok(Ok(output)) if output.status.success() => {}
+            Ok(Ok(output)) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let summary: String = stderr.trim().chars().take(200).collect();
+                tracing::warn!(
+                    "codesign -s - falhou para {}: status {} stderr: {}",
+                    path.display(),
+                    output.status,
+                    if summary.is_empty() {
+                        "(empty)"
+                    } else {
+                        summary.as_str()
+                    }
+                );
+            }
+            Ok(Err(e)) => {
+                tracing::warn!("codesign -s - falhou para {}: {e}", path.display());
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "codesign -s - falhou para {}: timed out after 15s",
+                    path.display()
+                );
+            }
         }
     }
     let version_arg = version_arg.to_string();
@@ -601,6 +624,12 @@ where
     }
     cleanup_staged(staged);
     Ok(())
+}
+
+/// True when a zip entry's unix mode marks it as a symlink. Symlink entries
+/// are rejected by every zip extraction loop; only regular files are staged.
+fn is_zip_symlink(mode: Option<u32>) -> bool {
+    mode.map(|m| m & 0o170000 == 0o120000).unwrap_or(false)
 }
 
 /// True when a zip entry is exactly the target binary: the entry's basename
@@ -833,10 +862,8 @@ async fn extract_zip_ffmpeg(
             if entry.is_dir() || entry.enclosed_name().is_none() {
                 continue;
             }
-            if let Some(mode) = entry.unix_mode() {
-                if mode & 0o170000 == 0o120000 {
-                    continue;
-                }
+            if is_zip_symlink(entry.unix_mode()) {
+                continue;
             }
             for target in &targets {
                 if zip_entry_matches(&name, target) {
@@ -1020,6 +1047,9 @@ async fn download_deno() -> anyhow::Result<PathBuf> {
             if file.is_dir() || file.enclosed_name().is_none() {
                 continue;
             }
+            if is_zip_symlink(file.unix_mode()) {
+                continue;
+            }
             if zip_entry_matches(&name, &deno_name_clone) {
                 let mut out = std::fs::File::create(&staged_clone)?;
                 std::io::copy(&mut file, &mut out)?;
@@ -1188,6 +1218,9 @@ async fn download_aria2c() -> anyhow::Result<PathBuf> {
 
             let name = file.name().to_string();
             if file.is_dir() || file.enclosed_name().is_none() {
+                continue;
+            }
+            if is_zip_symlink(file.unix_mode()) {
                 continue;
             }
             if zip_entry_matches(&name, &aria2c_name_clone) {
@@ -1394,6 +1427,57 @@ mod integrity_tests {
         let ffprobe = dir.join("ffprobe.exe");
         let staged_ffmpeg = dir.join("ffmpeg.exe.new");
         let staged_ffprobe = dir.join("ffprobe.exe.new");
+        std::fs::write(&ffmpeg, b"old-ffmpeg").unwrap();
+        std::fs::write(&ffprobe, b"old-ffprobe").unwrap();
+        std::fs::write(&staged_ffmpeg, b"new-ffmpeg").unwrap();
+        std::fs::write(&staged_ffprobe, b"new-ffprobe").unwrap();
+
+        let err = swap_staged_binaries_with(
+            &dir,
+            &[staged_ffmpeg.clone(), staged_ffprobe.clone()],
+            |from, to| {
+                if from == staged_ffprobe {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "locked",
+                    ));
+                }
+                std::fs::rename(from, to)
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("ffprobe.exe"), "{err}");
+        assert_eq!(std::fs::read(&ffmpeg).unwrap(), b"old-ffmpeg");
+        assert_eq!(std::fs::read(&ffprobe).unwrap(), b"old-ffprobe");
+        assert!(!staged_ffmpeg.exists());
+        assert!(!staged_ffprobe.exists());
+        assert!(!dir.join("ffmpeg.exe.old").exists());
+        assert!(!dir.join("ffprobe.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_symlink_modes_are_rejected_by_the_shared_guard() {
+        use super::*;
+        // S_IFLNK (0o120000) with typical 0777 link permissions.
+        assert!(is_zip_symlink(Some(0o120777)));
+        // Regular file / directory modes and absent unix mode are not links.
+        assert!(!is_zip_symlink(Some(0o100755)));
+        assert!(!is_zip_symlink(Some(0o40755)));
+        assert!(!is_zip_symlink(None));
+    }
+
+    #[test]
+    fn windows_new_exe_staged_names_roll_back_cleanly() {
+        use super::*;
+        let dir = temp_test_dir("swap-windows-new-exe");
+        let ffmpeg = dir.join("ffmpeg.exe");
+        let ffprobe = dir.join("ffprobe.exe");
+        // Windows staging keeps the executable extension: `ffmpeg.new.exe`.
+        let staged_ffmpeg = dir.join(staged_file_name("ffmpeg.exe"));
+        let staged_ffprobe = dir.join(staged_file_name("ffprobe.exe"));
+        assert_eq!(staged_ffmpeg.file_name().unwrap(), "ffmpeg.new.exe");
+        assert_eq!(staged_ffprobe.file_name().unwrap(), "ffprobe.new.exe");
         std::fs::write(&ffmpeg, b"old-ffmpeg").unwrap();
         std::fs::write(&ffprobe, b"old-ffprobe").unwrap();
         std::fs::write(&staged_ffmpeg, b"new-ffmpeg").unwrap();
