@@ -16,12 +16,63 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cookies::platform::root_domain_of;
+
 const MAX_COOKIES_PER_REQUEST: usize = 500;
 const METADATA_TTL_SECS: u64 = 60;
+
+static METADATA_LOCK: Mutex<()> = Mutex::new(());
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Serializes every load -> modify -> save cycle on the metadata JSON and the
+/// legacy cookies file. Poison-tolerant like the cookie registry lock.
+/// Helpers below assume the caller holds this lock and never re-lock.
+pub fn lock_metadata() -> MutexGuard<'static, ()> {
+    METADATA_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unique_tmp_path(path: &Path) -> PathBuf {
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tmp".to_string());
+    let tmp_name = format!("{name}.tmp-{}-{n}", std::process::id());
+    match path.parent() {
+        Some(parent) => parent.join(tmp_name),
+        None => PathBuf::from(tmp_name),
+    }
+}
+
+fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts.open(path)?;
+    file.write_all(content.as_bytes())
+}
+
+/// Writes `content` to a unique sibling temp file (mode 0600 from creation on
+/// unix), then renames it over `path`. Cleans the temp file up on error.
+fn atomic_write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = unique_tmp_path(path);
+    let result = write_private_file(&tmp, content).and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExtensionCookie {
@@ -86,16 +137,6 @@ fn sanitize_cookie_field(s: &str) -> String {
         .collect()
 }
 
-fn root_domain_of(host: &str) -> String {
-    let h = host.trim_start_matches('.').to_lowercase();
-    let parts: Vec<&str> = h.split('.').collect();
-    if parts.len() >= 2 {
-        parts[parts.len() - 2..].join(".")
-    } else {
-        h
-    }
-}
-
 fn format_cookie_line(c: &ExtensionCookie, session_ttl: u64) -> String {
     let raw_domain = sanitize_cookie_field(&c.domain);
     let path_field = sanitize_cookie_field(&c.path);
@@ -127,6 +168,7 @@ fn format_cookie_line(c: &ExtensionCookie, session_ttl: u64) -> String {
 }
 
 pub fn write_extension_cookies(cookies: &[ExtensionCookie]) -> anyhow::Result<()> {
+    let _guard = lock_metadata();
     let path = extension_cookie_file_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -182,13 +224,7 @@ pub fn write_extension_cookies(cookies: &[ExtensionCookie]) -> anyhow::Result<()
         content.push_str(&format_cookie_line(c, session_ttl));
     }
 
-    fs::write(&path, content)?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
+    atomic_write_private(&path, &content)?;
 
     Ok(())
 }
@@ -239,11 +275,12 @@ fn write_metadata_map(
         return Ok(());
     }
     let serialized = serde_json::to_string(&serde_json::Value::Object(map.clone()))?;
-    fs::write(path, serialized)?;
+    atomic_write_private(path, &serialized)?;
     Ok(())
 }
 
 pub fn write_extension_metadata(payload: &ExtensionPayload) -> anyhow::Result<()> {
+    let _guard = lock_metadata();
     let path = extension_metadata_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -329,6 +366,7 @@ fn parse_metadata_entry(meta: &serde_json::Value) -> ExtensionMetadata {
 }
 
 pub fn read_extension_metadata(url: &str) -> Option<ExtensionMetadata> {
+    let _guard = lock_metadata();
     let path = extension_metadata_path();
     let now = current_unix_timestamp();
     let mut map = load_metadata_map(&path);
@@ -343,6 +381,52 @@ pub fn read_extension_metadata(url: &str) -> Option<ExtensionMetadata> {
     }
 
     Some(result)
+}
+
+/// Consume-on-read variant of `read_extension_metadata`: the entry is removed
+/// (and the pruned map written back) before returning. Existing callers keep
+/// using the non-consuming read: `peek_extension_open_app` runs before the
+/// queue path reads the entry, and the yt-dlp referer callback reads it again
+/// afterwards, so making `read_*` itself consume would break those flows.
+pub fn take_extension_metadata(url: &str) -> Option<ExtensionMetadata> {
+    let _guard = lock_metadata();
+    take_extension_metadata_at(&extension_metadata_path(), url)
+}
+
+fn take_extension_metadata_at(path: &Path, url: &str) -> Option<ExtensionMetadata> {
+    let now = current_unix_timestamp();
+    let mut map = load_metadata_map(path);
+    let original_len = map.len();
+    prune_expired_metadata(&mut map, now);
+
+    let entry = map.remove(url)?;
+    let result = parse_metadata_entry(&entry);
+
+    if map.len() != original_len {
+        let _ = write_metadata_map(path, &map);
+    }
+
+    Some(result)
+}
+
+/// Removes any metadata stored for `url`. Returns true if an entry existed.
+pub fn remove_extension_metadata(url: &str) -> bool {
+    let _guard = lock_metadata();
+    remove_extension_metadata_at(&extension_metadata_path(), url)
+}
+
+fn remove_extension_metadata_at(path: &Path, url: &str) -> bool {
+    let now = current_unix_timestamp();
+    let mut map = load_metadata_map(path);
+    let original_len = map.len();
+    prune_expired_metadata(&mut map, now);
+    let removed = map.remove(url).is_some();
+
+    if map.len() != original_len {
+        let _ = write_metadata_map(path, &map);
+    }
+
+    removed
 }
 
 /// Best-effort removal of the native-messaging artefacts left behind by the
@@ -424,6 +508,7 @@ pub fn cleanup_legacy_native_messaging() {
 }
 
 pub fn peek_extension_open_app(url: &str) -> Option<bool> {
+    let _guard = lock_metadata();
     let path = extension_metadata_path();
     let now = current_unix_timestamp();
     let mut map = load_metadata_map(&path);
@@ -512,5 +597,70 @@ mod tests {
         let empty: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         write_metadata_map(&tmp, &empty).unwrap();
         assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn root_domain_of_uses_public_suffix_rules() {
+        assert_eq!(root_domain_of("app.rocketseat.com.br"), "rocketseat.com.br");
+        assert_eq!(root_domain_of("www.bbc.co.uk"), "bbc.co.uk");
+        assert_eq!(root_domain_of("music.youtube.com"), "youtube.com");
+    }
+
+    #[test]
+    fn take_and_remove_now_metadata() {
+        let tmp = std::env::temp_dir().join(format!(
+            "libreget-meta-take-{}-{}.json",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_file(&tmp);
+
+        let now = current_unix_timestamp();
+        let mut map = serde_json::Map::new();
+        map.insert(
+            "https://a".to_string(),
+            serde_json::json!({"timestamp": now, "referer": "ra"}),
+        );
+        map.insert(
+            "https://b".to_string(),
+            serde_json::json!({"timestamp": now, "referer": "rb"}),
+        );
+        write_metadata_map(&tmp, &map).unwrap();
+
+        let taken = take_extension_metadata_at(&tmp, "https://a").unwrap();
+        assert_eq!(taken.referer.as_deref(), Some("ra"));
+        assert!(take_extension_metadata_at(&tmp, "https://a").is_none());
+        assert!(load_metadata_map(&tmp).contains_key("https://b"));
+
+        assert!(remove_extension_metadata_at(&tmp, "https://b"));
+        assert!(!remove_extension_metadata_at(&tmp, "https://b"));
+        assert!(!tmp.exists());
+
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_metadata_map_enforces_0600_on_overwrite() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!(
+            "libreget-meta-mode-{}-{}.json",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(&tmp, "{}").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut map = serde_json::Map::new();
+        map.insert(
+            "https://a".to_string(),
+            serde_json::json!({"timestamp": 1_u64, "referer": "ra"}),
+        );
+        write_metadata_map(&tmp, &map).unwrap();
+
+        let mode = fs::metadata(&tmp).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let _ = fs::remove_file(&tmp);
     }
 }

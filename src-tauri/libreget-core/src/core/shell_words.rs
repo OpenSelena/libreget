@@ -222,6 +222,79 @@ pub fn redact(args: &[String]) -> Vec<String> {
     out
 }
 
+const IDENTITY_VALUE_FLAGS: &[&str] = &[
+    "--username",
+    "-u",
+    "--ap-username",
+    "--twofactor",
+    "-2",
+    "--cookies",
+];
+
+/// Stricter redaction for logs/screens than `redact`: also masks identity
+/// flags (`--username`, `--cookies`, ...) and any header whose name contains
+/// a sensitive substring (`auth`, `token`, `csrf`, ...), e.g. `X-Auth-Token`.
+pub fn redact_for_log(args: &[String]) -> Vec<String> {
+    let base = redact(args);
+    let mut out = Vec::with_capacity(base.len());
+    let mut identity_next = false;
+    let mut header_next = false;
+    for a in base {
+        if identity_next {
+            identity_next = false;
+            out.push("<redacted>".to_string());
+            continue;
+        }
+        if header_next {
+            header_next = false;
+            out.push(redact_sensitive_header(&a));
+            continue;
+        }
+        if IDENTITY_VALUE_FLAGS.contains(&a.as_str()) {
+            identity_next = true;
+            out.push(a);
+            continue;
+        }
+        if a == "--add-headers" || a == "--add-header" {
+            header_next = true;
+            out.push(a);
+            continue;
+        }
+        if let Some((flag, value)) = a.split_once('=') {
+            if IDENTITY_VALUE_FLAGS.contains(&flag) {
+                out.push(format!("{flag}=<redacted>"));
+                continue;
+            }
+            if flag == "--add-headers" || flag == "--add-header" {
+                out.push(format!("{flag}={}", redact_sensitive_header(value)));
+                continue;
+            }
+        }
+        out.push(a);
+    }
+    out
+}
+
+fn redact_sensitive_header(v: &str) -> String {
+    match v.split_once(':') {
+        Some((name, _)) => {
+            let n = name.trim().to_ascii_lowercase();
+            let sensitive = [
+                "cookie", "auth", "session", "token", "csrf", "xsrf", "key", "secret", "claim",
+                "sign",
+            ]
+            .iter()
+            .any(|s| n.contains(s));
+            if sensitive {
+                format!("{}:<redacted>", name.trim())
+            } else {
+                v.to_string()
+            }
+        }
+        None => v.to_string(),
+    }
+}
+
 fn redact_header_value(v: &str) -> String {
     match v.split_once(':') {
         Some((name, _)) if name.trim().eq_ignore_ascii_case("cookie") => {
@@ -253,8 +326,15 @@ fn redact_extractor_args(v: &str) -> String {
     }
     v.split(';')
         .map(|part| {
-            if part.trim_start().starts_with("po_token") {
-                "po_token=<redacted>".to_string()
+            let (ie, kv) = match part.split_once(':') {
+                Some((ie, kv)) if !ie.contains('=') => (Some(ie), kv),
+                _ => (None, part),
+            };
+            if kv.trim_start().starts_with("po_token") {
+                match ie {
+                    Some(ie) => format!("{ie}:po_token=<redacted>"),
+                    None => "po_token=<redacted>".to_string(),
+                }
             } else {
                 part.to_string()
             }
@@ -347,5 +427,64 @@ mod tests {
         assert_eq!(r[7], "http://%3Credacted%3E@host:1/");
         assert_eq!(r[9], "http://host:1/");
         assert_eq!(r[11], "youtube:player_client=web;po_token=<redacted>");
+    }
+
+    #[test]
+    fn redige_po_token_atras_de_prefixo_ie() {
+        let argv: Vec<String> = [
+            "--extractor-args",
+            "ie:po_token=SECRET",
+            "--extractor-args=youtube:po_token=web.gvs+XYZ",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let r = redact(&argv);
+        assert_eq!(r[1], "ie:po_token=<redacted>");
+        assert_eq!(r[2], "--extractor-args=youtube:po_token=<redacted>");
+    }
+
+    #[test]
+    fn redact_for_log_masks_identity_flags_cookies_and_sensitive_headers() {
+        let argv: Vec<String> = [
+            "--username",
+            "alice",
+            "-u",
+            "bob",
+            "--ap-username=carol",
+            "--twofactor",
+            "123456",
+            "-2",
+            "654321",
+            "--cookies",
+            "/home/x/cookies.txt",
+            "--cookies=/home/x/other.txt",
+            "--add-headers",
+            "X-Auth-Token: s3cr3t",
+            "--add-headers",
+            "Referer: https://a/",
+            "--add-headers=X-CSRF-Token: abc",
+            "--extractor-args",
+            "youtube:po_token=web.gvs+XYZ",
+            "https://www.youtube.com/watch?v=abc",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let r = redact_for_log(&argv);
+        assert_eq!(r[1], "<redacted>");
+        assert_eq!(r[3], "<redacted>");
+        assert_eq!(r[4], "--ap-username=<redacted>");
+        assert_eq!(r[6], "<redacted>");
+        assert_eq!(r[8], "<redacted>");
+        assert_eq!(r[10], "<redacted>");
+        assert_eq!(r[11], "--cookies=<redacted>");
+        assert_eq!(r[13], "X-Auth-Token:<redacted>");
+        assert_eq!(r[15], "Referer: https://a/");
+        assert_eq!(r[16], "--add-headers=X-CSRF-Token:<redacted>");
+        assert_eq!(r[18], "youtube:po_token=<redacted>");
+        assert_eq!(r[19], "https://www.youtube.com/watch?v=abc");
+        assert!(!r.join(" ").contains("s3cr3t"), "{r:?}");
+        assert!(!r.join(" ").contains("web.gvs+XYZ"), "{r:?}");
     }
 }
