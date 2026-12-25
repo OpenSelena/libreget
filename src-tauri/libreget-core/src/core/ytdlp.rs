@@ -251,7 +251,8 @@ fn kill_process_group_force(_pid: u32) {}
 
 /// TERM no grupo, grace curto para saida limpa, KILL no grupo e por fim o
 /// lider. Nunca deixa neto sobrevivente segurando os pipes do cleanup.
-async fn terminate_process_group(child: &mut tokio::process::Child, pid: Option<u32>) {
+async fn terminate_process_group(child: &mut tokio::process::Child) {
+    let pid = child.id();
     if let Some(pid) = pid {
         kill_process_group(pid);
     }
@@ -4129,7 +4130,7 @@ pub async fn download_video(
             tokio::select! {
                 s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
                 _ = cancel_token.cancelled() => {
-                    terminate_process_group(&mut child, child.id()).await;
+                    terminate_process_group(&mut child).await;
                     if let Some(download_id) = registered_download_id {
                         unregister_download_process(download_id);
                     }
@@ -4146,7 +4147,7 @@ pub async fn download_video(
                     if activity.is_stalled() {
                         let stalled = activity.stalled_for();
                         let limit = activity.stall_limit();
-                        terminate_process_group(&mut child, child.id()).await;
+                        terminate_process_group(&mut child).await;
                         if let Some(download_id) = registered_download_id {
                             unregister_download_process(download_id);
                         }
@@ -4867,7 +4868,7 @@ async fn run_override_command(
         tokio::select! {
             s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
             _ = cancel_token.cancelled() => {
-                terminate_process_group(&mut child, child.id()).await;
+                terminate_process_group(&mut child).await;
                 if let Some(download_id) = registered_download_id {
                     unregister_download_process(download_id);
                 }
@@ -4879,7 +4880,7 @@ async fn run_override_command(
                 if activity.is_stalled() {
                     let stalled = activity.stalled_for();
                     let limit = activity.stall_limit();
-                    terminate_process_group(&mut child, child.id()).await;
+                    terminate_process_group(&mut child).await;
                     if let Some(download_id) = registered_download_id {
                         unregister_download_process(download_id);
                     }
