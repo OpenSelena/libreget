@@ -32,6 +32,12 @@ pub(crate) struct Running {
     finish: CancellationToken,
 }
 
+type CachedHttp = (
+    crate::net::Effective,
+    reqwest::Client,
+    Result<reqwest::Client, String>,
+);
+
 pub struct Inner {
     pub paths: Paths,
     pub(crate) settings: RwLock<Settings>,
@@ -40,7 +46,7 @@ pub struct Inner {
     /// 外部程序怎么找、能不能跑（桌面端 / Android / iOS，见 `tools::Runner`）。设置变了重建 Toolbox 时带上
     runner: Arc<dyn crate::tools::Runner>,
     /// 共用的 HTTP 客户端（普通 + 不跟跳转）和建它时的代理设置；代理变了就换新的（见 `Core::http` / `Core::http_pair`）
-    http: RwLock<(crate::net::Effective, reqwest::Client, reqwest::Client)>,
+    http: RwLock<CachedHttp>,
     pub lib: Library,
     jobs: Mutex<BTreeMap<JobId, Job>>,
     running: Mutex<HashMap<JobId, Running>>,
@@ -141,8 +147,8 @@ impl Core {
         let presets = crate::presets::load(&o.paths.presets());
         let (tx, _) = broadcast::channel(1024);
         let eff = crate::net::effective(&settings);
-        let http = crate::net::build_with_redirect(&eff, true);
-        let no_redirect_http = crate::net::build_with_redirect(&eff, false);
+        let http = crate::net::build_with(&eff);
+        let no_redirect_http = crate::net::build_no_redirect_slot(&eff);
         let logins = login::Logins::load(&o.paths.logins());
         if o.restore {
             // 上次异常退出留下的临时 cookies 文件（正常情况下用完就删了）。只删 10 分钟以前的：
@@ -200,8 +206,8 @@ impl Core {
         self.http_pair().0
     }
 
-    /// Returns `(follow_redirect_client, no_redirect_client)` built from the same proxy snapshot.
-    pub fn http_pair(&self) -> (reqwest::Client, reqwest::Client) {
+    /// Returns `(follow_redirect_client, no_redirect_client_slot)` built from the same proxy snapshot.
+    pub fn http_pair(&self) -> (reqwest::Client, Result<reqwest::Client, String>) {
         let eff = crate::net::effective(&self.settings());
         {
             let g = self.http.read().unwrap();
@@ -209,8 +215,8 @@ impl Core {
                 return (g.1.clone(), g.2.clone());
             }
         }
-        let follow = crate::net::build_with_redirect(&eff, true);
-        let no_redirect = crate::net::build_with_redirect(&eff, false);
+        let follow = crate::net::build_with(&eff);
+        let no_redirect = crate::net::build_no_redirect_slot(&eff);
         *self.http.write().unwrap() = (eff, follow.clone(), no_redirect.clone());
         (follow, no_redirect)
     }
@@ -1267,7 +1273,9 @@ impl Core {
                         note: &note,
                         auth: Some(&ctx.auth).filter(|a| !a.is_empty()),
                         extra: vec![],
-                        no_redirect_http: Some(&ctx.no_redirect_http),
+                        no_redirect_http: crate::net::NoRedirectClient::from_slot(
+                            &ctx.no_redirect_http,
+                        ),
                     };
                     let mut res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                     drop(oembed_guard);
@@ -1297,7 +1305,9 @@ impl Core {
                                     note: &note,
                                     auth: Some(&ctx.auth),
                                     extra: vec![],
-                                    no_redirect_http: Some(&ctx.no_redirect_http),
+                                    no_redirect_http: crate::net::NoRedirectClient::from_slot(
+                                        &ctx.no_redirect_http,
+                                    ),
                                 };
                                 res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                             }
@@ -1324,7 +1334,9 @@ impl Core {
                                 note: &note,
                                 auth: None,
                                 extra: vec![],
-                                no_redirect_http: Some(&ctx.no_redirect_http),
+                                no_redirect_http: crate::net::NoRedirectClient::from_slot(
+                                    &ctx.no_redirect_http,
+                                ),
                             };
                             res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                         }
@@ -1697,7 +1709,9 @@ impl Core {
                         note: &note,
                         auth: None,
                         extra: vec![],
-                        no_redirect_http: Some(&ctx.no_redirect_http),
+                        no_redirect_http: crate::net::NoRedirectClient::from_slot(
+                            &ctx.no_redirect_http,
+                        ),
                     };
                     match ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
                         ytdlp::Probed::Video { info, mut raw, .. } => {
@@ -1745,7 +1759,9 @@ impl Core {
                             note: &note,
                             auth: Some(&ctx.auth).filter(|a| !a.is_empty()),
                             extra: ytdlp::alt_clients(),
-                            no_redirect_http: Some(&ctx.no_redirect_http),
+                            no_redirect_http: crate::net::NoRedirectClient::from_slot(
+                                &ctx.no_redirect_http,
+                            ),
                         };
                         let ytdlp::Probed::Video {
                             info,
@@ -4932,5 +4948,78 @@ mod tests {
         assert_eq!(j.title, "Album");
         assert!(!j.untitled);
         assert_eq!(j.thumb.as_deref(), Some("https://cdn.example/t1.jpg"));
+    }
+
+    #[tokio::test]
+    async fn http_pair_fails_closed_when_no_redirect_unavailable_and_recovers_on_proxy_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(dir.path());
+        paths.ensure().unwrap();
+        std::fs::write(
+            paths.settings(),
+            r#"{"proxyMode": "none", "autoUpdate": false}"#,
+        )
+        .unwrap();
+        let core = Core::open(Options {
+            paths,
+            sidecar_dir: None,
+            restore: false,
+        })
+        .await
+        .unwrap();
+
+        let (follow, initial_slot) = core.http_pair();
+        assert!(
+            initial_slot.is_ok(),
+            "direct no-redirect client should build"
+        );
+
+        let active_eff = crate::net::effective(&core.settings());
+        *core.http.write().unwrap() = (
+            active_eff,
+            follow.clone(),
+            Err("simulated no-redirect build error".into()),
+        );
+
+        let (http, slot) = core.http_pair();
+        assert_eq!(
+            slot.as_ref().unwrap_err(),
+            "simulated no-redirect build error"
+        );
+
+        let note = |_: String| {};
+        let headers = BTreeMap::new();
+        let pr = ytdlp::ProbeReq {
+            url: "https://rj.app/ma/short-test",
+            headers: &headers,
+            item: None,
+            record_live: false,
+            note: &note,
+            auth: None,
+            extra: vec![],
+            no_redirect_http: crate::net::NoRedirectClient::from_slot(&slot),
+        };
+        let err = ytdlp::probe_url(&core.toolbox(), &http, &pr)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, crate::errors::ErrorCode::Network);
+        assert_eq!(err.site.as_deref(), Some("Radio Javan"));
+        assert!(
+            err.raw.contains("simulated no-redirect build error"),
+            "{}",
+            err.raw
+        );
+
+        core.patch_settings(&serde_json::json!({
+            "proxyMode": "manual",
+            "proxyUrl": "http://127.0.0.1:7890"
+        }))
+        .unwrap();
+        let (_, rebuilt_slot) = core.http_pair();
+        assert!(
+            rebuilt_slot.is_ok(),
+            "no-redirect client should rebuild after proxy change: {:?}",
+            rebuilt_slot.err()
+        );
     }
 }

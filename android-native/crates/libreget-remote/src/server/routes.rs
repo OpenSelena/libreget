@@ -513,7 +513,7 @@ async fn probe(State(r): St, body: Bytes) -> Response {
     match libreget_mobile_core::probe::probe_with_no_redirect(
         &tools,
         &http,
-        Some(&no_redirect_http),
+        libreget_mobile_core::net::NoRedirectClient::from_slot(&no_redirect_http),
         &url,
         &Default::default(),
     )

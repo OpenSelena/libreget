@@ -59,13 +59,13 @@ fn io_fail(e: std::io::Error) -> Failure {
 
 /// 下一小段。失败时给出分类好的原因。整个过程最多 900 秒（测试脚本等 960 秒；到点时 yt-dlp、ffmpeg 一起结束）
 pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sampled, Failure> {
-    run_with_no_redirect(tools, http, None, o).await
+    run_with_no_redirect(tools, http, crate::net::NoRedirectClient::Default, o).await
 }
 
 pub async fn run_with_no_redirect(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
 ) -> Result<Sampled, Failure> {
     // 跳转包装、B 站语言前缀、Dropbox 分享页、Commons 文件页先理顺（和真实下载一样）
@@ -93,7 +93,7 @@ pub async fn run_with_no_redirect(
 async fn run_inner(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
 ) -> Result<Sampled, Failure> {
     let d = detect::detect(&o.url).ok_or_else(|| {
@@ -204,7 +204,7 @@ pub fn sample_secs(raw: &Value, max_bytes: u64) -> Option<f64> {
 async fn page(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
     dir: &Path,
     max: u64,
@@ -248,7 +248,7 @@ async fn page(
 async fn probe_first(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
     note: &(dyn Fn(String) + Send + Sync),
     extra: Vec<String>,
@@ -582,10 +582,11 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 // ------------------------------------------------------------------ 直链
 
+#[allow(clippy::too_many_arguments)]
 async fn file(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     dir: &Path,

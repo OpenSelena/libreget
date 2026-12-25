@@ -208,7 +208,7 @@ async fn probe_inner(
         let p = libreget_mobile_core::probe::probe_with_auth_and_no_redirect(
             &tools,
             &http,
-            Some(&no_redirect_http),
+            libreget_mobile_core::net::NoRedirectClient::from_slot(&no_redirect_http),
             &url,
             &headers,
             &auth,
@@ -240,7 +240,7 @@ async fn probe_inner(
     let p = libreget_mobile_core::probe::probe_with_no_redirect(
         &tools,
         &http,
-        Some(&no_redirect_http),
+        libreget_mobile_core::net::NoRedirectClient::from_slot(&no_redirect_http),
         &first,
         &h,
     )

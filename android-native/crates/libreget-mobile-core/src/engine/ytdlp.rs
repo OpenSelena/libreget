@@ -335,8 +335,8 @@ pub struct ProbeReq<'a> {
     pub auth: Option<&'a Auth>,
     /// 一开始就加上的参数（YouTube 下载时 403，换一组客户端重新读：`youtube:player_client=…`）
     pub extra: Vec<String>,
-    /// Optional cached HTTP client with redirects disabled (used by short-link resolution).
-    pub no_redirect_http: Option<&'a reqwest::Client>,
+    /// Optional no-redirect HTTP client (used by Radio Javan short-link resolution).
+    pub no_redirect_http: crate::net::NoRedirectClient<'a>,
 }
 
 /// 读取信息的结果。
@@ -2695,7 +2695,7 @@ mod tests {
             note: &note,
             auth: Some(&auth),
             extra: vec![],
-            no_redirect_http: None,
+            no_redirect_http: crate::net::NoRedirectClient::Default,
         };
         let f = probe_url(&tools, &reqwest::Client::new(), &pr)
             .await

@@ -108,13 +108,21 @@ pub async fn probe(
     url: &str,
     headers: &BTreeMap<String, String>,
 ) -> Result<ProbeInfo> {
-    probe_with(tools, http, None, url, headers, &Auth::default()).await
+    probe_with(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        &Auth::default(),
+    )
+    .await
 }
 
 pub async fn probe_with_no_redirect(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
 ) -> Result<ProbeInfo> {
@@ -136,13 +144,21 @@ pub async fn probe_with_auth(
     headers: &BTreeMap<String, String>,
     auth: &Auth,
 ) -> Result<ProbeInfo> {
-    probe_with(tools, http, None, url, headers, auth).await
+    probe_with(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        auth,
+    )
+    .await
 }
 
 pub async fn probe_with_auth_and_no_redirect(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -161,14 +177,24 @@ pub async fn probe_ext(
     user_agent: Option<String>,
     dir: PathBuf,
 ) -> Result<ProbeInfo> {
-    probe_ext_with_no_redirect(tools, http, None, url, headers, cookies, user_agent, dir).await
+    probe_ext_with_no_redirect(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        cookies,
+        user_agent,
+        dir,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
 pub async fn probe_ext_with_no_redirect(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     cookies: Vec<Cookie>,
@@ -197,7 +223,7 @@ pub async fn probe_ext_with_no_redirect(
 async fn probe_with(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -231,7 +257,7 @@ async fn probe_with(
 async fn page(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -436,7 +462,7 @@ pub(crate) fn parse_gallery_dl_probe_json(raw: &str, url: &str) -> Result<ProbeI
 async fn ytdlp(
     tools: &Toolbox,
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,

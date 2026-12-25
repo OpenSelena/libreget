@@ -309,7 +309,7 @@ async fn probe(
     let p = crate::probe::probe_ext_with_no_redirect(
         &s.core.toolbox(),
         &http,
-        Some(&no_redirect_http),
+        crate::net::NoRedirectClient::from_slot(&no_redirect_http),
         &b.url,
         &headers,
         cookies,

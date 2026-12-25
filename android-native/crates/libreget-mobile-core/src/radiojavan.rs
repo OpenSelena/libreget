@@ -346,7 +346,7 @@ pub fn handles(url: &str) -> bool {
 /// unsupported paths so the caller can fall through to other extractors/error reporting.
 pub async fn probe(
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     _note: &(dyn Fn(String) + Send + Sync),
 ) -> Option<Result<Probed, Failure>> {
@@ -357,7 +357,7 @@ pub async fn probe(
 
 async fn probe_target(
     http: &reqwest::Client,
-    no_redirect_http: Option<&reqwest::Client>,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     endpoints: &Endpoints,
     initial: RjTarget,
     original_url: &str,
@@ -366,12 +366,18 @@ async fn probe_target(
         RjTarget::ShortAlbum(_) | RjTarget::ShortArtist(_) | RjTarget::ShortPodcastShow(_) => {
             let fallback;
             let client = match no_redirect_http {
-                Some(c) => c,
-                None => {
-                    fallback = crate::net::try_build_with_redirect(
-                        &crate::net::effective(&crate::config::Settings::default()),
-                        false,
-                    )
+                crate::net::NoRedirectClient::Client(c) => c,
+                crate::net::NoRedirectClient::Unavailable(err) => {
+                    return Err(errors::by_code(
+                        ErrorCode::Network,
+                        original_url,
+                        format!("Failed to build no-redirect HTTP client: {err}"),
+                    ));
+                }
+                crate::net::NoRedirectClient::Default => {
+                    fallback = crate::net::build_no_redirect_slot(&crate::net::effective(
+                        &crate::config::Settings::default(),
+                    ))
                     .map_err(|e| {
                         errors::by_code(
                             ErrorCode::Network,
@@ -2573,7 +2579,7 @@ mod tests {
         for id in ["vid-only", "empty-mp3"] {
             let Probed::List { entries, .. } = probe_target(
                 &http,
-                Some(&no_redir),
+                crate::net::NoRedirectClient::Client(&no_redir),
                 &ep,
                 RjTarget::AutoPlaylist(id.into()),
                 &format!("https://play.radiojavan.com/playlist/{id}"),
@@ -2588,7 +2594,7 @@ mod tests {
         // Non-404/410 and non-empty parse errors must NOT fall back to video_playlist (which returns 500).
         let e503 = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("err-503".into()),
             "https://play.radiojavan.com/playlist/err-503",
@@ -2600,7 +2606,7 @@ mod tests {
 
         let e429 = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("rate-429".into()),
             "https://play.radiojavan.com/playlist/rate-429",
@@ -2611,7 +2617,7 @@ mod tests {
 
         let ehtml = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("html-200".into()),
             "https://play.radiojavan.com/playlist/html-200",
@@ -2622,7 +2628,7 @@ mod tests {
 
         let ecf = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("cf-200".into()),
             "https://play.radiojavan.com/playlist/cf-200",
@@ -2633,7 +2639,7 @@ mod tests {
 
         let ebad = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("bad-nonempty".into()),
             "https://play.radiojavan.com/playlist/bad-nonempty",
@@ -2644,7 +2650,7 @@ mod tests {
 
         let e403 = probe_target(
             &http,
-            Some(&no_redir),
+            crate::net::NoRedirectClient::Client(&no_redir),
             &ep,
             RjTarget::AutoPlaylist("plain-403".into()),
             "https://play.radiojavan.com/playlist/plain-403",
@@ -2652,6 +2658,126 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(e403.code, ErrorCode::Blocked);
+    }
+
+    #[tokio::test]
+    async fn unavailable_no_redirect_fails_closed_for_short_links_only() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let short_hits = Arc::new(AtomicUsize::new(0));
+        let hits = short_hits.clone();
+        let app = Router::new()
+            .route(
+                "/ma/alb1",
+                get({
+                    let hits = hits.clone();
+                    move || async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::FOUND,
+                            [(
+                                header::LOCATION,
+                                HeaderValue::from_static("https://play.radiojavan.com/album/a1"),
+                            )],
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/a/art1",
+                get({
+                    let hits = hits.clone();
+                    move || async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::FOUND,
+                            [(
+                                header::LOCATION,
+                                HeaderValue::from_static("https://play.radiojavan.com/artist/a1"),
+                            )],
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/ps/show1",
+                get(move || async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::FOUND,
+                        [(
+                            header::LOCATION,
+                            HeaderValue::from_static(
+                                "https://play.radiojavan.com/podcast/show/s1",
+                            ),
+                        )],
+                    )
+                }),
+            )
+            .route(
+                "/mp3",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        r#"{"id":77,"permlink":"ok-song","artist":"Ahllam","song":"Jorm","link":"https://cdn.example/mp3/mp3-320/jorm.mp3"}"#,
+                    )
+                }),
+            );
+        let base = spawn_mock(app).await;
+        let ep = Endpoints {
+            api_base: base.clone(),
+            short_base: base,
+            play_base: PLAY_BASE.to_string(),
+        };
+        let (http, _) = test_clients();
+        let unavailable = crate::net::NoRedirectClient::Unavailable("simulated builder error");
+
+        for (target, url) in [
+            (
+                RjTarget::ShortAlbum("alb1".into()),
+                "https://rj.app/ma/alb1",
+            ),
+            (
+                RjTarget::ShortArtist("art1".into()),
+                "https://rj.app/a/art1",
+            ),
+            (
+                RjTarget::ShortPodcastShow("show1".into()),
+                "https://rj.app/ps/show1",
+            ),
+        ] {
+            let err = probe_target(&http, unavailable, &ep, target, url)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::Network, "{url}");
+            assert_eq!(err.site.as_deref(), Some("Radio Javan"), "{url}");
+            assert!(
+                err.raw.contains("simulated builder error"),
+                "{url}: {}",
+                err.raw
+            );
+        }
+        assert_eq!(
+            short_hits.load(Ordering::SeqCst),
+            0,
+            "Unavailable no-redirect client must fail closed without issuing any HTTP request"
+        );
+
+        let Probed::Video { info, .. } = probe_target(
+            &http,
+            unavailable,
+            &ep,
+            RjTarget::Song("ok-song".into()),
+            "https://play.radiojavan.com/song/ok-song",
+        )
+        .await
+        .unwrap() else {
+            panic!("expected video/audio probe result");
+        };
+        assert_eq!(info.title.as_deref(), Some("Ahllam - Jorm"));
     }
 
     #[tokio::test]
@@ -2667,10 +2793,15 @@ mod tests {
             "https://play.radiojavan.com/artist/sami+beigi",
         ];
         for url in urls {
-            let res = probe(&http, Some(&no_redir), url, &note)
-                .await
-                .expect("handled")
-                .unwrap_or_else(|e| panic!("{url}: {e:?}"));
+            let res = probe(
+                &http,
+                crate::net::NoRedirectClient::Client(&no_redir),
+                url,
+                &note,
+            )
+            .await
+            .expect("handled")
+            .unwrap_or_else(|e| panic!("{url}: {e:?}"));
             match &res {
                 Probed::Video { info, raw, .. } => {
                     println!(

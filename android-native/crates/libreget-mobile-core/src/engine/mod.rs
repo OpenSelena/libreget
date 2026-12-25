@@ -44,8 +44,9 @@ pub struct MediaInfo {
 pub struct Ctx {
     pub tools: Toolbox,
     pub http: reqwest::Client,
-    /// Cached client with redirects disabled (shares the same proxy/TLS config as `http`).
-    pub no_redirect_http: reqwest::Client,
+    /// Cached client with redirects disabled (shares the same proxy/TLS config as `http`),
+    /// or the build error so short-link resolution fails closed instead of falling back.
+    pub no_redirect_http: Result<reqwest::Client, String>,
     pub paths: Paths,
     pub settings: Settings,
     pub h: JobHandle,
