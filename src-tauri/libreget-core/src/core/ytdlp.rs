@@ -491,7 +491,12 @@ fn record_command(
     display_parts.push(program_name.clone());
     display_parts.extend(redacted.iter().cloned());
     let display = super::shell_words::join(&display_parts);
-    log_hook::emit_log(id, &format!("[libreget] $ {display}"));
+    let log_redacted = super::shell_words::redact_for_log(args);
+    let mut log_display_parts: Vec<String> = Vec::with_capacity(log_redacted.len() + 1);
+    log_display_parts.push(program_name.clone());
+    log_display_parts.extend(log_redacted.iter().cloned());
+    let log_display = super::shell_words::join(&log_display_parts);
+    log_hook::emit_log(id, &format!("[libreget] $ {log_display}"));
     let rec = CommandRecord {
         program: program_name,
         args: redacted,

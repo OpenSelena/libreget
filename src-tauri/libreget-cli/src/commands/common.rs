@@ -75,6 +75,7 @@ fn parse_proxy(raw: &str) -> Result<ProxySettings> {
         port,
         username,
         password,
+        bypass_system_proxy: false,
     })
 }
 

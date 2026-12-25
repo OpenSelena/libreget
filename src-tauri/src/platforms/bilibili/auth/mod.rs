@@ -113,36 +113,39 @@ pub fn persist_account(
     crate::cookies::storage::write_account_file("bilibili.com", &slug, &entries)
         .map_err(|e| e.to_string())?;
 
-    let mut registry = crate::cookies::storage::load_registry();
-    let now_ms = crate::cookies::storage::current_unix_ms();
-    let bucket = registry
-        .buckets
-        .entry("bilibili.com".to_string())
-        .or_insert_with(|| crate::cookies::storage::BucketEntry {
-            platform_kind: "bilibili".to_string(),
-            enabled: true,
-            accounts: Vec::new(),
-        });
-    bucket.platform_kind = "bilibili".to_string();
+    {
+        let _guard = crate::cookies::storage::lock_registry();
+        let mut registry = crate::cookies::storage::load_registry();
+        let now_ms = crate::cookies::storage::current_unix_ms();
+        let bucket = registry
+            .buckets
+            .entry("bilibili.com".to_string())
+            .or_insert_with(|| crate::cookies::storage::BucketEntry {
+                platform_kind: "bilibili".to_string(),
+                enabled: true,
+                accounts: Vec::new(),
+            });
+        bucket.platform_kind = "bilibili".to_string();
 
-    let alias = format!("{} · {}", uname, source_label);
-    if let Some(existing) = bucket.accounts.iter_mut().find(|a| a.slug == slug) {
-        existing.captured_at_ms = now_ms;
-        existing.cookie_count = entries.len();
-        existing.source_label = Some(source_label.to_string());
-        existing.alias = alias;
-    } else {
-        bucket.accounts.push(crate::cookies::storage::AccountEntry {
-            slug: slug.clone(),
-            alias,
-            source_url: Some("https://www.bilibili.com".to_string()),
-            source_label: Some(source_label.to_string()),
-            captured_at_ms: now_ms,
-            cookie_count: entries.len(),
-            last_used_at_ms: Some(now_ms),
-        });
+        let alias = format!("{} · {}", uname, source_label);
+        if let Some(existing) = bucket.accounts.iter_mut().find(|a| a.slug == slug) {
+            existing.captured_at_ms = now_ms;
+            existing.cookie_count = entries.len();
+            existing.source_label = Some(source_label.to_string());
+            existing.alias = alias;
+        } else {
+            bucket.accounts.push(crate::cookies::storage::AccountEntry {
+                slug: slug.clone(),
+                alias,
+                source_url: Some("https://www.bilibili.com".to_string()),
+                source_label: Some(source_label.to_string()),
+                captured_at_ms: now_ms,
+                cookie_count: entries.len(),
+                last_used_at_ms: Some(now_ms),
+            });
+        }
+
+        crate::cookies::storage::save_registry(&registry).map_err(|e| e.to_string())?;
     }
-
-    crate::cookies::storage::save_registry(&registry).map_err(|e| e.to_string())?;
     Ok(slug)
 }
