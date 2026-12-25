@@ -133,8 +133,22 @@ pub struct BridgePairStatus {
     pub enabled: bool,
 }
 
+/// Returns the dedicated MCP bearer token (distinct from the extension
+/// token returned by `get_bridge_info`). Not yet registered in `lib.rs`;
+/// Wave 2 wires it into the invoke handler.
+#[tauri::command]
+pub fn get_mcp_token(app: tauri::AppHandle) -> Result<String, String> {
+    crate::local_bridge::get_mcp_token(&app)
+}
+
+/// Rotates only the MCP token; the extension token is untouched.
+#[tauri::command]
+pub fn rotate_mcp_token(app: tauri::AppHandle) -> Result<String, String> {
+    crate::local_bridge::rotate_mcp_token(&app)
+}
+
 /// Opens a short, single-use, user-consented pairing window so an installed
-/// browser extension can fetch the bearer token from `GET /v1/pair` without
+/// browser extension can fetch the bearer token from `POST /v1/pair` without
 /// the user copy-pasting it.
 #[tauri::command]
 pub fn bridge_open_pairing(app: tauri::AppHandle) -> Result<BridgePairStatus, String> {
