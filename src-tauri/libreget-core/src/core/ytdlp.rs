@@ -231,6 +231,48 @@ fn kill_process_group(pid: u32) {
 #[cfg(not(unix))]
 fn kill_process_group(_pid: u32) {}
 
+const KILL_ESCALATION_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+const READER_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `SIGKILL` no grupo inteiro. Um neto (ffmpeg/aria2c) que ignora o
+/// `SIGTERM` segurando stdout/stderr abertos nao pode travar o cleanup.
+#[cfg(unix)]
+fn kill_process_group_force(pid: u32) {
+    let target = format!("-{pid}");
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &target])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group_force(_pid: u32) {}
+
+/// TERM no grupo, grace curto para saida limpa, KILL no grupo e por fim o
+/// lider. Nunca deixa neto sobrevivente segurando os pipes do cleanup.
+async fn terminate_process_group(child: &mut tokio::process::Child, pid: Option<u32>) {
+    if let Some(pid) = pid {
+        kill_process_group(pid);
+    }
+    tokio::time::sleep(KILL_ESCALATION_GRACE).await;
+    if let Some(pid) = pid {
+        kill_process_group_force(pid);
+    }
+    let _ = child.kill().await;
+}
+
+/// Espera os leitores com teto: depois do KILL no grupo eles terminam no
+/// EOF do pipe; o timeout e a rede de seguranca para qualquer caso restante
+/// (neto em outro grupo, `kill` ausente), para o cancelamento nao travar.
+async fn join_readers_with_timeout(
+    line_reader: tokio::task::JoinHandle<()>,
+    stderr_reader: tokio::task::JoinHandle<String>,
+) {
+    let _ = tokio::time::timeout(READER_JOIN_TIMEOUT, line_reader).await;
+    let _ = tokio::time::timeout(READER_JOIN_TIMEOUT, stderr_reader).await;
+}
+
 pub(crate) fn should_retry_info_fetch(stderr_lower: &str) -> bool {
     stderr_lower.contains("requested format")
         || stderr_lower.contains("not available")
@@ -982,16 +1024,27 @@ fn long_flag_blocked(flag: &str, blocked: &[&str]) -> bool {
     blocked.iter().any(|b| b.starts_with(name))
 }
 
+/// Percorre o cluster de flags curtas (`-iafile`, `-qafile`, `-xafile`):
+/// o argparse trata cada caractere como uma flag ate uma que consome valor.
+/// `'a'` bloqueia em qualquer posicao; `'o'`/`'P'` respondem `block_output`
+/// na hora (o resto do token e o valor deles). Flags curtas que consomem
+/// valor encerram o cluster — o que vem depois e valor, nao flag
+/// (`-fbestaudio`, `-f18`, `-N4`). `-x` (`--extract-audio`) e booleana,
+/// entao NAO encerra o cluster.
 fn short_flag_blocked(token: &str, block_output: bool) -> bool {
     let t = token.trim();
     if !t.starts_with('-') || t.starts_with("--") {
         return false;
     }
-    match t[1..].chars().next() {
-        Some('a') => true,
-        Some('o') | Some('P') => block_output,
-        _ => false,
+    for c in t[1..].chars() {
+        match c {
+            'a' => return true,
+            'o' | 'P' => return block_output,
+            'f' | 'S' | 'N' | 'r' | 'R' | 'I' | 'u' | 'p' | '2' | 't' | '=' => break,
+            _ => {}
+        }
     }
+    false
 }
 
 fn validate_ytdlp_args(
@@ -4076,15 +4129,11 @@ pub async fn download_video(
             tokio::select! {
                 s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
                 _ = cancel_token.cancelled() => {
-                    if let Some(pid) = child.id() {
-                        kill_process_group(pid);
-                    }
-                    let _ = child.kill().await;
+                    terminate_process_group(&mut child, child.id()).await;
                     if let Some(download_id) = registered_download_id {
                         unregister_download_process(download_id);
                     }
-                    let _ = line_reader.await;
-                    let _ = stderr_reader.await;
+                    join_readers_with_timeout(line_reader, stderr_reader).await;
                     cleanup_part_files(
                         output_dir,
                         &download_cleanup_prefixes(&template_prefixes, &captured_path),
@@ -4097,15 +4146,11 @@ pub async fn download_video(
                     if activity.is_stalled() {
                         let stalled = activity.stalled_for();
                         let limit = activity.stall_limit();
-                        if let Some(pid) = child.id() {
-                            kill_process_group(pid);
-                        }
-                        let _ = child.kill().await;
+                        terminate_process_group(&mut child, child.id()).await;
                         if let Some(download_id) = registered_download_id {
                             unregister_download_process(download_id);
                         }
-                        let _ = line_reader.await;
-                        let _ = stderr_reader.await;
+                        join_readers_with_timeout(line_reader, stderr_reader).await;
                         cleanup_part_files(
                             output_dir,
                             &download_cleanup_prefixes(&template_prefixes, &captured_path),
@@ -4822,15 +4867,11 @@ async fn run_override_command(
         tokio::select! {
             s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
             _ = cancel_token.cancelled() => {
-                if let Some(pid) = child.id() {
-                    kill_process_group(pid);
-                }
-                let _ = child.kill().await;
+                terminate_process_group(&mut child, child.id()).await;
                 if let Some(download_id) = registered_download_id {
                     unregister_download_process(download_id);
                 }
-                let _ = line_reader.await;
-                let _ = stderr_reader.await;
+                join_readers_with_timeout(line_reader, stderr_reader).await;
                 cleanup_part_files(output_dir, &captured_dest_prefix(&captured_path)).await;
                 anyhow::bail!("Download cancelled");
             }
@@ -4838,15 +4879,11 @@ async fn run_override_command(
                 if activity.is_stalled() {
                     let stalled = activity.stalled_for();
                     let limit = activity.stall_limit();
-                    if let Some(pid) = child.id() {
-                        kill_process_group(pid);
-                    }
-                    let _ = child.kill().await;
+                    terminate_process_group(&mut child, child.id()).await;
                     if let Some(download_id) = registered_download_id {
                         unregister_download_process(download_id);
                     }
-                    let _ = line_reader.await;
-                    let _ = stderr_reader.await;
+                    join_readers_with_timeout(line_reader, stderr_reader).await;
                     cleanup_part_files(output_dir, &captured_dest_prefix(&captured_path)).await;
                     tracing::warn!(
                         "[yt-dlp] stall watchdog (custom command): no output for {:?} (limit {:?}), killing process group",
@@ -6519,6 +6556,51 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  yt-dlp.exe\n\
         }
         assert!(super::validate_custom_ytdlp_args(&["--print-to-file".to_string()]).is_err());
         assert!(super::validate_override_ytdlp_args(&["--print-to-file".to_string()]).is_err());
+    }
+
+    #[test]
+    fn validacao_bloqueia_flags_curtas_agrupadas() {
+        // Cluster: cada caractere ate uma flag que consome valor e uma flag.
+        for flag in ["-iafile", "-qafile", "-xafile", "-afile"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_err(),
+                "{flag} (override)"
+            );
+        }
+        // -o/-P no cluster: bloqueia no custom, permite no override.
+        for flag in ["-io", "-iP"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_ok(),
+                "{flag} (override)"
+            );
+        }
+        // -o consome o resto como valor: -oafile nao e um -a disfarcado.
+        let args = vec!["-oafile".to_string()];
+        assert!(super::validate_override_ytdlp_args(&args).is_ok());
+        assert!(super::validate_custom_ytdlp_args(&args).is_err());
+        // Flags que consomem valor encerram o cluster: o resto e valor.
+        for flag in ["-fbestaudio", "-f18", "-fba", "-N4"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_ok(),
+                "{flag} (custom) nao deve bloquear"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_ok(),
+                "{flag} (override) nao deve bloquear"
+            );
+            assert!(!super::is_disallowed_ytdlp_flag(flag), "{flag}");
+        }
     }
 
     #[test]
