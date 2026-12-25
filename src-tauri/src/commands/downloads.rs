@@ -1027,33 +1027,7 @@ pub async fn download_from_url(
 }
 
 fn validate_custom_ytdlp_args(args: &[String]) -> Result<(), String> {
-    for arg in args {
-        let trimmed = arg.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        let name = lower.split('=').next().unwrap_or(&lower);
-        if matches!(
-            name,
-            "--exec"
-                | "--exec-before-download"
-                | "--external-downloader"
-                | "--downloader"
-                | "--external-downloader-args"
-                | "--downloader-args"
-                | "--config-locations"
-                | "--config-location"
-                | "--alias"
-                | "--print-to-file"
-                | "--netrc-cmd"
-                | "--ffmpeg-location"
-                | "--postprocessor-args"
-                | "--ppa"
-                | "--batch-file"
-                | "-a"
-        ) {
-            return Err(format!("Disallowed yt-dlp argument for security: {name}"));
-        }
-    }
-    Ok(())
+    libreget_core::core::ytdlp::validate_custom_ytdlp_args(args)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1441,6 +1415,7 @@ pub async fn retry_download_with_command(
     if argv.is_empty() {
         return Err("Command is empty".to_string());
     }
+    libreget_core::core::ytdlp::validate_override_ytdlp_args(&argv)?;
     let state_to_emit = {
         let mut q = state.download_queue.lock().await;
         q.retry_with_command(download_id, argv)?;

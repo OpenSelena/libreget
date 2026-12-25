@@ -68,13 +68,15 @@ pub fn prune_list(archived: &[(u128, PathBuf)], keep: usize) -> Vec<PathBuf> {
     archived.iter().skip(keep).map(|(_, p)| p.clone()).collect()
 }
 
-/// Move o binario atual para o arquivo carimbado, antes de instalar o novo.
+/// Copia o binario atual para o arquivo carimbado, antes de instalar o novo.
+/// Copiar (nao mover) deixa o binario ativo no lugar ate a nova versao ser
+/// instalada atomicamente por `replace_managed_binary`.
 pub fn archive_current(binary: &Path, stamp_ms: u128) -> std::io::Result<Option<PathBuf>> {
     if !binary.exists() {
         return Ok(None);
     }
     let dest = archive_path(binary, stamp_ms);
-    std::fs::rename(binary, &dest)?;
+    std::fs::copy(binary, &dest)?;
 
     for old in prune_list(&list_archived(binary), KEEP_VERSIONS) {
         let _ = std::fs::remove_file(old);
@@ -145,14 +147,21 @@ mod tests {
     }
 
     #[test]
-    fn arquivar_move_e_lista_da_mais_nova_para_a_mais_antiga() {
+    fn arquivar_copia_e_lista_da_mais_nova_para_a_mais_antiga() {
         let dir = tmp("lista");
         let bin = dir.join("yt-dlp");
 
         for stamp in [100u128, 300, 200] {
             std::fs::write(&bin, format!("versao {stamp}")).unwrap();
             archive_current(&bin, stamp).unwrap();
-            assert!(!bin.exists(), "o binario ativo devia ter saido do lugar");
+            assert!(
+                bin.exists(),
+                "arquivar copia: o binario ativo continua no lugar"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&bin).unwrap(),
+                format!("versao {stamp}")
+            );
         }
 
         let arch = list_archived(&bin);
