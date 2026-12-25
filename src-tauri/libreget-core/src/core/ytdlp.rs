@@ -113,6 +113,167 @@ pub(crate) fn strip_cookies_from_base_args(base_args: &mut Vec<String>) {
     }
 }
 
+/// Remove o par `--user-agent CHROME_UA` (padrao nosso) quando o retry vai
+/// usar `--impersonate`: os dois juntos se contradizem. UA explicito do
+/// usuario/extensao nunca e removido aqui porque o valor difere.
+pub(crate) fn strip_default_user_agent(args: &mut Vec<String>) {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--user-agent" && args.get(i + 1).map(|v| v.as_str()) == Some(CHROME_UA) {
+            args.remove(i + 1);
+            args.remove(i);
+            continue;
+        }
+        if args[i] == format!("--user-agent={CHROME_UA}") {
+            args.remove(i);
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// `true` quando o stderr avisa que o ffmpeg nao foi encontrado e os streams
+/// nao vao ser mesclados. Sem esta checagem um download avulso "passa" com
+/// saida silenciosamente incompleta (so video ou so audio).
+pub(crate) fn check_download_ffmpeg(stderr: &str) -> bool {
+    let l = stderr.to_lowercase();
+    l.contains("ffmpeg is not installed")
+        || l.contains("ffmpeg not found")
+        || (l.contains("ffmpeg") && l.contains("won't be merged"))
+        || (l.contains("ffmpeg") && l.contains("will not be merged"))
+        || (l.contains("ffmpeg") && l.contains("not be merged"))
+}
+
+/// Avisos conhecidos e ruidosos demais para o log da tela. O texto continua
+/// no buffer de stderr (traducao de erro e `check_download_ffmpeg` o veem);
+/// so a linha repetida de "versao do yt-dlp" sai do painel.
+pub(crate) fn is_noisy_yt_warning(line: &str) -> bool {
+    let l = line.to_lowercase();
+    l.contains("warning: your yt-dlp version")
+        || l.contains("warning: the yt-dlp version in the path")
+        || l.contains("yt-dlp version is older than")
+}
+
+const STALL_DOWNLOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
+const STALL_POSTPROCESS_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+const STALL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Atividade de saida do processo yt-dlp, tocada por qualquer linha de
+/// stdout/stderr. O watchdog compara `stalled_for` com o limite da fase:
+/// 90 s baixando, 300 s no pos-processamento (ffmpeg pode demorar).
+#[derive(Debug)]
+pub(crate) struct OutputActivity {
+    last_output: Mutex<std::time::Instant>,
+    postprocessing: AtomicBool,
+}
+
+impl OutputActivity {
+    pub(crate) fn new() -> Self {
+        Self {
+            last_output: Mutex::new(std::time::Instant::now()),
+            postprocessing: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn touch(&self) {
+        if let Ok(mut g) = self.last_output.lock() {
+            *g = std::time::Instant::now();
+        }
+    }
+
+    pub(crate) fn mark_postprocess(&self) {
+        self.postprocessing.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stalled_for(&self) -> std::time::Duration {
+        self.last_output
+            .lock()
+            .map(|g| g.elapsed())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn stall_limit(&self) -> std::time::Duration {
+        if self.postprocessing.load(Ordering::Relaxed) {
+            STALL_POSTPROCESS_LIMIT
+        } else {
+            STALL_DOWNLOAD_LIMIT
+        }
+    }
+
+    pub(crate) fn is_stalled(&self) -> bool {
+        self.stalled_for() >= self.stall_limit()
+    }
+}
+
+/// Novo grupo de processo no Unix (`process_group(0)`): o pid do lider e o
+/// pgid, entao o cancelamento pode matar yt-dlp + ffmpeg/aria2c filhos.
+#[cfg(unix)]
+fn configure_process_group(cmd: &mut tokio::process::Command) {
+    cmd.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn configure_process_group(_cmd: &mut tokio::process::Command) {}
+
+/// Mata o grupo inteiro do processo. `libreget-core` nao tem `libc` direto,
+/// entao o sinal vai pelo binario `kill` do sistema (`-TERM -<pgid>`), sem
+/// dependencia nova. No-op fora do Unix (o `child.kill()` cobre o lider).
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    let target = format!("-{pid}");
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &target])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32) {}
+
+const KILL_ESCALATION_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+const READER_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `SIGKILL` no grupo inteiro. Um neto (ffmpeg/aria2c) que ignora o
+/// `SIGTERM` segurando stdout/stderr abertos nao pode travar o cleanup.
+#[cfg(unix)]
+fn kill_process_group_force(pid: u32) {
+    let target = format!("-{pid}");
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &target])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group_force(_pid: u32) {}
+
+/// TERM no grupo, grace curto para saida limpa, KILL no grupo e por fim o
+/// lider. Nunca deixa neto sobrevivente segurando os pipes do cleanup.
+async fn terminate_process_group(child: &mut tokio::process::Child) {
+    let pid = child.id();
+    if let Some(pid) = pid {
+        kill_process_group(pid);
+    }
+    tokio::time::sleep(KILL_ESCALATION_GRACE).await;
+    if let Some(pid) = pid {
+        kill_process_group_force(pid);
+    }
+    let _ = child.kill().await;
+}
+
+/// Espera os leitores com teto: depois do KILL no grupo eles terminam no
+/// EOF do pipe; o timeout e a rede de seguranca para qualquer caso restante
+/// (neto em outro grupo, `kill` ausente), para o cancelamento nao travar.
+async fn join_readers_with_timeout(
+    line_reader: tokio::task::JoinHandle<()>,
+    stderr_reader: tokio::task::JoinHandle<String>,
+) {
+    let _ = tokio::time::timeout(READER_JOIN_TIMEOUT, line_reader).await;
+    let _ = tokio::time::timeout(READER_JOIN_TIMEOUT, stderr_reader).await;
+}
+
 pub(crate) fn should_retry_info_fetch(stderr_lower: &str) -> bool {
     stderr_lower.contains("requested format")
         || stderr_lower.contains("not available")
@@ -176,12 +337,33 @@ pub(crate) fn aria2c_downloader_args(
     aria2c_path: &str,
     connections: u32,
     proxy: Option<&str>,
+    speed_limit: Option<&str>,
 ) -> Vec<String> {
     let conns = connections.max(1);
     let proxy_arg = match proxy.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) if !p.contains(char::is_whitespace) => format!(" --all-proxy={}", p),
         Some(_) => {
             tracing::warn!("[aria2c] proxy com espaço ignorado no --downloader-args");
+            String::new()
+        }
+        None => String::new(),
+    };
+    // O `--limit-rate` do yt-dlp nao limita o downloader externo; quem
+    // limita o aria2c e o `--max-overall-download-limit` dele, no mesmo
+    // formato de sufixo (`1M`, `500K`). Valor com espaco ou nao numerico
+    // seria argumento extra injetado na string, entao fica de fora.
+    let speed_arg = match speed_limit.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s)
+            if s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                && s.as_bytes()
+                    .first()
+                    .map(|b| b.is_ascii_digit())
+                    .unwrap_or(false) =>
+        {
+            format!(" --max-overall-download-limit={s}")
+        }
+        Some(_) => {
+            tracing::warn!("[aria2c] limite de velocidade invalido ignorado no --downloader-args");
             String::new()
         }
         None => String::new(),
@@ -194,7 +376,7 @@ pub(crate) fn aria2c_downloader_args(
             "aria2c:-x {conns} -k 1M -j {conns} --min-split-size=1M \
              --file-allocation=none --optimize-concurrent-downloads=true \
              --auto-file-renaming=false --summary-interval=1 \
-             --console-log-level=notice{proxy_arg}"
+             --console-log-level=notice{speed_arg}{proxy_arg}"
         ),
     ]
 }
@@ -776,22 +958,149 @@ fn extra_ytdlp_flags_setting() -> Vec<String> {
     EXTRA_YTDLP_FLAGS_FN.get().map(|f| f()).unwrap_or_default()
 }
 
-pub(crate) fn is_disallowed_ytdlp_flag(flag: &str) -> bool {
+/// Flags que executam comando, leem config/plugin arbitrario ou escrevem
+/// fora do destino escolhido. Lista cheia para args extras do usuario;
+/// o subconjunto estrito e para o argv completo do comando exibido/editado,
+/// que ja traz legitimamente `--ffmpeg-location`, `--cookies` e `-o` do
+/// LibreGet (ver `record_command`/`prepare_override_args`).
+const BLOCKED_CUSTOM_YTDLP_FLAGS: &[&str] = &[
+    "exec",
+    "exec-before-download",
+    "alias",
+    "config-locations",
+    "config-location",
+    "plugin-dirs",
+    "use-postprocessor",
+    "postprocessor-args",
+    "ppa",
+    "netrc-cmd",
+    "ffmpeg-location",
+    "downloader",
+    "downloader-args",
+    "external-downloader",
+    "external-downloader-args",
+    "js-runtimes",
+    "batch-file",
+    "print-to-file",
+    "load-info-json",
+    "cookies",
+    "paths",
+    "output",
+    "sponskrub-location",
+];
+
+const BLOCKED_OVERRIDE_YTDLP_FLAGS: &[&str] = &[
+    "exec",
+    "exec-before-download",
+    "alias",
+    "config-locations",
+    "config-location",
+    "plugin-dirs",
+    "use-postprocessor",
+    "netrc-cmd",
+    "downloader",
+    "downloader-args",
+    "external-downloader",
+    "external-downloader-args",
+    "js-runtimes",
+    "batch-file",
+    "print-to-file",
+    "load-info-json",
+    "sponskrub-location",
+];
+
+/// Casamento por prefixo, como o argparse do yt-dlp aceita abreviatura
+/// unica: `--exe`, `--plugin-di` e `--netrc-c` valem tanto quanto a flag
+/// cheia. Nome vazio nunca casa (`"exec".starts_with("")` e `true`!);
+/// negacoes `--no-*` sao seguras e passam.
+fn long_flag_blocked(flag: &str, blocked: &[&str]) -> bool {
     let lower = flag.trim().to_ascii_lowercase();
-    let name = lower.split('=').next().unwrap_or(&lower);
-    matches!(
-        name,
-        "--exec"
-            | "--exec-before-download"
-            | "--external-downloader"
-            | "--downloader"
-            | "--external-downloader-args"
-            | "--downloader-args"
-            | "--config-locations"
-            | "--config-location"
-            | "--alias"
-            | "--print-to-file"
-    )
+    let Some(name) = lower.strip_prefix("--") else {
+        return false;
+    };
+    let name = name.split('=').next().unwrap_or(name);
+    if name.is_empty() || name.starts_with("no-") {
+        return false;
+    }
+    blocked.iter().any(|b| b.starts_with(name))
+}
+
+/// Percorre o cluster de flags curtas (`-iafile`, `-qafile`, `-xafile`):
+/// o argparse trata cada caractere como uma flag ate uma que consome valor.
+/// `'a'` bloqueia em qualquer posicao; `'o'`/`'P'` respondem `block_output`
+/// na hora (o resto do token e o valor deles). Flags curtas que consomem
+/// valor encerram o cluster — o que vem depois e valor, nao flag
+/// (`-fbestaudio`, `-f18`, `-N4`). `-x` (`--extract-audio`) e booleana,
+/// entao NAO encerra o cluster.
+fn short_flag_blocked(token: &str, block_output: bool) -> bool {
+    let t = token.trim();
+    if !t.starts_with('-') || t.starts_with("--") {
+        return false;
+    }
+    for c in t[1..].chars() {
+        match c {
+            'a' => return true,
+            'o' | 'P' => return block_output,
+            'f' | 'S' | 'N' | 'r' | 'R' | 'I' | 'u' | 'p' | '2' | 't' | '=' => break,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn validate_ytdlp_args(
+    args: &[String],
+    blocked: &[&str],
+    block_output_short: bool,
+) -> Result<(), String> {
+    for arg in args {
+        let trimmed = arg.trim();
+        if trimmed == "--" {
+            break;
+        }
+        if trimmed.starts_with("--") {
+            if long_flag_blocked(trimmed, blocked) {
+                return Err(format!(
+                    "Disallowed yt-dlp argument for security: {}",
+                    trimmed.split('=').next().unwrap_or(trimmed)
+                ));
+            }
+        } else if short_flag_blocked(trimmed, block_output_short) {
+            return Err(format!(
+                "Disallowed yt-dlp argument for security: {trimmed}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Valida args extras fornecidos pelo usuario (nunca os gerados pelo
+/// LibreGet): bloqueia Tambem flags de caminho (`--cookies`,
+/// `--ffmpeg-location`, `-o`/`-P`), que redirecionariam saida/leitura.
+pub fn validate_custom_ytdlp_args(args: &[String]) -> Result<(), String> {
+    validate_ytdlp_args(args, BLOCKED_CUSTOM_YTDLP_FLAGS, true)
+}
+
+/// Valida o argv completo de um comando editado/exibido. Bloqueia so o
+/// conjunto estrito (execucao de codigo e leitura arbitraria); permite as
+/// flags de caminho que o proprio LibreGet expoe no comando exibido.
+/// Consequencia conhecida: retry de um comando exibido com engine aria2c e
+/// recusado enquanto `--downloader*` estiver presente; removidas as flags,
+/// o retry volta pelo downloader nativo.
+pub fn validate_override_ytdlp_args(args: &[String]) -> Result<(), String> {
+    validate_ytdlp_args(args, BLOCKED_OVERRIDE_YTDLP_FLAGS, false)
+}
+
+pub fn is_disallowed_ytdlp_flag(flag: &str) -> bool {
+    let t = flag.trim();
+    if t.is_empty() || t == "--" {
+        return false;
+    }
+    if t.starts_with("--") {
+        long_flag_blocked(t, BLOCKED_CUSTOM_YTDLP_FLAGS)
+    } else {
+        short_flag_blocked(t, true)
+    }
 }
 
 pub(crate) fn merge_extra_flags(configured: &[String], explicit: &[String]) -> Vec<String> {
@@ -1988,10 +2297,7 @@ async fn download_ytdlp_asset(asset: &str, target: PathBuf) -> anyhow::Result<Pa
 
     let bytes = response.bytes().await?;
 
-    // Verify against the release's published checksums. Fail closed on a
-    // mismatch; fail open only when the sums file itself can't be fetched, so
-    // a transient GitHub hiccup doesn't block downloads entirely.
-    // Fail-closed. O yt-dlp publica `SHA2-256SUMS` em toda release; não
+    // Verify against the release's published checksums. Fail-closed. O yt-dlp publica `SHA2-256SUMS` em toda release; não
     // conseguir buscá-lo é indistinguível de alguém suprimindo a verificação,
     // então o binário é descartado em vez de instalado sem conferência.
     let expected = integrity::expected_from_sums_url(&client, &sums_url, asset)
@@ -3450,7 +3756,7 @@ pub async fn download_video(
     } else {
         tuned_fragments
     };
-    let effective_fragments = effective_fragments.clamp(1, 4);
+    let effective_fragments = effective_fragments.max(1);
     remember_concurrency(&tuner_host, effective_fragments);
     base_args.push("-N".to_string());
     base_args.push(effective_fragments.to_string());
@@ -3502,9 +3808,9 @@ pub async fn download_video(
     let effective_ua = ext_user_agent_for_url(url)
         .or_else(user_agent_setting)
         .unwrap_or_else(|| CHROME_UA.to_string());
+    let ua_is_default_chrome = effective_ua == CHROME_UA;
     base_args.extend(insecure_tls_args());
     base_args.extend([
-        "--no-warnings".to_string(),
         "--no-mtime".to_string(),
         "--user-agent".to_string(),
         effective_ua,
@@ -3631,6 +3937,22 @@ pub async fn download_video(
         Vec::new()
     };
 
+    let template_prefixes: Vec<String> = {
+        let literal = output_template
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .split('%')
+            .next()
+            .unwrap_or("");
+        if literal.is_empty() {
+            Vec::new()
+        } else {
+            vec![literal.to_string()]
+        }
+    };
+    let mut attempt_dest_prefixes: Vec<String> = Vec::new();
+
     let max_attempts: usize = 3;
     let mut extra_args: Vec<String> = Vec::new();
     let mut last_error = String::new();
@@ -3664,9 +3986,12 @@ pub async fn download_video(
                 last_was_429
             );
             tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-            cleanup_part_files(output_dir).await;
+            let mut cleanup_prefixes = template_prefixes.clone();
+            cleanup_prefixes.extend(attempt_dest_prefixes.iter().cloned());
+            cleanup_part_files(output_dir, &cleanup_prefixes).await;
         }
 
+        let speed_limit = speed_limit_value();
         let aria2c_args = if use_aria2c && !use_cfb {
             aria2c_path.as_ref().map(|a2_path| {
                 let conns = if is_youtube_url(url) {
@@ -3682,6 +4007,7 @@ pub async fn download_video(
                     &a2_path.to_string_lossy(),
                     conns,
                     crate::core::http_client::proxy_url().as_deref(),
+                    speed_limit.as_deref(),
                 )
             })
         } else {
@@ -3723,6 +4049,7 @@ pub async fn download_video(
 
         let boot_slot = hold_boot_slot("download").await;
         let mut cmd = ytdlp_command(ytdlp);
+        configure_process_group(&mut cmd);
         cmd.args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -3742,6 +4069,7 @@ pub async fn download_video(
 
         let _ = progress.send(ProgressUpdate::percent(-2.0)).await;
 
+        let activity = Arc::new(OutputActivity::new());
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("No stdout"))?;
         let stderr_pipe = child.stderr.take().ok_or_else(|| anyhow!("No stderr"))?;
 
@@ -3770,22 +4098,27 @@ pub async fn download_video(
             _timer_start,
             Some(boot_slot.clone()),
             degraded_360p_detector,
+            Some(activity.clone()),
         );
 
         let stderr_log_id = log_hook::current_download_id();
         let stderr_boot_slot = boot_slot.clone();
+        let stderr_activity = activity.clone();
         let stderr_reader = tokio::spawn(async move {
             let mut buf = String::new();
             let stderr_buf = BufReader::new(stderr_pipe);
             let mut stderr_lines = stderr_buf.lines();
             let mut first = true;
             while let Ok(Some(line)) = stderr_lines.next_line().await {
+                stderr_activity.touch();
                 if first {
                     first = false;
                     release_boot_slot(&stderr_boot_slot);
                 }
-                if let Some(id) = stderr_log_id {
-                    log_hook::emit_log(id, &line);
+                if !is_noisy_yt_warning(&line) {
+                    if let Some(id) = stderr_log_id {
+                        log_hook::emit_log(id, &line);
+                    }
                 }
                 buf.push_str(&line);
                 buf.push('\n');
@@ -3793,18 +4126,48 @@ pub async fn download_video(
             buf
         });
 
-        let status = tokio::select! {
-            s = child.wait() => s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
-            _ = cancel_token.cancelled() => {
-                let _ = child.kill().await;
-                if let Some(download_id) = registered_download_id {
-                    unregister_download_process(download_id);
+        let status = loop {
+            tokio::select! {
+                s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
+                _ = cancel_token.cancelled() => {
+                    terminate_process_group(&mut child).await;
+                    if let Some(download_id) = registered_download_id {
+                        unregister_download_process(download_id);
+                    }
+                    join_readers_with_timeout(line_reader, stderr_reader).await;
+                    cleanup_part_files(
+                        output_dir,
+                        &download_cleanup_prefixes(&template_prefixes, &captured_path),
+                    )
+                    .await;
+                    tracing::debug!("[perf] download_video took {:?}", _timer_start.elapsed());
+                    anyhow::bail!("Download cancelled");
                 }
-                let _ = line_reader.await;
-                let _ = stderr_reader.await;
-                cleanup_part_files(output_dir).await;
-                tracing::debug!("[perf] download_video took {:?}", _timer_start.elapsed());
-                anyhow::bail!("Download cancelled");
+                _ = tokio::time::sleep(STALL_POLL_INTERVAL) => {
+                    if activity.is_stalled() {
+                        let stalled = activity.stalled_for();
+                        let limit = activity.stall_limit();
+                        terminate_process_group(&mut child).await;
+                        if let Some(download_id) = registered_download_id {
+                            unregister_download_process(download_id);
+                        }
+                        join_readers_with_timeout(line_reader, stderr_reader).await;
+                        cleanup_part_files(
+                            output_dir,
+                            &download_cleanup_prefixes(&template_prefixes, &captured_path),
+                        )
+                        .await;
+                        tracing::warn!(
+                            "[yt-dlp] stall watchdog: no output for {:?} (limit {:?}), killing process group",
+                            stalled,
+                            limit
+                        );
+                        anyhow::bail!(
+                            "yt-dlp stalled: no output for {}s",
+                            stalled.as_secs()
+                        );
+                    }
+                }
             }
         };
 
@@ -3814,6 +4177,7 @@ pub async fn download_video(
         release_boot_slot(&boot_slot);
 
         let _ = line_reader.await;
+        attempt_dest_prefixes = captured_dest_prefix(&captured_path);
         let stderr_content = stderr_reader.await.unwrap_or_default();
 
         if status.success() {
@@ -3832,6 +4196,20 @@ pub async fn download_video(
                     attempt + 1
                 );
                 continue;
+            }
+
+            if check_download_ffmpeg(&stderr_content) {
+                tracing::error!(
+                    "[yt-dlp] ffmpeg missing warning on successful exit; streams were not merged"
+                );
+                if let Some(id) = log_hook::current_download_id() {
+                    log_hook::emit_log(
+                        id,
+                        "[libreget] ffmpeg nao encontrado: streams nao foram mesclados",
+                    );
+                }
+                last_error = stderr_content;
+                break;
             }
 
             let _ = progress.send(ProgressUpdate::percent(100.0)).await;
@@ -4039,6 +4417,9 @@ pub async fn download_video(
                             let flag = target.as_flag_value();
                             extra_args.push("--impersonate".to_string());
                             extra_args.push(flag.clone());
+                            if ua_is_default_chrome {
+                                strip_default_user_agent(&mut base_args);
+                            }
                             tracing::warn!(
                                 "[yt-dlp] bloqueio por fingerprint detectado, tentando --impersonate {}",
                                 flag
@@ -4196,6 +4577,7 @@ fn spawn_stdout_reader(
     _timer_start: std::time::Instant,
     boot_slot: Option<BootSlot>,
     degraded_360p_detector: Option<Arc<AtomicBool>>,
+    activity: Option<Arc<OutputActivity>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut boot_slot = boot_slot;
@@ -4216,6 +4598,9 @@ fn spawn_stdout_reader(
         let mut current_stream_bytes: u64 = 0;
         let mut planned_count: usize = 0;
         while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(ref act) = activity {
+                act.touch();
+            }
             // Primeira linha: o Python já está de pé, o bootstrap acabou.
             if let Some(slot) = boot_slot.take() {
                 release_boot_slot(&slot);
@@ -4246,6 +4631,9 @@ fn spawn_stdout_reader(
                 continue;
             }
             if let Some(pp) = postprocess_phase(&line) {
+                if let Some(ref act) = activity {
+                    act.mark_postprocess();
+                }
                 let p = max_reported.clamp(98.0, 99.0);
                 let _ = progress_tx.send(ProgressUpdate::phase(pp, p)).await;
                 max_reported = max_reported.max(p);
@@ -4291,6 +4679,9 @@ fn spawn_stdout_reader(
                 || line.contains("[VideoConvertor]")
                 || (line.contains("[ffmpeg]") && line.to_lowercase().contains("merg"))
             {
+                if let Some(ref act) = activity {
+                    act.mark_postprocess();
+                }
                 let merging_progress = max_reported.clamp(95.0, 98.0).max(max_reported);
                 let _ = progress_tx
                     .send(ProgressUpdate::phase("merging", merging_progress))
@@ -4415,11 +4806,13 @@ async fn run_override_command(
 ) -> anyhow::Result<DownloadResult> {
     let timer_start = std::time::Instant::now();
     std::fs::create_dir_all(output_dir)?;
+    validate_override_ytdlp_args(&argv).map_err(anyhow::Error::msg)?;
     let args = prepare_override_args(argv, url, output_dir);
     record_command(ytdlp, &args, 1, 1, None, 0, "custom", true);
 
     let boot_slot = hold_boot_slot("download (custom command)").await;
     let mut cmd = ytdlp_command(ytdlp);
+    configure_process_group(&mut cmd);
     cmd.args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -4433,6 +4826,7 @@ async fn run_override_command(
     }
     let _ = progress.send(ProgressUpdate::percent(-2.0)).await;
 
+    let activity = Arc::new(OutputActivity::new());
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("No stdout"))?;
     let stderr_pipe = child.stderr.take().ok_or_else(|| anyhow!("No stderr"))?;
     let captured_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
@@ -4445,19 +4839,24 @@ async fn run_override_command(
         timer_start,
         Some(boot_slot.clone()),
         None,
+        Some(activity.clone()),
     );
     let stderr_boot_slot = boot_slot.clone();
+    let stderr_activity = activity.clone();
     let stderr_reader = tokio::spawn(async move {
         let mut buf = String::new();
         let mut stderr_lines = BufReader::new(stderr_pipe).lines();
         let mut first = true;
         while let Ok(Some(line)) = stderr_lines.next_line().await {
+            stderr_activity.touch();
             if first {
                 first = false;
                 release_boot_slot(&stderr_boot_slot);
             }
-            if let Some(id) = registered_download_id {
-                log_hook::emit_log(id, &line);
+            if !is_noisy_yt_warning(&line) {
+                if let Some(id) = registered_download_id {
+                    log_hook::emit_log(id, &line);
+                }
             }
             buf.push_str(&line);
             buf.push('\n');
@@ -4465,17 +4864,36 @@ async fn run_override_command(
         buf
     });
 
-    let status = tokio::select! {
-        s = child.wait() => s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
-        _ = cancel_token.cancelled() => {
-            let _ = child.kill().await;
-            if let Some(download_id) = registered_download_id {
-                unregister_download_process(download_id);
+    let status = loop {
+        tokio::select! {
+            s = child.wait() => break s.map_err(|e| anyhow!("yt-dlp process failed: {}", e))?,
+            _ = cancel_token.cancelled() => {
+                terminate_process_group(&mut child).await;
+                if let Some(download_id) = registered_download_id {
+                    unregister_download_process(download_id);
+                }
+                join_readers_with_timeout(line_reader, stderr_reader).await;
+                cleanup_part_files(output_dir, &captured_dest_prefix(&captured_path)).await;
+                anyhow::bail!("Download cancelled");
             }
-            let _ = line_reader.await;
-            let _ = stderr_reader.await;
-            cleanup_part_files(output_dir).await;
-            anyhow::bail!("Download cancelled");
+            _ = tokio::time::sleep(STALL_POLL_INTERVAL) => {
+                if activity.is_stalled() {
+                    let stalled = activity.stalled_for();
+                    let limit = activity.stall_limit();
+                    terminate_process_group(&mut child).await;
+                    if let Some(download_id) = registered_download_id {
+                        unregister_download_process(download_id);
+                    }
+                    join_readers_with_timeout(line_reader, stderr_reader).await;
+                    cleanup_part_files(output_dir, &captured_dest_prefix(&captured_path)).await;
+                    tracing::warn!(
+                        "[yt-dlp] stall watchdog (custom command): no output for {:?} (limit {:?}), killing process group",
+                        stalled,
+                        limit
+                    );
+                    anyhow::bail!("yt-dlp stalled: no output for {}s", stalled.as_secs());
+                }
+            }
         }
     };
     if let Some(download_id) = registered_download_id {
@@ -4487,6 +4905,11 @@ async fn run_override_command(
 
     if !status.success() {
         return Err(translate_ytdlp_error(&stderr_content));
+    }
+    if check_download_ffmpeg(&stderr_content) {
+        return Err(anyhow!(
+            "ffmpeg is not installed or not found; streams were not merged"
+        ));
     }
     let _ = progress.send(ProgressUpdate::percent(100.0)).await;
     let file_path = {
@@ -4561,16 +4984,56 @@ async fn convert_vtt_sidecars_to_srt(video_path: &Path) {
     }
 }
 
-async fn cleanup_part_files(dir: &Path) {
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.ends_with(".part") || name.ends_with(".ytdl") {
-                let _ = std::fs::remove_file(entry.path());
-            }
+fn captured_dest_prefix(captured: &Arc<Mutex<Option<PathBuf>>>) -> Vec<String> {
+    captured
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref().and_then(|p| {
+                p.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            })
+        })
+        .map(|s| vec![s])
+        .unwrap_or_default()
+}
+
+fn download_cleanup_prefixes(
+    template_prefixes: &[String],
+    captured: &Arc<Mutex<Option<PathBuf>>>,
+) -> Vec<String> {
+    let mut out = template_prefixes.to_vec();
+    out.extend(captured_dest_prefix(captured));
+    out
+}
+
+/// Apaga `.part`/`.ytdl` apenas dos prefixos deste download. Prefixo vazio
+/// (ou lista vazia) e no-op: sem saber o destino, apagar varreria os
+/// arquivos parciais de outros downloads concorrentes.
+fn cleanup_part_files_in(dir: &Path, prefixes: &[String]) {
+    if prefixes.iter().all(|p| p.is_empty()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".part") && !name.ends_with(".ytdl") {
+            continue;
+        }
+        if prefixes
+            .iter()
+            .any(|p| !p.is_empty() && name.starts_with(p.as_str()))
+        {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+async fn cleanup_part_files(dir: &Path, prefixes: &[String]) {
+    cleanup_part_files_in(dir, prefixes);
 }
 
 fn ensure_subtitles_next_to_media(
@@ -4854,7 +5317,7 @@ fn translate_ytdlp_error(stderr: &str) -> anyhow::Error {
     } else {
         let trimmed = stderr.trim();
         if trimmed.len() > 300 {
-            &trimmed[..300]
+            &trimmed[..trimmed.floor_char_boundary(300)]
         } else {
             trimmed
         }
@@ -6034,7 +6497,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  yt-dlp.exe\n\
 
     #[test]
     fn aria2c_nunca_recebe_manifesto_fragmentado() {
-        let args = aria2c_downloader_args("/opt/bin/aria2c", 8, None);
+        let args = aria2c_downloader_args("/opt/bin/aria2c", 8, None, None);
         let downloader = &args[1];
         assert!(downloader.starts_with("http,ftp:"), "{downloader}");
         for proto in ["m3u8", "m3u8_native", "m3u8_frag_urls", "dash_frag_urls"] {
@@ -6050,25 +6513,228 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  yt-dlp.exe\n\
 
     #[test]
     fn aria2c_downloader_args_rejeita_proxy_com_espaco() {
-        let limpo = aria2c_downloader_args("/bin/aria2c", 2, Some("http://127.0.0.1:8080"));
+        let limpo = aria2c_downloader_args("/bin/aria2c", 2, Some("http://127.0.0.1:8080"), None);
         assert!(
             limpo[3].ends_with("--all-proxy=http://127.0.0.1:8080"),
             "{}",
             limpo[3]
         );
-        let sujo = aria2c_downloader_args("/bin/aria2c", 2, Some("http://h:1 --seed-ratio=0"));
+        let sujo =
+            aria2c_downloader_args("/bin/aria2c", 2, Some("http://h:1 --seed-ratio=0"), None);
         assert!(!sujo[3].contains("--all-proxy"), "{}", sujo[3]);
         assert!(!sujo[3].contains("--seed-ratio"));
     }
 
     #[test]
     fn aria2c_nunca_zera_conexoes() {
-        let args = aria2c_downloader_args("/bin/aria2c", 0, None);
+        let args = aria2c_downloader_args("/bin/aria2c", 0, None, None);
         assert!(
             args[3].contains("-x 1") && args[3].contains("-j 1"),
             "{}",
             args[3]
         );
+    }
+
+    #[test]
+    fn validacao_bloqueia_abreviacoes_de_prefixo() {
+        for flag in [
+            "--exe",
+            "--exec-",
+            "--plugin-di",
+            "--netrc-c",
+            "--js-runtime",
+            "-afile",
+        ] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_err(),
+                "{flag} (override)"
+            );
+        }
+        assert!(super::validate_custom_ytdlp_args(&["--print-to-file".to_string()]).is_err());
+        assert!(super::validate_override_ytdlp_args(&["--print-to-file".to_string()]).is_err());
+    }
+
+    #[test]
+    fn validacao_bloqueia_flags_curtas_agrupadas() {
+        // Cluster: cada caractere ate uma flag que consome valor e uma flag.
+        for flag in ["-iafile", "-qafile", "-xafile", "-afile"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_err(),
+                "{flag} (override)"
+            );
+        }
+        // -o/-P no cluster: bloqueia no custom, permite no override.
+        for flag in ["-io", "-iP"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_ok(),
+                "{flag} (override)"
+            );
+        }
+        // -o consome o resto como valor: -oafile nao e um -a disfarcado.
+        let args = vec!["-oafile".to_string()];
+        assert!(super::validate_override_ytdlp_args(&args).is_ok());
+        assert!(super::validate_custom_ytdlp_args(&args).is_err());
+        // Flags que consomem valor encerram o cluster: o resto e valor.
+        for flag in ["-fbestaudio", "-f18", "-fba", "-N4"] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_ok(),
+                "{flag} (custom) nao deve bloquear"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_ok(),
+                "{flag} (override) nao deve bloquear"
+            );
+            assert!(!super::is_disallowed_ytdlp_flag(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn validacao_respeita_terminador_nome_vazio_e_negacoes() {
+        let term = vec!["--".to_string(), "--exec".to_string()];
+        assert!(super::validate_custom_ytdlp_args(&term).is_ok());
+        assert!(super::validate_override_ytdlp_args(&term).is_ok());
+        assert!(super::validate_custom_ytdlp_args(&["--".to_string()]).is_ok());
+        assert!(super::validate_custom_ytdlp_args(&["--=x".to_string()]).is_ok());
+        assert!(super::validate_custom_ytdlp_args(&["--no-exec".to_string()]).is_ok());
+        assert!(super::validate_override_ytdlp_args(&["--no-exec".to_string()]).is_ok());
+        assert!(!super::is_disallowed_ytdlp_flag("--"));
+        assert!(!super::is_disallowed_ytdlp_flag("--no-exec"));
+        assert!(super::is_disallowed_ytdlp_flag("--exe"));
+    }
+
+    #[test]
+    fn validacao_custom_bloqueia_paths_mas_override_permite_os_do_libreget() {
+        // O comando exibido pelo LibreGet traz --ffmpeg-location, --cookies
+        // e -o/-P legitimamente; o retry nao pode ser recusado por eles.
+        for flag in [
+            "--cookies",
+            "--ffmpeg-location",
+            "--output",
+            "--paths",
+            "-o",
+            "-P",
+        ] {
+            let args = vec![flag.to_string()];
+            assert!(
+                super::validate_custom_ytdlp_args(&args).is_err(),
+                "{flag} (custom)"
+            );
+            assert!(
+                super::validate_override_ytdlp_args(&args).is_ok(),
+                "{flag} (override)"
+            );
+        }
+    }
+
+    #[test]
+    fn cleanup_part_files_respeita_prefixo_e_vazio_e_noop() {
+        let dir =
+            std::env::temp_dir().join(format!("libreget-cleanup-{}-escopo", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in [
+            "titulo.mp4.part",
+            "outro.mp4.part",
+            "titulo.mp4.ytdl",
+            "titulo.vtt",
+        ] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        super::cleanup_part_files_in(&dir, &[]);
+        assert!(
+            dir.join("titulo.mp4.part").exists(),
+            "prefixo vazio e no-op"
+        );
+        super::cleanup_part_files_in(&dir, &["titulo".to_string()]);
+        assert!(!dir.join("titulo.mp4.part").exists());
+        assert!(!dir.join("titulo.mp4.ytdl").exists());
+        assert!(
+            dir.join("outro.mp4.part").exists(),
+            "part de outro download e preservado"
+        );
+        assert!(dir.join("titulo.vtt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excerpt_nao_quebra_utf8_multibyte_no_byte_300() {
+        let mut s = "a".repeat(299);
+        s.push('é');
+        s.push_str(&"b".repeat(50));
+        let boundary = s.floor_char_boundary(300);
+        assert_eq!(boundary, 299);
+        assert_eq!(s[..boundary].len(), 299);
+        assert!(s.is_char_boundary(boundary));
+    }
+
+    #[test]
+    fn aria2c_respeita_limite_de_velocidade() {
+        let com = super::aria2c_downloader_args("/bin/aria2c", 2, None, Some("1M"));
+        assert!(
+            com[3].contains("--max-overall-download-limit=1M"),
+            "{}",
+            com[3]
+        );
+        let sem = super::aria2c_downloader_args("/bin/aria2c", 2, None, None);
+        assert!(
+            !sem[3].contains("--max-overall-download-limit"),
+            "{}",
+            sem[3]
+        );
+        let invalido =
+            super::aria2c_downloader_args("/bin/aria2c", 2, None, Some("1M --seed-ratio=0"));
+        assert!(!invalido[3].contains("--max-overall"), "{}", invalido[3]);
+        assert!(!invalido[3].contains("--seed-ratio"), "{}", invalido[3]);
+    }
+
+    #[test]
+    fn impersonate_remove_user_agent_padrao_mas_mantem_explicito() {
+        let mut padrao = vec![
+            "--user-agent".to_string(),
+            super::CHROME_UA.to_string(),
+            "--no-mtime".to_string(),
+        ];
+        super::strip_default_user_agent(&mut padrao);
+        assert_eq!(padrao, vec!["--no-mtime".to_string()]);
+        let mut explicito = vec!["--user-agent".to_string(), "MeuAgente/1.0".to_string()];
+        super::strip_default_user_agent(&mut explicito);
+        assert_eq!(explicito.len(), 2);
+        let mut colado = vec![format!("--user-agent={}", super::CHROME_UA)];
+        super::strip_default_user_agent(&mut colado);
+        assert!(colado.is_empty());
+    }
+
+    #[test]
+    fn check_download_ffmpeg_detecta_aviso_de_merge() {
+        assert!(super::check_download_ffmpeg(
+            "WARNING: ffmpeg is not installed; streams won't be merged"
+        ));
+        assert!(!super::check_download_ffmpeg("[download] 100%"));
+    }
+
+    #[test]
+    fn watchdog_usa_limite_maior_no_pos_processamento() {
+        let act = super::OutputActivity::new();
+        assert_eq!(act.stall_limit(), super::STALL_DOWNLOAD_LIMIT);
+        act.mark_postprocess();
+        assert_eq!(act.stall_limit(), super::STALL_POSTPROCESS_LIMIT);
+        assert!(!act.is_stalled());
     }
 
     // --- Piso de versao do yt-dlp ---
