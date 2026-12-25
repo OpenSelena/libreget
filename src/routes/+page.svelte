@@ -165,6 +165,7 @@
     }
     return () => {
       onClipboardUrl(null);
+      clearAutoDownloadTimer();
     };
   });
 
@@ -173,6 +174,14 @@
   });
 
   const AUTO_DOWNLOAD_DELAY_MS = 2000;
+  let autoDownloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearAutoDownloadTimer() {
+    if (autoDownloadTimer) {
+      clearTimeout(autoDownloadTimer);
+      autoDownloadTimer = null;
+    }
+  }
 
   $effect(() => {
     if (!pendingAutoDownload) return;
@@ -182,12 +191,26 @@
         pendingAutoDownload = false;
         return;
       }
+      if (isPlaylistLoading(info)) return;
       pendingAutoDownload = false;
       const snapshotUrl = url;
-      setTimeout(() => {
-        if (url === snapshotUrl && libreState.kind === "detected") {
-          handleAction();
+      const snapshotSession = urlSessionGen;
+      clearAutoDownloadTimer();
+      autoDownloadTimer = setTimeout(() => {
+        autoDownloadTimer = null;
+        if (
+          url !== snapshotUrl ||
+          urlSessionGen !== snapshotSession ||
+          libreState.kind !== "detected" ||
+          submittingSessions.has(snapshotSession)
+        ) {
+          return;
         }
+        if (isPlaylistLoading(libreState.info)) {
+          pendingAutoDownload = true;
+          return;
+        }
+        handleAction();
       }, AUTO_DOWNLOAD_DELAY_MS);
     } else if (
       libreState.kind === "unsupported" ||
@@ -390,7 +413,9 @@
 
   function handleInput() {
     urlSessionGen++;
+    pendingAutoDownload = false;
     if (debounceTimer) clearTimeout(debounceTimer);
+    clearAutoDownloadTimer();
     if (addedNoticeTimer) {
       clearTimeout(addedNoticeTimer);
       addedNoticeTimer = null;
@@ -817,6 +842,9 @@
     const hasExplicitOutputDir = !!selectedOutputDir;
     let outputDir = selectedOutputDir || settings?.download.default_output_dir || "";
 
+    pendingAutoDownload = false;
+    clearAutoDownloadTimer();
+
     submittingSessions.add(actionSession);
     try {
       if (
@@ -1151,6 +1179,8 @@
 
   function handleDismiss() {
     urlSessionGen++;
+    pendingAutoDownload = false;
+    clearAutoDownloadTimer();
     clearMediaPreview();
     libreState = { kind: "idle" };
     url = "";
