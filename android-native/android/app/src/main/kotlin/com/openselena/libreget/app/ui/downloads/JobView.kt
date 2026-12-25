@@ -57,6 +57,7 @@ fun siteLabel(j: Job): String = when (j.plat?.lowercase()) {
   "douyin" -> Str.get(R.string.site_douyin)
   "tiktok" -> "TikTok"
   "instagram" -> "Instagram"
+  "radiojavan" -> "Radio Javan"
   else -> j.src.substringBefore('/').removePrefix("www.")
 }
 

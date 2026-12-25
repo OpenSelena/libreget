@@ -59,6 +59,15 @@ fn io_fail(e: std::io::Error) -> Failure {
 
 /// 下一小段。失败时给出分类好的原因。整个过程最多 900 秒（测试脚本等 960 秒；到点时 yt-dlp、ffmpeg 一起结束）
 pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sampled, Failure> {
+    run_with_no_redirect(tools, http, crate::net::NoRedirectClient::Default, o).await
+}
+
+pub async fn run_with_no_redirect(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
+    o: &Opts,
+) -> Result<Sampled, Failure> {
     // 跳转包装、B 站语言前缀、Dropbox 分享页、Commons 文件页先理顺（和真实下载一样）
     let o = &Opts {
         url: detect::canonical(&o.url),
@@ -66,7 +75,12 @@ pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sa
         dir: o.dir.clone(),
         headers: o.headers.clone(),
     };
-    match tokio::time::timeout(Duration::from_secs(900), run_inner(tools, http, o)).await {
+    match tokio::time::timeout(
+        Duration::from_secs(900),
+        run_inner(tools, http, no_redirect_http, o),
+    )
+    .await
+    {
         Ok(r) => r,
         Err(_) => Err(Failure::new(
             ErrorCode::Network,
@@ -76,7 +90,12 @@ pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sa
     }
 }
 
-async fn run_inner(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sampled, Failure> {
+async fn run_inner(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
+    o: &Opts,
+) -> Result<Sampled, Failure> {
     let d = detect::detect(&o.url).ok_or_else(|| {
         Failure::new(
             ErrorCode::Unsupported,
@@ -92,9 +111,21 @@ async fn run_inner(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<
     let max = (o.mb.max(0.1) * 1e6) as u64;
     let notes = Mutex::new(vec![]);
     let r = match d.kind {
-        Kind::Page => page(tools, http, o, &dir, max, &notes).await,
+        Kind::Page => page(tools, http, no_redirect_http, o, &dir, max, &notes).await,
         Kind::Hls => hls_sample(tools, http, &o.url, &o.headers, &dir, max, &notes).await,
-        Kind::File => file(tools, http, &o.url, &o.headers, &dir, max, &notes).await,
+        Kind::File => {
+            file(
+                tools,
+                http,
+                no_redirect_http,
+                &o.url,
+                &o.headers,
+                &dir,
+                max,
+                &notes,
+            )
+            .await
+        }
     };
     let mut s = r?;
     s.notes = notes.into_inner().unwrap_or_default();
@@ -173,13 +204,15 @@ pub fn sample_secs(raw: &Value, max_bytes: u64) -> Option<f64> {
 async fn page(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
     dir: &Path,
     max: u64,
     notes: &Mutex<Vec<String>>,
 ) -> Result<Sampled, Failure> {
     let note = |s: String| notes.lock().unwrap().push(s);
-    let (raw, extra, entries) = probe_first(tools, http, o, &note, vec![]).await?;
+    let (raw, extra, entries) =
+        probe_first(tools, http, no_redirect_http, o, &note, vec![]).await?;
     let r = match sample_page(tools, o, dir, max, &raw, &extra, &note).await {
         // YouTube 下载时偶发 403：和真实下载一样，换一组客户端重新读一次、再下一次（FIXES 第 17 项）
         Err(f)
@@ -192,7 +225,15 @@ async fn page(
                 "YouTube 拒绝了下载（403），换一组客户端（{clients}）重新读取，再下一次",
                 clients = ytdlp::YT_ALT_CLIENTS
             ));
-            let (raw, extra, _) = probe_first(tools, http, o, &note, ytdlp::alt_clients()).await?;
+            let (raw, extra, _) = probe_first(
+                tools,
+                http,
+                no_redirect_http,
+                o,
+                &note,
+                ytdlp::alt_clients(),
+            )
+            .await?;
             sample_page(tools, o, dir, max, &raw, &extra, &note).await
         }
         r => r,
@@ -207,6 +248,7 @@ async fn page(
 async fn probe_first(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     o: &Opts,
     note: &(dyn Fn(String) + Send + Sync),
     extra: Vec<String>,
@@ -219,6 +261,7 @@ async fn probe_first(
         note,
         auth: None,
         extra: extra.clone(),
+        no_redirect_http,
     };
     Ok(match ytdlp::probe_url(tools, http, &pr).await? {
         ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, None),
@@ -250,6 +293,7 @@ async fn probe_first(
                 note,
                 auth: None,
                 extra,
+                no_redirect_http,
             };
             match ytdlp::probe_url(tools, http, &pr).await? {
                 ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, Some(n)),
@@ -538,9 +582,11 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 // ------------------------------------------------------------------ 直链
 
+#[allow(clippy::too_many_arguments)]
 async fn file(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     dir: &Path,
@@ -570,7 +616,7 @@ async fn file(
             dir: dir.to_path_buf(),
             headers: headers.clone(),
         };
-        return page(tools, http, &o, dir, max, notes).await;
+        return page(tools, http, no_redirect_http, &o, dir, max, notes).await;
     }
     if head.is_stream() {
         return Err(errors::radio(format!(

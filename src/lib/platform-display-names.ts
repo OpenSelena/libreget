@@ -15,6 +15,7 @@ export const PLATFORM_DISPLAY_NAMES: Record<string, string> = {
   twitch: "Twitch",
   pinterest: "Pinterest",
   bluesky: "Bluesky",
+  radiojavan: "Radio Javan",
   telegram: "Telegram",
   vimeo: "Vimeo",
   hotmart: "Hotmart",

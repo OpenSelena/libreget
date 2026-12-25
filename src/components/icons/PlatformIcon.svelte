@@ -65,6 +65,13 @@
     <path d="M2 17l.5-5 .5 5M5 17l.5-8 .5 8M8 17l.5-10 .5 10M11 17l.5-7 .5 7" />
     <path d="M14 17V7a3 3 0 0 1 3-3c2 0 4 1 5 3v10H14z" />
   </svg>
+{:else if platform === "radiojavan"}
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="8" cy="17" r="3" />
+    <circle cx="18" cy="15" r="3" />
+    <path d="M11 17V6l10-2v11" />
+    <path d="M11 10l10-2" />
+  </svg>
 {:else if platform === "facebook"}
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />

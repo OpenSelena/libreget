@@ -244,6 +244,7 @@ pub fn run() {
     registry.register(Arc::new(libreget_core::platforms::VimeoDownloader::new()));
     registry.register(Arc::new(libreget_core::platforms::BilibiliDownloader::new()));
     registry.register(Arc::new(libreget_core::platforms::DouyinDownloader::new()));
+    registry.register(libreget_core::platforms::RadioJavanDownloader::shared());
     let torrent_session: Arc<tokio::sync::Mutex<Option<Arc<librqbit::Session>>>> =
         Arc::new(tokio::sync::Mutex::new(None));
     registry.register(Arc::new(platforms::magnet::MagnetDownloader::new(

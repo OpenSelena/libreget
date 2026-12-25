@@ -108,7 +108,33 @@ pub async fn probe(
     url: &str,
     headers: &BTreeMap<String, String>,
 ) -> Result<ProbeInfo> {
-    probe_with(tools, http, url, headers, &Auth::default()).await
+    probe_with(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        &Auth::default(),
+    )
+    .await
+}
+
+pub async fn probe_with_no_redirect(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<ProbeInfo> {
+    probe_with(
+        tools,
+        http,
+        no_redirect_http,
+        url,
+        headers,
+        &Auth::default(),
+    )
+    .await
 }
 
 pub async fn probe_with_auth(
@@ -118,7 +144,26 @@ pub async fn probe_with_auth(
     headers: &BTreeMap<String, String>,
     auth: &Auth,
 ) -> Result<ProbeInfo> {
-    probe_with(tools, http, url, headers, auth).await
+    probe_with(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        auth,
+    )
+    .await
+}
+
+pub async fn probe_with_auth_and_no_redirect(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    auth: &Auth,
+) -> Result<ProbeInfo> {
+    probe_with(tools, http, no_redirect_http, url, headers, auth).await
 }
 
 /// 插件带着浏览器里的 cookies 来问（`cookies` 是 chrome.cookies.getAll 的结果，`user_agent` 是浏览器的）。
@@ -132,20 +177,44 @@ pub async fn probe_ext(
     user_agent: Option<String>,
     dir: PathBuf,
 ) -> Result<ProbeInfo> {
+    probe_ext_with_no_redirect(
+        tools,
+        http,
+        crate::net::NoRedirectClient::Default,
+        url,
+        headers,
+        cookies,
+        user_agent,
+        dir,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn probe_ext_with_no_redirect(
+    tools: &Toolbox,
+    http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    cookies: Vec<Cookie>,
+    user_agent: Option<String>,
+    dir: PathBuf,
+) -> Result<ProbeInfo> {
     if cookies.is_empty() {
-        return probe(tools, http, url, headers).await;
+        return probe_with_no_redirect(tools, http, no_redirect_http, url, headers).await;
     }
     let auth = crate::login::extension_auth(cookies, user_agent, tools, dir).await;
     if !crate::login::is_youtube(url) {
-        return probe_with(tools, http, url, headers, &auth).await;
+        return probe_with(tools, http, no_redirect_http, url, headers, &auth).await;
     }
-    match probe(tools, http, url, headers).await {
+    match probe_with_no_redirect(tools, http, no_redirect_http, url, headers).await {
         Err(e)
             if crate::errors::failure_in(&e).is_some_and(|f| {
                 matches!(f.code, ErrorCode::NeedLogin | ErrorCode::NeedVerify)
             }) =>
         {
-            probe_with(tools, http, url, headers, &auth).await
+            probe_with(tools, http, no_redirect_http, url, headers, &auth).await
         }
         r => r,
     }
@@ -154,6 +223,7 @@ pub async fn probe_ext(
 async fn probe_with(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -176,9 +246,9 @@ async fn probe_with(
         Kind::File => match file(http, url, headers, &jar).await? {
             Some(v) => v,
             // 地址以 .mp4/.jpg 结尾、打开却是网页（Dropbox 分享页、Commons 文件页）：交给下载引擎读（FIXES 第 9 项）
-            None => page(tools, http, url, headers, auth).await?,
+            None => page(tools, http, no_redirect_http, url, headers, auth).await?,
         },
-        Kind::Page => page(tools, http, url, headers, auth).await?,
+        Kind::Page => page(tools, http, no_redirect_http, url, headers, auth).await?,
     };
     remember(&key, &v);
     Ok(v)
@@ -187,6 +257,7 @@ async fn probe_with(
 async fn page(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -194,7 +265,7 @@ async fn page(
     // 读取本身最多 2 分钟，还可能自动重试，这里多留一点
     let res = tokio::time::timeout(
         Duration::from_secs(300),
-        ytdlp(tools, http, url, headers, auth),
+        ytdlp(tools, http, no_redirect_http, url, headers, auth),
     )
     .await
     .map_err(|_| {
@@ -391,6 +462,7 @@ pub(crate) fn parse_gallery_dl_probe_json(raw: &str, url: &str) -> Result<ProbeI
 async fn ytdlp(
     tools: &Toolbox,
     http: &reqwest::Client,
+    no_redirect_http: crate::net::NoRedirectClient<'_>,
     url: &str,
     headers: &BTreeMap<String, String>,
     auth: &Auth,
@@ -405,6 +477,7 @@ async fn ytdlp(
         note: &note,
         auth: (!auth.is_empty()).then_some(auth),
         extra: vec![],
+        no_redirect_http,
     };
     Ok(match probe_url(tools, http, &r).await? {
         Probed::Video { raw, playlist, .. } => {

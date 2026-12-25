@@ -94,7 +94,11 @@ pub async fn execute(
     });
 
     let ytdlp_path = reporter::find_yt_dlp().await.ok();
-    let opts = common::download_options(output_path, quality, audio_only, subs, format, ytdlp_path);
+    let mut opts =
+        common::download_options(output_path, quality, audio_only, subs, format, ytdlp_path);
+    if platform.name() == "radiojavan" {
+        opts.page_url = Some(url.clone());
+    }
     let result = platform.download(&info, &opts, tx.clone()).await;
 
     drop(tx);

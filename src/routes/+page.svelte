@@ -85,6 +85,12 @@
   let playlistEntries = $state<{ index: number; title: string; url: string }[]>([]);
   let selectedPlaylistItems = $state<Set<number>>(new Set());
   let playlistLoading = $state(false);
+  let playlistError = $state(false);
+  let playlistFetchGeneration = 0;
+  let lastLoadedPlaylistCookieSlug: string | null = null;
+  let cookieFetchGeneration = 0;
+  let urlSessionGen = 0;
+  const submittingSessions = new Set<number>();
   let listChoice = $state<"video" | "list">("video");
   let videoOrList = $derived(videoOrListLink(url.trim()));
   let torrentEntries = $state<{ index: number; path: string; size_bytes: number }[]>([]);
@@ -159,6 +165,7 @@
     }
     return () => {
       onClipboardUrl(null);
+      clearAutoDownloadTimer();
     };
   });
 
@@ -167,6 +174,14 @@
   });
 
   const AUTO_DOWNLOAD_DELAY_MS = 2000;
+  let autoDownloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearAutoDownloadTimer() {
+    if (autoDownloadTimer) {
+      clearTimeout(autoDownloadTimer);
+      autoDownloadTimer = null;
+    }
+  }
 
   $effect(() => {
     if (!pendingAutoDownload) return;
@@ -176,12 +191,26 @@
         pendingAutoDownload = false;
         return;
       }
+      if (isPlaylistLoading(info)) return;
       pendingAutoDownload = false;
       const snapshotUrl = url;
-      setTimeout(() => {
-        if (url === snapshotUrl && libreState.kind === "detected") {
-          handleAction();
+      const snapshotSession = urlSessionGen;
+      clearAutoDownloadTimer();
+      autoDownloadTimer = setTimeout(() => {
+        autoDownloadTimer = null;
+        if (
+          url !== snapshotUrl ||
+          urlSessionGen !== snapshotSession ||
+          libreState.kind !== "detected" ||
+          submittingSessions.has(snapshotSession)
+        ) {
+          return;
         }
+        if (isPlaylistLoading(libreState.info)) {
+          pendingAutoDownload = true;
+          return;
+        }
+        handleAction();
       }, AUTO_DOWNLOAD_DELAY_MS);
     } else if (
       libreState.kind === "unsupported" ||
@@ -383,7 +412,10 @@
   }
 
   function handleInput() {
+    urlSessionGen++;
+    pendingAutoDownload = false;
     if (debounceTimer) clearTimeout(debounceTimer);
+    clearAutoDownloadTimer();
     if (addedNoticeTimer) {
       clearTimeout(addedNoticeTimer);
       addedNoticeTimer = null;
@@ -394,10 +426,16 @@
     clipEnd = "";
     scheduleAt = "";
     scheduleStop = "";
+    cookieAccounts = [];
+    selectedCookieSlug = null;
     cookieHint = null;
+    cookieFetchGeneration++;
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = false;
+    playlistError = false;
+    playlistFetchGeneration++;
+    lastLoadedPlaylistCookieSlug = null;
     torrentEntries = [];
     selectedTorrentFiles = new Set();
     torrentLoading = false;
@@ -464,9 +502,10 @@
       const result = await invoke<PlatformInfo>("detect_platform", { url: value });
       if (url.trim() !== value) return;
       if (result.supported) {
-        loadCookieAccounts(value);
+        await loadCookieAccounts(value);
+        if (url.trim() !== value) return;
         if (result.content_type === "playlist" && !videoOrListLink(value)) {
-          loadPlaylistEntries(value);
+          loadPlaylistEntries(value, selectedCookieSlug);
         }
         if (isTorrentUrl(value)) {
           loadTorrentContents(value);
@@ -499,21 +538,32 @@
     }
   }
 
-  async function loadPlaylistEntries(targetUrl: string) {
+  async function loadPlaylistEntries(
+    targetUrl: string,
+    cookieSlug: string | null = selectedCookieSlug
+  ) {
+    const gen = ++playlistFetchGeneration;
+    lastLoadedPlaylistCookieSlug = cookieSlug;
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = true;
+    playlistError = false;
     try {
       const entries = await invoke<{ index: number; title: string; url: string }[]>(
         "playlist_entries",
-        { url: targetUrl }
+        { url: targetUrl, cookieSlug }
       );
+      if (gen !== playlistFetchGeneration || url.trim() !== targetUrl) return;
       playlistEntries = entries;
       selectedPlaylistItems = new Set(entries.map((e) => e.index));
     } catch {
+      if (gen !== playlistFetchGeneration || url.trim() !== targetUrl) return;
       playlistEntries = [];
+      playlistError = true;
     } finally {
-      playlistLoading = false;
+      if (gen === playlistFetchGeneration) {
+        playlistLoading = false;
+      }
     }
   }
 
@@ -534,13 +584,21 @@
 
   function chooseVideoOrList(next: "video" | "list") {
     listChoice = next;
-    if (next === "list" && playlistEntries.length === 0 && !playlistLoading) {
-      loadPlaylistEntries(url.trim());
+    if (
+      next === "list" &&
+      ((!playlistLoading && playlistEntries.length === 0) ||
+        selectedCookieSlug !== lastLoadedPlaylistCookieSlug)
+    ) {
+      loadPlaylistEntries(url.trim(), selectedCookieSlug);
     }
   }
 
   function wantsList(info: PlatformInfo): boolean {
     return info.content_type === "playlist" && (!videoOrList || listChoice === "list");
+  }
+
+  function isPlaylistLoading(info: PlatformInfo): boolean {
+    return wantsList(info) && playlistLoading;
   }
 
   function isTorrentUrl(value: string): boolean {
@@ -582,11 +640,13 @@
   }
 
   async function loadCookieAccounts(targetUrl: string) {
+    const gen = ++cookieFetchGeneration;
     try {
       const result = await invoke<{ domain: string; accounts: CookieAccount[] }>(
         "cookies_accounts_for_url",
         { url: targetUrl }
       );
+      if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
       const accounts = result.accounts.slice().sort((a, b) => {
         const lhs = a.last_used_at_ms ?? a.captured_at_ms;
         const rhs = b.last_used_at_ms ?? b.captured_at_ms;
@@ -600,6 +660,7 @@
           const h = await invoke<{ items: { domain: string; slug: string; status: string }[] }>(
             "cookies_health"
           );
+          if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
           const slug = selectedCookieSlug ?? "_default";
           const item =
             h.items.find((it) => it.domain === result.domain && it.slug === slug) ??
@@ -610,6 +671,7 @@
         } catch {}
       }
     } catch {
+      if (gen !== cookieFetchGeneration || url.trim() !== targetUrl) return;
       cookieAccounts = [];
       selectedCookieSlug = null;
       cookieHint = null;
@@ -637,6 +699,7 @@
   }
 
   function selectSearchResult(result: SearchResult) {
+    urlSessionGen++;
     url = result.url;
     libreState = { kind: "detecting" };
     detectPlatform(result.url);
@@ -703,13 +766,12 @@
     downloadMode = "audio";
   }
 
-  function persistLastDownloadOptions() {
+  function persistLastDownloadOptions(mode: "auto" | "audio" | "mute" = downloadMode) {
     const saved = getSettings()?.last_download_options;
-    const nextMode = downloadMode;
-    if (saved?.mode === nextMode) return;
+    if (saved?.mode === mode) return;
     updateSettings({
       last_download_options: {
-        mode: nextMode,
+        mode,
         quality: saved?.quality ?? "best",
       },
     }).catch(() => {});
@@ -732,6 +794,11 @@
       return;
     }
 
+    if (isPlaylistLoading(info)) {
+      showToast("info", $t("librebox.playlist_loading") as string);
+      return;
+    }
+
     const isPlaylist = wantsList(info) && playlistEntries.length > 0;
     if (isPlaylist && selectedPlaylistItems.size === 0) {
       showToast("error", $t("librebox.playlist_none_selected") as string);
@@ -744,100 +811,150 @@
       return;
     }
 
+    const currentUrl = url.trim();
+    if (!currentUrl) return;
+
+    const actionSession = urlSessionGen;
+    if (submittingSessions.has(actionSession)) return;
+
+    // Capture URL, preview, and download options before any await so edits,
+    // external prefills, or account switches mid-preflight cannot mix them.
+    const platform = info.platform;
+    const capturedDownloadMode = downloadMode;
+    const capturedQuality = selectedQuality;
+    const capturedFormatId = selectedFormatId;
+    const capturedReferer = referer.trim() || null;
+    const capturedCookieSlug = selectedCookieSlug;
+    const capturedTimeRange = buildTimeRange();
+    const capturedPlaylistItems = isPlaylist ? [...selectedPlaylistItems] : null;
+    const capturedPlaylistUrls =
+      isPlaylist && platform === "radiojavan"
+        ? playlistEntries
+            .filter((e) => selectedPlaylistItems.has(e.index))
+            .map((e) => e.url)
+        : null;
+    const capturedTorrentFiles = isTorrent ? [...selectedTorrentFiles] : null;
+    const capturedScheduledAt = toEpochMs(scheduleAt);
+    const capturedStopAt = toEpochMs(scheduleStop);
+    const capturedPreview = mediaPreview?.url === currentUrl ? mediaPreview : null;
+
     const settings = getSettings();
     const hasExplicitOutputDir = !!selectedOutputDir;
     let outputDir = selectedOutputDir || settings?.download.default_output_dir || "";
 
-    if (
-      (!hasExplicitOutputDir &&
-        settings?.download.always_ask_path &&
-        !settings?.download.auto_download_on_paste) ||
-      !outputDir
-    ) {
-      const selected = await open({
-        directory: true,
-        title: $t("settings.download.default_output_dir"),
-      });
-      if (!selected) return;
-      outputDir = selected as string;
-    }
+    pendingAutoDownload = false;
+    clearAutoDownloadTimer();
 
-    const currentUrl = url.trim();
-    const platform = info.platform;
-
-    // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
-    // preenche o que ele não escolheu explicitamente nesta sessão — uma regra
-    // não pode sobrescrever a escolha feita agora, na frente dele.
-    let ruleQuality = selectedQuality;
+    submittingSessions.add(actionSession);
     try {
-      const hit = await invoke<{ name: string; then: { output_dir?: string | null; quality?: string | null } } | null>(
-        "preview_rule_match",
-        { url: currentUrl, platform },
-      );
-      if (hit) {
-        if (hit.then.output_dir) outputDir = hit.then.output_dir;
-        if (hit.then.quality && !selectedQuality) ruleQuality = hit.then.quality;
-        showToast("info", $t("librebox.rule_applied", { name: hit.name }) as string);
+      if (
+        (!hasExplicitOutputDir &&
+          settings?.download.always_ask_path &&
+          !settings?.download.auto_download_on_paste) ||
+        !outputDir
+      ) {
+        const selected = await open({
+          directory: true,
+          title: $t("settings.download.default_output_dir"),
+        });
+        if (!selected || typeof selected !== "string") return;
+        outputDir = selected;
       }
-    } catch {
-      // Regra é conveniência: se falhar, o download segue com as escolhas manuais.
-    }
 
-    // B39: comparar com o que esta URL era da última vez, antes de sobrescrever.
-    // Depois do download é tarde: o arquivo antigo já foi.
-    const snapshot = {
-      duration_secs: mediaPreview?.duration_seconds ?? null,
-      chapters: [],
-      sha256: null,
-      title: mediaPreview?.title ?? null,
-    };
-    try {
-      const mudou = await invoke<string | null>("check_media_changed", {
-        url: currentUrl,
-        current: snapshot,
-      });
-      if (mudou) {
-        showToast("info", $t("librebox.media_changed", { summary: mudou }) as string);
+      // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
+      // preenche o que ele não escolheu explicitamente nesta sessão — uma regra
+      // não pode sobrescrever a escolha feita agora, na frente dele.
+      let ruleQuality = capturedQuality;
+      try {
+        const hit = await invoke<{ name: string; then: { output_dir?: string | null; quality?: string | null } } | null>(
+          "preview_rule_match",
+          { url: currentUrl, platform },
+        );
+        if (hit) {
+          if (hit.then.output_dir) outputDir = hit.then.output_dir;
+          if (hit.then.quality && !capturedQuality) ruleQuality = hit.then.quality;
+          showToast("info", $t("librebox.rule_applied", { name: hit.name }) as string);
+        }
+      } catch {
+        // Regra é conveniência: se falhar, o download segue com as escolhas manuais.
       }
-    } catch {
-      // Aviso é cortesia: se falhar, o download segue como sempre seguiu.
-    }
-    void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
 
-    libreState = { kind: "preparing", platform };
-    url = "";
+      // B39: comparar com o que esta URL era da última vez, antes de sobrescrever.
+      // Depois do download é tarde: o arquivo antigo já foi.
+      const snapshotPreview =
+        capturedPreview ?? (mediaPreview?.url === currentUrl ? mediaPreview : null);
+      if (snapshotPreview) {
+        const snapshot = {
+          duration_secs: snapshotPreview.duration_seconds ?? null,
+          chapters: [],
+          sha256: null,
+          title: snapshotPreview.title ?? null,
+        };
+        try {
+          const mudou = await invoke<string | null>("check_media_changed", {
+            url: currentUrl,
+            current: snapshot,
+          });
+          if (mudou) {
+            showToast("info", $t("librebox.media_changed", { summary: mudou }) as string);
+          }
+        } catch {
+          // Aviso é cortesia: se falhar, o download segue como sempre seguiu.
+        }
+        void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
+      }
 
-    try {
-      await invoke<DownloadStarted>("download_from_url", {
-        url: currentUrl,
-        outputDir,
-        downloadMode: downloadMode === "auto" ? null : downloadMode,
-        quality: ruleQuality,
-        formatId: selectedFormatId,
-        referer: referer.trim() || null,
-        cookieSlug: selectedCookieSlug,
-        timeRange: buildTimeRange(),
-        playlistItems: isPlaylist ? [...selectedPlaylistItems] : null,
-        torrentFiles: isTorrent ? [...selectedTorrentFiles] : null,
-        scheduledAt: toEpochMs(scheduleAt),
-        stopAt: toEpochMs(scheduleStop),
-      });
-      persistLastDownloadOptions();
-      clearMediaPreview();
-      libreState = { kind: "idle" };
-      addedNoticeActive = true;
-      if (addedNoticeTimer) clearTimeout(addedNoticeTimer);
-      addedNoticeTimer = setTimeout(() => {
-        addedNoticeActive = false;
-      }, 3000);
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e.message ?? $t("librebox.error");
-      libreState = {
-        kind: "error",
-        message: msg,
-        originalUrl: currentUrl,
-        platform,
-      };
+      const isCurrentSession = () => urlSessionGen === actionSession;
+      const ownsUi =
+        isCurrentSession() && url.trim() === currentUrl && libreState.kind === "detected";
+      if (ownsUi) {
+        libreState = { kind: "preparing", platform };
+        url = "";
+      }
+
+      try {
+        await invoke<DownloadStarted>("download_from_url", {
+          url: currentUrl,
+          outputDir,
+          downloadMode: capturedDownloadMode === "auto" ? null : capturedDownloadMode,
+          quality: ruleQuality,
+          formatId: capturedFormatId,
+          referer: capturedReferer,
+          cookieSlug: capturedCookieSlug,
+          timeRange: capturedTimeRange,
+          playlistItems: capturedPlaylistItems,
+          playlistUrls: capturedPlaylistUrls,
+          torrentFiles: capturedTorrentFiles,
+          scheduledAt: capturedScheduledAt,
+          stopAt: capturedStopAt,
+        });
+        persistLastDownloadOptions(capturedDownloadMode);
+        if (ownsUi && isCurrentSession()) {
+          if (getMediaPreview()?.url === currentUrl) clearMediaPreview();
+          libreState = { kind: "idle" };
+          addedNoticeActive = true;
+          if (addedNoticeTimer) clearTimeout(addedNoticeTimer);
+          addedNoticeTimer = setTimeout(() => {
+            addedNoticeActive = false;
+          }, 3000);
+        } else {
+          showToast("info", $t("librebox.added_to_downloads") as string);
+        }
+      } catch (e: any) {
+        const msg = typeof e === "string" ? e : e?.message ?? $t("librebox.error");
+        if (ownsUi && isCurrentSession()) {
+          libreState = {
+            kind: "error",
+            message: msg,
+            originalUrl: currentUrl,
+            platform,
+          };
+        } else {
+          showToast("error", msg);
+        }
+      }
+    } finally {
+      submittingSessions.delete(actionSession);
     }
   }
 
@@ -896,6 +1013,7 @@
       // segue como seguia antes.
     }
 
+    urlSessionGen++;
     libreState = { kind: "idle" };
     url = "";
 
@@ -920,6 +1038,7 @@
 
   function handleRetry() {
     if (libreState.kind !== "error") return;
+    urlSessionGen++;
     url = libreState.originalUrl;
     libreState = { kind: "detecting" };
     detectPlatform(url.trim());
@@ -948,6 +1067,7 @@
       outputDir = selected as string;
     }
 
+    urlSessionGen++;
     libreState = { kind: "preparing", platform: "p2p" };
     url = "";
 
@@ -1003,6 +1123,7 @@
         handleInput();
         return;
       }
+      urlSessionGen++;
       url = urls.join("\n");
       libreState = { kind: "batch", urls };
     } catch (e: any) {
@@ -1049,6 +1170,7 @@
     } else {
       const urls = extractUrls(trimmed);
       if (urls.length === 1) {
+        urlSessionGen++;
         libreState = { kind: "detecting" };
         detectPlatform(urls[0]);
       }
@@ -1056,6 +1178,9 @@
   }
 
   function handleDismiss() {
+    urlSessionGen++;
+    pendingAutoDownload = false;
+    clearAutoDownloadTimer();
     clearMediaPreview();
     libreState = { kind: "idle" };
     url = "";
@@ -1121,7 +1246,10 @@
               bind:inputEl={urlInput}
               busy={libreState.kind === "detecting" || libreState.kind === "searching"}
               busyLabel={libreState.kind === "detecting" ? $t('librebox.detecting') : libreState.kind === "searching" ? $t('librebox.searching') : ""}
-              showSubmit={libreState.kind === "detected" || (libreState.kind === "idle" && url.trim().length > 0)}
+              showSubmit={
+                (libreState.kind === "detected" && !isPlaylistLoading(libreState.info)) ||
+                (libreState.kind === "idle" && url.trim().length > 0)
+              }
               onInput={handleInput}
               onSubmit={handleSubmit}
               onMore={handleHomeMoreAction}
@@ -1213,7 +1341,12 @@
                   {#if playlistLoading}
                     <div class="playlist-status"><span class="feedback-spinner"></span> {$t('librebox.playlist_loading')}</div>
                   {:else if playlistEntries.length === 0}
-                    <span class="playlist-status">{$t('librebox.playlist_empty')}</span>
+                    <div class="playlist-status">
+                      <span>{$t('librebox.playlist_empty')}</span>
+                      {#if playlistError}
+                        <button type="button" class="playlist-link" onclick={() => loadPlaylistEntries(url.trim(), selectedCookieSlug)}>{$t('librebox.retry')}</button>
+                      {/if}
+                    </div>
                   {:else}
                     <ul class="playlist-list">
                       {#each playlistEntries as entry (entry.index)}
@@ -1274,7 +1407,9 @@
                   <button class="download-primary-btn" onclick={handleAction}>{$t(libreState.info.platform === "udemy" ? 'librebox.go_to_udemy' : 'librebox.go_to_hotmart')}</button>
                 {/if}
               {:else}
-                {@const playlistBlocked = wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0}
+                {@const playlistBlocked =
+                  isPlaylistLoading(libreState.info) ||
+                  (wantsList(libreState.info) && playlistEntries.length > 0 && selectedPlaylistItems.size === 0)}
                 {@const torrentBlocked = torrentEntries.length > 0 && selectedTorrentFiles.size === 0}
                 {#if libreState.info.platform === "bilibili"}
                   <BilibiliPreviewExtras {url} accountSlug={selectedCookieSlug && selectedCookieSlug !== "_anonymous" ? selectedCookieSlug : null} />
@@ -1290,7 +1425,19 @@
                       {/if}
                       <OutputLocationPicker bind:selectedOutputDir />
                       {#if cookieAccounts.length > 1}
-                        <CookieAccountPicker accounts={cookieAccounts} bind:selectedSlug={selectedCookieSlug} />
+                        <CookieAccountPicker
+                          accounts={cookieAccounts}
+                          bind:selectedSlug={selectedCookieSlug}
+                          onChange={(slug) => {
+                            if (
+                              libreState.kind === "detected" &&
+                              wantsList(libreState.info) &&
+                              slug !== lastLoadedPlaylistCookieSlug
+                            ) {
+                              loadPlaylistEntries(url.trim(), slug);
+                            }
+                          }}
+                        />
                       {/if}
                       <details class="options-panel">
                         <summary class="options-toggle">{$t('librebox.advanced')}</summary>

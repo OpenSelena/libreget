@@ -116,6 +116,7 @@ async fn phone_reads_once_desktop_unchanged() {
             note: &note,
             auth: Some(&auth),
             extra: vec![],
+            no_redirect_http: libreget_mobile_core::net::NoRedirectClient::Default,
         };
         probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     }
@@ -129,6 +130,7 @@ async fn phone_reads_once_desktop_unchanged() {
         note: &note,
         auth: None,
         extra: vec!["--extractor-args".into(), "youtube:player_client=tv".into()],
+        no_redirect_http: libreget_mobile_core::net::NoRedirectClient::Default,
     };
     probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     assert_eq!(count(&calls).0, 4);
@@ -141,6 +143,7 @@ async fn phone_reads_once_desktop_unchanged() {
         note: &note,
         auth: None,
         extra: vec![],
+        no_redirect_http: libreget_mobile_core::net::NoRedirectClient::Default,
     };
     probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     assert_eq!(count(&calls).0, 5);
@@ -212,6 +215,7 @@ async fn phone_concurrent_probes_share_inflight() {
         note: &note,
         auth: None,
         extra: vec![],
+        no_redirect_http: libreget_mobile_core::net::NoRedirectClient::Default,
     };
     let r2 = ProbeReq {
         url: "https://www.youtube.com/watch?v=probeConcur001",
@@ -221,11 +225,11 @@ async fn phone_concurrent_probes_share_inflight() {
         note: &note,
         auth: None,
         extra: vec![],
+        no_redirect_http: libreget_mobile_core::net::NoRedirectClient::Default,
     };
-    let (a, b) = tokio::join!(
-        probe_url(&core.toolbox(), &core.http(), &r1),
-        probe_url(&core.toolbox(), &core.http(), &r2),
-    );
+    let tools = core.toolbox();
+    let http = core.http();
+    let (a, b) = tokio::join!(probe_url(&tools, &http, &r1), probe_url(&tools, &http, &r2));
     assert!(a.is_ok(), "{a:?}");
     assert!(b.is_ok(), "{b:?}");
     assert_eq!(

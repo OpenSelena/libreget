@@ -10,8 +10,8 @@ use libreget_core::models::settings::ProxySettings;
 use libreget_core::platforms::{
     BilibiliDownloader, BlueskyDownloader, DirectFileDownloader, DouyinDownloader, GdocsDownloader,
     GenericYtdlpDownloader, InstagramDownloader, P2pDownloader, PinterestDownloader,
-    PlatformDownloader, RedditDownloader, ThreadsDownloader, TikTokDownloader,
-    TwitchClipsDownloader, TwitterDownloader, VimeoDownloader, YouTubeDownloader,
+    PlatformDownloader, RadioJavanDownloader, RedditDownloader, ThreadsDownloader,
+    TikTokDownloader, TwitchClipsDownloader, TwitterDownloader, VimeoDownloader, YouTubeDownloader,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -92,6 +92,7 @@ pub fn core_platform_registry() -> PlatformRegistry {
     registry.register(Arc::new(VimeoDownloader::new()));
     registry.register(Arc::new(BilibiliDownloader::new()));
     registry.register(Arc::new(DouyinDownloader::new()));
+    registry.register(Arc::new(RadioJavanDownloader::new()));
     registry.register(Arc::new(P2pDownloader::new()));
     registry.register(Arc::new(GdocsDownloader::new()));
     registry.register(Arc::new(DirectFileDownloader::new()));

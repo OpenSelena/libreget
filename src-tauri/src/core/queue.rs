@@ -92,7 +92,7 @@ pub fn kind_from_platform(platform: &str) -> QueueKind {
     match p.as_str() {
         "youtube" | "vimeo" | "twitch" | "bilibili" | "tiktok" | "twitter" | "x" | "instagram"
         | "reddit" | "bluesky" | "facebook" | "generic_ytdlp" => QueueKind::Video,
-        "soundcloud" | "spotify" => QueueKind::Audio,
+        "soundcloud" | "spotify" | "radiojavan" => QueueKind::Audio,
         "pinterest" => QueueKind::Image,
         "magnet" | "p2p" | "torrent" => QueueKind::Generic,
         "telegram" | "telegram_media" => QueueKind::TelegramMedia,
@@ -1558,7 +1558,10 @@ async fn spawn_download_inner(
     } else {
         (raw_quality, download_mode)
     };
-    let audio_format = if download_mode.as_deref() == Some("audio") {
+    let audio_format = if download_mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("audio"))
+    {
         Some(settings.download.music_audio_format.clone())
     } else {
         None
@@ -1846,12 +1849,19 @@ async fn spawn_download_inner(
             ),
         );
     }
-    let result = libreget_core::core::log_hook::CURRENT_ARGV_OVERRIDE
+    let embed_prefs = libreget_core::platforms::radiojavan::EmbedPrefs {
+        metadata: settings.download.embed_metadata,
+        thumbnail: settings.download.embed_thumbnail,
+    };
+    let result = libreget_core::platforms::radiojavan::CURRENT_EMBED_PREFS
         .scope(
-            argv_override.clone(),
-            libreget_core::core::log_hook::CURRENT_COOKIE_SLUG.scope(
-                cookie_slug.clone(),
-                libreget_core::core::log_hook::CURRENT_DOWNLOAD_ID.scope(item_id, dl_future),
+            embed_prefs,
+            libreget_core::core::log_hook::CURRENT_ARGV_OVERRIDE.scope(
+                argv_override.clone(),
+                libreget_core::core::log_hook::CURRENT_COOKIE_SLUG.scope(
+                    cookie_slug.clone(),
+                    libreget_core::core::log_hook::CURRENT_DOWNLOAD_ID.scope(item_id, dl_future),
+                ),
             ),
         )
         .await;
@@ -1922,8 +1932,21 @@ async fn spawn_download_inner(
                 }
             }
 
+            let is_rj_natively_tagged = platform_name == "radiojavan"
+                && (info.media_type != crate::models::media::MediaType::Video
+                    || dl
+                        .file_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav"
+                            )
+                        }));
             if settings.download.embed_metadata
                 && platform_name != "magnet"
+                && !is_rj_natively_tagged
                 && ffmpeg::is_ffmpeg_available().await
             {
                 let metadata = MetadataEmbed {
@@ -2416,6 +2439,7 @@ mod kind_tests {
     fn audio_platforms() {
         assert_eq!(kind_from_platform("soundcloud"), QueueKind::Audio);
         assert_eq!(kind_from_platform("spotify"), QueueKind::Audio);
+        assert_eq!(kind_from_platform("radiojavan"), QueueKind::Audio);
     }
 
     #[test]

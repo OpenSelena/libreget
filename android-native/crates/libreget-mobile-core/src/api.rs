@@ -305,9 +305,11 @@ async fn probe(
     let mut cookies = b.cookies;
     cookies.extend(crate::login::take_cookie_header(&mut headers, &b.url));
     let dir = crate::login::auth_dir(&s.core.paths);
-    let p = crate::probe::probe_ext(
+    let (http, no_redirect_http) = s.core.http_pair();
+    let p = crate::probe::probe_ext_with_no_redirect(
         &s.core.toolbox(),
-        &s.core.http(),
+        &http,
+        crate::net::NoRedirectClient::from_slot(&no_redirect_http),
         &b.url,
         &headers,
         cookies,

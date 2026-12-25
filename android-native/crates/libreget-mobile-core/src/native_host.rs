@@ -1784,14 +1784,17 @@ impl Host {
                             self.sidecar_dir.clone(),
                             Some(paths.data.clone()),
                         );
-                        let http = crate::net::build_client(&s);
+                        let eff = crate::net::effective(&s);
+                        let http = crate::net::build_with(&eff);
+                        let no_redirect_http = crate::net::build_no_redirect_slot(&eff);
                         let mut headers = headers;
                         let mut cookies = cookies;
                         cookies.extend(crate::login::take_cookie_header(&mut headers, url));
                         Ok(serde_json::to_value(
-                            crate::probe::probe_ext(
+                            crate::probe::probe_ext_with_no_redirect(
                                 &tools,
                                 &http,
+                                crate::net::NoRedirectClient::from_slot(&no_redirect_http),
                                 url,
                                 &headers,
                                 cookies,

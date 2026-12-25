@@ -31,6 +31,7 @@ pub mod net;
 pub mod presets;
 pub mod probe;
 pub mod queue;
+pub mod radiojavan;
 pub mod recordings;
 pub mod sample;
 pub mod share;

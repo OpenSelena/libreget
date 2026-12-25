@@ -42,7 +42,7 @@ export function detectSupportedMediaUrl(rawUrl) {
 }
 
 function detectPlatform(url) {
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
 
   if (matchesHost(host, "hotmart.com")) return "hotmart";
   if (matchesHost(host, "youtube.com") || matchesHost(host, "youtube-nocookie.com") || host === "youtu.be") return "youtube";
@@ -57,6 +57,7 @@ function detectPlatform(url) {
   if (matchesHost(host, "vimeo.com")) return "vimeo";
   if (matchesHost(host, "udemy.com")) return "udemy";
   if (matchesHost(host, "bilibili.com") || host === "b23.tv") return "bilibili";
+  if (matchesHost(host, "radiojavan.com") || matchesHost(host, "rj.app")) return "radiojavan";
   if (host === "docs.google.com") return "gdocs";
 
   return null;
@@ -91,6 +92,8 @@ function detectContentType(platform, url) {
       return parseUdemy(segments);
     case "bilibili":
       return parseBilibili(segments);
+    case "radiojavan":
+      return parseRadioJavan(url, segments);
     case "gdocs":
       return parseGdocs(segments);
     default:
@@ -266,6 +269,108 @@ function parseUdemy(segments) {
 
 function parseBilibili(segments) {
   return segments[0] === "video" && segments[1] ? "video" : "unknown";
+}
+
+function decodeRjSegment(segment, isArtist = false) {
+  if (!segment) return null;
+  const raw = isArtist ? segment.replaceAll("+", " ") : segment;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const trimmed = decoded.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function hasRjSegment(segment, isArtist = false) {
+  return decodeRjSegment(segment, isArtist) !== null;
+}
+
+function parseRadioJavan(url, segments) {
+  if (segments.length === 0) return "unknown";
+
+  const s0 = decodeRjSegment(segments[0])?.toLowerCase();
+  if (!s0) return "unknown";
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const isShort = matchesHost(host, "rj.app");
+
+  if (isShort || ["m", "p", "v", "pm", "pv", "ma", "a", "ps"].includes(s0)) {
+    if (!hasRjSegment(segments[1])) return "unknown";
+    if (s0 === "m" || s0 === "p") return "audio";
+    if (s0 === "v") return "video";
+    if (s0 === "a") return "profile";
+    if (["pm", "pv", "ma", "ps"].includes(s0)) return "playlist";
+    return "unknown";
+  }
+
+  switch (s0) {
+    case "song":
+    case "mp3":
+      return hasRjSegment(segments[1]) ? "audio" : "unknown";
+    case "podcast": {
+      const s1 = decodeRjSegment(segments[1])?.toLowerCase();
+      if (!s1) return "unknown";
+      if (s1 === "show") {
+        return hasRjSegment(segments[2]) ? "playlist" : "unknown";
+      }
+      return "audio";
+    }
+    case "video":
+      return hasRjSegment(segments[1]) ? "video" : "unknown";
+    case "album":
+      return hasRjSegment(segments[1]) ? "playlist" : "unknown";
+    case "artist":
+    case "artists":
+      if (!hasRjSegment(segments[1], true)) return "unknown";
+      if (segments[2] !== undefined && !hasRjSegment(segments[2])) return "unknown";
+      return "profile";
+    case "playlist":
+      return parseRadioJavanPlaylist(segments.slice(1));
+    case "mp3s": {
+      const s1 = decodeRjSegment(segments[1])?.toLowerCase();
+      if (s1 === "mp3") return hasRjSegment(segments[2]) ? "audio" : "unknown";
+      if (s1 === "album") return hasRjSegment(segments[2]) ? "playlist" : "unknown";
+      return "unknown";
+    }
+    case "podcasts": {
+      const s1 = decodeRjSegment(segments[1])?.toLowerCase();
+      if (s1 === "show") return hasRjSegment(segments[2]) ? "playlist" : "unknown";
+      if (s1 === "podcast") {
+        const s2 = decodeRjSegment(segments[2])?.toLowerCase();
+        if (!s2) return "unknown";
+        if (s2 === "show") {
+          return hasRjSegment(segments[3]) ? "playlist" : "unknown";
+        }
+        return "audio";
+      }
+      return "unknown";
+    }
+    case "videos":
+      return decodeRjSegment(segments[1])?.toLowerCase() === "video" && hasRjSegment(segments[2])
+        ? "video"
+        : "unknown";
+    case "playlists":
+      return decodeRjSegment(segments[1])?.toLowerCase() === "playlist"
+        ? parseRadioJavanPlaylist(segments.slice(2))
+        : "unknown";
+    default:
+      return "unknown";
+  }
+}
+
+function parseRadioJavanPlaylist(rest) {
+  const first = decodeRjSegment(rest[0])?.toLowerCase();
+  if (!first) return "unknown";
+  if (["mp3", "mp3s", "video", "videos"].includes(first)) {
+    return hasRjSegment(rest[1]) ? "playlist" : "unknown";
+  }
+  if (first === "podcast" || first === "podcasts") {
+    return "unknown";
+  }
+  return "playlist";
 }
 
 function parseGdocs(segments) {

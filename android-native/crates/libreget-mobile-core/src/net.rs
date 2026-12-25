@@ -549,9 +549,25 @@ pub fn build_client(s: &Settings) -> reqwest::Client {
 }
 
 pub fn build_with(eff: &Effective) -> reqwest::Client {
+    try_build_with_redirect(eff, true).unwrap_or_else(|e| {
+        tracing::error!(
+            "[net] failed to build HTTP client (proxy_active={}): {e}",
+            eff.active()
+        );
+        reqwest::Client::new()
+    })
+}
+
+pub fn try_build_with_redirect(
+    eff: &Effective,
+    follow_redirects: bool,
+) -> Result<reqwest::Client, reqwest::Error> {
     let mut b = reqwest::Client::builder()
         .user_agent(UA)
         .connect_timeout(Duration::from_secs(15));
+    if !follow_redirects {
+        b = b.redirect(reqwest::redirect::Policy::none());
+    }
     if eff.unknown {
         // 读不到系统代理：交给 reqwest 自己读（macos-system-configuration / 环境变量）
     } else if !eff.active() {
@@ -569,7 +585,43 @@ pub fn build_with(eff: &Effective) -> reqwest::Client {
     if let Some(tls) = platform_tls() {
         b = b.use_preconfigured_tls(tls);
     }
-    b.build().unwrap_or_else(|_| reqwest::Client::new())
+    b.build()
+}
+
+/// Builds a no-redirect HTTP client for `eff`, returning `Err(msg)` instead of falling back to
+/// `reqwest::Client::new()` (which follows redirects and ignores proxy configuration).
+pub fn build_no_redirect_slot(eff: &Effective) -> Result<reqwest::Client, String> {
+    try_build_with_redirect(eff, false).map_err(|e| {
+        let msg = e.to_string();
+        tracing::error!(
+            "[net] failed to build no-redirect HTTP client (proxy_active={}): {msg}",
+            eff.active()
+        );
+        msg
+    })
+}
+
+/// Optional no-redirect HTTP client passed into probe/sample flows (used by Radio Javan short-link
+/// resolution so callers fail closed instead of silently following redirects or bypassing proxy).
+#[derive(Debug, Clone, Copy, Default)]
+pub enum NoRedirectClient<'a> {
+    /// Legacy caller/test without a pre-built client; lazily builds one with default settings.
+    #[default]
+    Default,
+    /// Pre-built no-redirect client matching the caller's effective proxy/TLS settings.
+    Client(&'a reqwest::Client),
+    /// The caller's no-redirect client failed to build; short-link resolution must fail closed
+    /// without falling back to default settings.
+    Unavailable(&'a str),
+}
+
+impl<'a> NoRedirectClient<'a> {
+    pub fn from_slot(slot: &'a Result<reqwest::Client, String>) -> Self {
+        match slot {
+            Ok(client) => Self::Client(client),
+            Err(err) => Self::Unavailable(err.as_str()),
+        }
+    }
 }
 
 // ------------------------------------------------------------------ 手机上的证书校验
@@ -1006,5 +1058,69 @@ org.gnome.system.proxy.https port 7890
             (Some("10.0.0.2:3128"), Some("10.0.0.2:3128"))
         );
         assert_eq!(from_env(|_| None), SystemProxy::default());
+    }
+
+    #[tokio::test]
+    async fn no_redirect_slot_does_not_follow_redirects() {
+        use axum::{
+            http::{header, HeaderValue, StatusCode},
+            routing::get,
+            Router,
+        };
+        use tokio::net::TcpListener;
+
+        let app = Router::new()
+            .route(
+                "/hop",
+                get(|| async {
+                    (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, HeaderValue::from_static("/final"))],
+                    )
+                }),
+            )
+            .route("/final", get(|| async { (StatusCode::OK, "landed") }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let eff = Effective::direct();
+        let slot = build_no_redirect_slot(&eff);
+        let no_redir = slot.as_ref().expect("direct no-redirect client builds");
+        let resp = no_redir
+            .get(format!("http://{addr}/hop"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FOUND);
+        assert_eq!(
+            resp.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/final")
+        );
+
+        let follow = build_with(&eff);
+        let resp_follow = follow
+            .get(format!("http://{addr}/hop"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp_follow.status(), StatusCode::OK);
+        assert_eq!(resp_follow.text().await.unwrap(), "landed");
+
+        assert!(matches!(
+            NoRedirectClient::from_slot(&slot),
+            NoRedirectClient::Client(_)
+        ));
+        let err_slot: Result<reqwest::Client, String> = Err("tls init boom".into());
+        assert!(matches!(
+            NoRedirectClient::from_slot(&err_slot),
+            NoRedirectClient::Unavailable("tls init boom")
+        ));
+
+        server.abort();
     }
 }

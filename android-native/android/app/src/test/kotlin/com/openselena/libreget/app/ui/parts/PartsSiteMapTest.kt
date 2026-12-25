@@ -3,12 +3,13 @@ package com.openselena.libreget.app.ui.parts
 import com.openselena.libreget.app.ui.downloads.platOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PartsSiteMapTest {
 
   @Test
-  fun siteRes_mapsAllElevenSupportedLoginSitesToUniqueDrawables() {
+  fun siteRes_mapsAllTwelveSupportedLoginSitesToUniqueDrawables() {
     val siteIds = listOf(
       "youtube",
       "bilibili",
@@ -21,6 +22,7 @@ class PartsSiteMapTest {
       "reddit",
       "niconico",
       "xiaohongshu",
+      "radiojavan",
     )
     val resolved = siteIds.mapNotNull { id ->
       val res = siteRes(id)
@@ -43,5 +45,21 @@ class PartsSiteMapTest {
     assertEquals("reddit", platOf("https://www.reddit.com/r/kotlin/comments/1/"))
     assertEquals("niconico", platOf("https://www.nicovideo.jp/watch/sm9"))
     assertEquals("xiaohongshu", platOf("https://www.rednote.com/explore/123"))
+    assertEquals("radiojavan", platOf("https://play.radiojavan.com/song/ahllam-jorm"))
+    assertEquals("radiojavan", platOf("https://play.radiojavan.com./song/ahllam-jorm"))
+    assertEquals("radiojavan", platOf("https://rj.app/m/abc"))
+    assertEquals("radiojavan", platOf("play.radiojavan.com/artist/sami beigi"))
+    assertEquals("radiojavan", platOf("rj.app/ma/xyz"))
+    assertEquals("radiojavan", platOf("foo:bar@rj.app"))
+    assertNull(platOf("https://notrj.app/m/abc"))
+    assertNull(platOf("https://example.com/rj.app/m/abc"))
+    assertNull(platOf("https://fakeradiojavan.com/song/x"))
+    assertNull(platOf("https://rj.app.evil.com/m/abc"))
+    assertNull(platOf("https://evil.com\u00A0.rj.app/m/abc"))
+    assertNull(platOf("https://..rj.app/m/abc"))
+    assertNull(platOf("https://play.radiojavan.com../song/x"))
+    assertNull(platOf("https://user@rj.app@evil.com/m/abc"))
+    assertNull(platOf("data:text/html,https://radiojavan.com"))
+    assertNull(platOf("javascript:alert('radiojavan.com')"))
   }
 }
