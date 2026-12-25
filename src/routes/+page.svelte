@@ -89,6 +89,8 @@
   let playlistFetchGeneration = 0;
   let lastLoadedPlaylistCookieSlug: string | null = null;
   let cookieFetchGeneration = 0;
+  let urlSessionGen = 0;
+  const submittingSessions = new Set<number>();
   let listChoice = $state<"video" | "list">("video");
   let videoOrList = $derived(videoOrListLink(url.trim()));
   let torrentEntries = $state<{ index: number; path: string; size_bytes: number }[]>([]);
@@ -387,6 +389,7 @@
   }
 
   function handleInput() {
+    urlSessionGen++;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (addedNoticeTimer) {
       clearTimeout(addedNoticeTimer);
@@ -667,6 +670,7 @@
   }
 
   function selectSearchResult(result: SearchResult) {
+    urlSessionGen++;
     url = result.url;
     libreState = { kind: "detecting" };
     detectPlatform(result.url);
@@ -733,13 +737,12 @@
     downloadMode = "audio";
   }
 
-  function persistLastDownloadOptions() {
+  function persistLastDownloadOptions(mode: "auto" | "audio" | "mute" = downloadMode) {
     const saved = getSettings()?.last_download_options;
-    const nextMode = downloadMode;
-    if (saved?.mode === nextMode) return;
+    if (saved?.mode === mode) return;
     updateSettings({
       last_download_options: {
-        mode: nextMode,
+        mode,
         quality: saved?.quality ?? "best",
       },
     }).catch(() => {});
@@ -767,16 +770,6 @@
       showToast("error", $t("librebox.playlist_none_selected") as string);
       return;
     }
-    // Capture URL, selection, and account before any await so edits or account switches mid-preflight cannot mix them.
-    const currentUrl = url.trim();
-    const capturedCookieSlug = selectedCookieSlug;
-    const capturedPlaylistItems = isPlaylist ? [...selectedPlaylistItems] : null;
-    const capturedPlaylistUrls =
-      isPlaylist && info.platform === "radiojavan"
-        ? playlistEntries
-            .filter((e) => selectedPlaylistItems.has(e.index))
-            .map((e) => e.url)
-        : null;
 
     const isTorrent = torrentEntries.length > 0;
     if (isTorrent && selectedTorrentFiles.size === 0) {
@@ -784,100 +777,147 @@
       return;
     }
 
+    const currentUrl = url.trim();
+    if (!currentUrl) return;
+
+    const actionSession = urlSessionGen;
+    if (submittingSessions.has(actionSession)) return;
+
+    // Capture URL, preview, and download options before any await so edits,
+    // external prefills, or account switches mid-preflight cannot mix them.
+    const platform = info.platform;
+    const capturedDownloadMode = downloadMode;
+    const capturedQuality = selectedQuality;
+    const capturedFormatId = selectedFormatId;
+    const capturedReferer = referer.trim() || null;
+    const capturedCookieSlug = selectedCookieSlug;
+    const capturedTimeRange = buildTimeRange();
+    const capturedPlaylistItems = isPlaylist ? [...selectedPlaylistItems] : null;
+    const capturedPlaylistUrls =
+      isPlaylist && platform === "radiojavan"
+        ? playlistEntries
+            .filter((e) => selectedPlaylistItems.has(e.index))
+            .map((e) => e.url)
+        : null;
+    const capturedTorrentFiles = isTorrent ? [...selectedTorrentFiles] : null;
+    const capturedScheduledAt = toEpochMs(scheduleAt);
+    const capturedStopAt = toEpochMs(scheduleStop);
+    const capturedPreview = mediaPreview?.url === currentUrl ? mediaPreview : null;
+
     const settings = getSettings();
     const hasExplicitOutputDir = !!selectedOutputDir;
     let outputDir = selectedOutputDir || settings?.download.default_output_dir || "";
 
-    if (
-      (!hasExplicitOutputDir &&
-        settings?.download.always_ask_path &&
-        !settings?.download.auto_download_on_paste) ||
-      !outputDir
-    ) {
-      const selected = await open({
-        directory: true,
-        title: $t("settings.download.default_output_dir"),
-      });
-      if (!selected) return;
-      outputDir = selected as string;
-    }
-
-    const platform = info.platform;
-
-    // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
-    // preenche o que ele não escolheu explicitamente nesta sessão — uma regra
-    // não pode sobrescrever a escolha feita agora, na frente dele.
-    let ruleQuality = selectedQuality;
+    submittingSessions.add(actionSession);
     try {
-      const hit = await invoke<{ name: string; then: { output_dir?: string | null; quality?: string | null } } | null>(
-        "preview_rule_match",
-        { url: currentUrl, platform },
-      );
-      if (hit) {
-        if (hit.then.output_dir) outputDir = hit.then.output_dir;
-        if (hit.then.quality && !selectedQuality) ruleQuality = hit.then.quality;
-        showToast("info", $t("librebox.rule_applied", { name: hit.name }) as string);
+      if (
+        (!hasExplicitOutputDir &&
+          settings?.download.always_ask_path &&
+          !settings?.download.auto_download_on_paste) ||
+        !outputDir
+      ) {
+        const selected = await open({
+          directory: true,
+          title: $t("settings.download.default_output_dir"),
+        });
+        if (!selected || typeof selected !== "string") return;
+        outputDir = selected;
       }
-    } catch {
-      // Regra é conveniência: se falhar, o download segue com as escolhas manuais.
-    }
 
-    // B39: comparar com o que esta URL era da última vez, antes de sobrescrever.
-    // Depois do download é tarde: o arquivo antigo já foi.
-    const snapshot = {
-      duration_secs: mediaPreview?.duration_seconds ?? null,
-      chapters: [],
-      sha256: null,
-      title: mediaPreview?.title ?? null,
-    };
-    try {
-      const mudou = await invoke<string | null>("check_media_changed", {
-        url: currentUrl,
-        current: snapshot,
-      });
-      if (mudou) {
-        showToast("info", $t("librebox.media_changed", { summary: mudou }) as string);
+      // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
+      // preenche o que ele não escolheu explicitamente nesta sessão — uma regra
+      // não pode sobrescrever a escolha feita agora, na frente dele.
+      let ruleQuality = capturedQuality;
+      try {
+        const hit = await invoke<{ name: string; then: { output_dir?: string | null; quality?: string | null } } | null>(
+          "preview_rule_match",
+          { url: currentUrl, platform },
+        );
+        if (hit) {
+          if (hit.then.output_dir) outputDir = hit.then.output_dir;
+          if (hit.then.quality && !capturedQuality) ruleQuality = hit.then.quality;
+          showToast("info", $t("librebox.rule_applied", { name: hit.name }) as string);
+        }
+      } catch {
+        // Regra é conveniência: se falhar, o download segue com as escolhas manuais.
       }
-    } catch {
-      // Aviso é cortesia: se falhar, o download segue como sempre seguiu.
-    }
-    void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
 
-    libreState = { kind: "preparing", platform };
-    if (url.trim() === currentUrl) url = "";
+      // B39: comparar com o que esta URL era da última vez, antes de sobrescrever.
+      // Depois do download é tarde: o arquivo antigo já foi.
+      const snapshotPreview =
+        capturedPreview ?? (mediaPreview?.url === currentUrl ? mediaPreview : null);
+      if (snapshotPreview) {
+        const snapshot = {
+          duration_secs: snapshotPreview.duration_seconds ?? null,
+          chapters: [],
+          sha256: null,
+          title: snapshotPreview.title ?? null,
+        };
+        try {
+          const mudou = await invoke<string | null>("check_media_changed", {
+            url: currentUrl,
+            current: snapshot,
+          });
+          if (mudou) {
+            showToast("info", $t("librebox.media_changed", { summary: mudou }) as string);
+          }
+        } catch {
+          // Aviso é cortesia: se falhar, o download segue como sempre seguiu.
+        }
+        void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
+      }
 
-    try {
-      await invoke<DownloadStarted>("download_from_url", {
-        url: currentUrl,
-        outputDir,
-        downloadMode: downloadMode === "auto" ? null : downloadMode,
-        quality: ruleQuality,
-        formatId: selectedFormatId,
-        referer: referer.trim() || null,
-        cookieSlug: capturedCookieSlug,
-        timeRange: buildTimeRange(),
-        playlistItems: capturedPlaylistItems,
-        playlistUrls: capturedPlaylistUrls,
-        torrentFiles: isTorrent ? [...selectedTorrentFiles] : null,
-        scheduledAt: toEpochMs(scheduleAt),
-        stopAt: toEpochMs(scheduleStop),
-      });
-      persistLastDownloadOptions();
-      clearMediaPreview();
-      libreState = { kind: "idle" };
-      addedNoticeActive = true;
-      if (addedNoticeTimer) clearTimeout(addedNoticeTimer);
-      addedNoticeTimer = setTimeout(() => {
-        addedNoticeActive = false;
-      }, 3000);
-    } catch (e: any) {
-      const msg = typeof e === "string" ? e : e.message ?? $t("librebox.error");
-      libreState = {
-        kind: "error",
-        message: msg,
-        originalUrl: currentUrl,
-        platform,
-      };
+      const isCurrentSession = () => urlSessionGen === actionSession;
+      const ownsUi =
+        isCurrentSession() && url.trim() === currentUrl && libreState.kind === "detected";
+      if (ownsUi) {
+        libreState = { kind: "preparing", platform };
+        url = "";
+      }
+
+      try {
+        await invoke<DownloadStarted>("download_from_url", {
+          url: currentUrl,
+          outputDir,
+          downloadMode: capturedDownloadMode === "auto" ? null : capturedDownloadMode,
+          quality: ruleQuality,
+          formatId: capturedFormatId,
+          referer: capturedReferer,
+          cookieSlug: capturedCookieSlug,
+          timeRange: capturedTimeRange,
+          playlistItems: capturedPlaylistItems,
+          playlistUrls: capturedPlaylistUrls,
+          torrentFiles: capturedTorrentFiles,
+          scheduledAt: capturedScheduledAt,
+          stopAt: capturedStopAt,
+        });
+        persistLastDownloadOptions(capturedDownloadMode);
+        if (ownsUi && isCurrentSession()) {
+          if (getMediaPreview()?.url === currentUrl) clearMediaPreview();
+          libreState = { kind: "idle" };
+          addedNoticeActive = true;
+          if (addedNoticeTimer) clearTimeout(addedNoticeTimer);
+          addedNoticeTimer = setTimeout(() => {
+            addedNoticeActive = false;
+          }, 3000);
+        } else {
+          showToast("info", $t("librebox.added_to_downloads") as string);
+        }
+      } catch (e: any) {
+        const msg = typeof e === "string" ? e : e?.message ?? $t("librebox.error");
+        if (ownsUi && isCurrentSession()) {
+          libreState = {
+            kind: "error",
+            message: msg,
+            originalUrl: currentUrl,
+            platform,
+          };
+        } else {
+          showToast("error", msg);
+        }
+      }
+    } finally {
+      submittingSessions.delete(actionSession);
     }
   }
 
@@ -936,6 +976,7 @@
       // segue como seguia antes.
     }
 
+    urlSessionGen++;
     libreState = { kind: "idle" };
     url = "";
 
@@ -960,6 +1001,7 @@
 
   function handleRetry() {
     if (libreState.kind !== "error") return;
+    urlSessionGen++;
     url = libreState.originalUrl;
     libreState = { kind: "detecting" };
     detectPlatform(url.trim());
@@ -988,6 +1030,7 @@
       outputDir = selected as string;
     }
 
+    urlSessionGen++;
     libreState = { kind: "preparing", platform: "p2p" };
     url = "";
 
@@ -1043,6 +1086,7 @@
         handleInput();
         return;
       }
+      urlSessionGen++;
       url = urls.join("\n");
       libreState = { kind: "batch", urls };
     } catch (e: any) {
@@ -1089,6 +1133,7 @@
     } else {
       const urls = extractUrls(trimmed);
       if (urls.length === 1) {
+        urlSessionGen++;
         libreState = { kind: "detecting" };
         detectPlatform(urls[0]);
       }
@@ -1096,6 +1141,7 @@
   }
 
   function handleDismiss() {
+    urlSessionGen++;
     clearMediaPreview();
     libreState = { kind: "idle" };
     url = "";
