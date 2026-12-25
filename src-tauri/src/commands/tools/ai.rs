@@ -136,13 +136,14 @@ pub fn tool_mcp_status(app: tauri::AppHandle) -> McpStatus {
     } else {
         format!("http://127.0.0.1:{}/mcp", settings.bridge.port)
     };
+    let mcp_token = crate::local_bridge::load_or_create_mcp_token(&app).unwrap_or_default();
     McpStatus {
         enabled: crate::mcp::enabled(),
         bridge_enabled: settings.bridge.enabled,
         port: settings.bridge.port,
-        snippets: crate::mcp::client_snippets(&url, &settings.bridge.token),
+        snippets: crate::mcp::client_snippets(&url, &mcp_token),
         url,
-        token: settings.bridge.token,
+        token: mcp_token,
         tools: crate::mcp::tools(),
     }
 }
@@ -162,6 +163,7 @@ pub async fn tool_mcp_selftest(app: tauri::AppHandle) -> Result<String, String> 
         return Err("bridge sem porta".into());
     }
     let url = format!("http://127.0.0.1:{}/mcp", settings.bridge.port);
+    let mcp_token = crate::local_bridge::load_or_create_mcp_token(&app)?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
@@ -169,7 +171,7 @@ pub async fn tool_mcp_selftest(app: tauri::AppHandle) -> Result<String, String> 
     let init = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": crate::mcp::PROTOCOL, "capabilities": {}, "clientInfo": { "name": "libreget-selftest", "version": "1" } } });
     let r: serde_json::Value = client
         .post(&url)
-        .bearer_auth(&settings.bridge.token)
+        .bearer_auth(&mcp_token)
         .json(&init)
         .send()
         .await
@@ -186,7 +188,7 @@ pub async fn tool_mcp_selftest(app: tauri::AppHandle) -> Result<String, String> 
     let list = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
     let r: serde_json::Value = client
         .post(&url)
-        .bearer_auth(&settings.bridge.token)
+        .bearer_auth(&mcp_token)
         .json(&list)
         .send()
         .await

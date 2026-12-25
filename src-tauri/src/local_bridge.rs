@@ -421,6 +421,12 @@ pub fn generate_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
 
+fn is_valid_port_suffix(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().map(|p| p > 0).unwrap_or(false)
+}
+
 /// True for `127.0.0.1`, `localhost`, `[::1]`, each with an optional port.
 /// Rejects userinfo, paths, queries and fragments (DNS-rebinding hosts).
 pub(crate) fn is_loopback_host(host: &str) -> bool {
@@ -434,27 +440,27 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
     {
         return false;
     }
-    let hostname = if let Some(ipv6) = host.strip_prefix('[') {
-        match ipv6.split_once(']') {
+    if let Some(ipv6) = host.strip_prefix('[') {
+        return match ipv6.split_once(']') {
             Some((inner, rest)) => {
-                if !(rest.is_empty() || rest.starts_with(':')) {
-                    return false;
-                }
-                // url crate reports IPv6 hosts without brackets; accept both.
-                if inner == "::1" {
-                    return true;
-                }
-                return false;
+                inner == "::1"
+                    && (rest.is_empty() || rest.strip_prefix(':').is_some_and(is_valid_port_suffix))
             }
-            None => return false,
+            None => false,
+        };
+    }
+    let (hostname, port_ok) = match host.split_once(':') {
+        Some((hostname, port)) => {
+            // `127.0.0.1:80:90` and friends: any extra ':' fails the digit check.
+            (hostname, is_valid_port_suffix(port))
         }
-    } else {
-        host.split(':').next().unwrap_or("")
+        None => (host, true),
     };
-    matches!(
-        hostname.to_ascii_lowercase().as_str(),
-        "127.0.0.1" | "localhost" | "::1"
-    )
+    port_ok
+        && matches!(
+            hostname.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 fn is_loopback_origin(origin: &str) -> bool {
@@ -547,28 +553,46 @@ fn mcp_token_path() -> Option<PathBuf> {
     crate::core::paths::app_data_dir().map(|d| d.join("mcp-token.txt"))
 }
 
-fn persist_mcp_token_file(token: &str) -> Result<(), String> {
-    let path = mcp_token_path().ok_or("no data dir")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+fn write_token_to_file(path: &Path, token: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
+        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&path)
+            .open(path)
             .map_err(|e| e.to_string())?;
-        use std::io::Write;
         file.write_all(token.as_bytes())
             .map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(&path, token).map_err(|e| e.to_string())?;
+        std::fs::write(path, token).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn persist_mcp_token_file(token: &str) -> Result<(), String> {
+    let path = mcp_token_path().ok_or("no data dir")?;
+    let parent = path.parent().ok_or("no data dir")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let tmp_path = parent.join(format!(
+        "mcp-token.txt.tmp-{}-{}",
+        std::process::id(),
+        generate_token()
+    ));
+    let written = write_token_to_file(&tmp_path, token);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&tmp_path, &path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(error.to_string());
     }
     Ok(())
 }
@@ -584,7 +608,10 @@ pub fn load_or_create_mcp_token(app: &AppHandle) -> Result<String, String> {
         if let Some(path) = mcp_token_path() {
             if let Ok(on_disk) = std::fs::read_to_string(&path) {
                 let on_disk = on_disk.trim().to_string();
-                if !on_disk.is_empty() && on_disk != existing {
+                if !on_disk.is_empty()
+                    && on_disk != existing
+                    && on_disk != active_token().unwrap_or_default()
+                {
                     update_mcp_token(&on_disk);
                     return Ok(on_disk);
                 }
@@ -1016,9 +1043,10 @@ fn check_mcp_bearer(headers: &HeaderMap, fallback: &str) -> bool {
     if !token_matches(provided, expected_mcp) {
         return false;
     }
-    // The extension token must never double as the MCP token.
+    // The extension token must never double as the MCP token; fail closed
+    // even if the two tokens somehow collide.
     let ext = active_token().unwrap_or_default();
-    if !ext.is_empty() && ext != expected_mcp && token_matches(provided, &ext) {
+    if !ext.is_empty() && token_matches(provided, &ext) {
         return false;
     }
     true
@@ -1324,6 +1352,17 @@ struct SlideResetBody {
     title: Option<String>,
 }
 
+/// Optional JSON body for `/api/reset` and `/api/compile`: empty or
+/// whitespace-only bytes parse as the default (no title). Callers must
+/// check the bearer before calling this, so unauthenticated requests
+/// never reach JSON parsing.
+fn parse_optional_slide_reset_body(body: &[u8]) -> Result<SlideResetBody, Response> {
+    if body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(SlideResetBody::default());
+    }
+    parse_json_body(body)
+}
+
 #[derive(Debug, Deserialize)]
 struct SlideReceiveBody {
     index: usize,
@@ -1376,21 +1415,21 @@ fn slides_error(status: StatusCode, detail: &str) -> Response {
 async fn slides_reset(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    body: Option<Json<SlideResetBody>>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
-    if let Some(t) = body.as_ref().and_then(|b| b.0.title.as_deref()) {
-        if slides_title_too_long(Some(t)) {
-            return slides_error(StatusCode::BAD_REQUEST, "title too long");
-        }
+    let parsed: SlideResetBody = match parse_optional_slide_reset_body(&body) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    if slides_title_too_long(parsed.title.as_deref()) {
+        return slides_error(StatusCode::BAD_REQUEST, "title too long");
     }
     if let Ok(mut guard) = slides_buffer().lock() {
         guard.slides.clear();
-        guard.title = body
-            .and_then(|b| b.0.title)
-            .filter(|t| !t.trim().is_empty());
+        guard.title = parsed.title.filter(|t| !t.trim().is_empty());
     }
     let _ = state.app.emit(
         "gslides-bridge-progress",
@@ -1429,7 +1468,7 @@ async fn slides_receive(
             .find(|(idx, _)| *idx == data.index)
             .map(|(_, s)| s.len())
             .unwrap_or(0);
-        let is_replace = replaced_len > 0 || guard.slides.iter().any(|(idx, _)| *idx == data.index);
+        let is_replace = guard.slides.iter().any(|(idx, _)| *idx == data.index);
         if let Err(status) = check_slide_admission(
             guard.slides.len(),
             existing_bytes,
@@ -1466,22 +1505,21 @@ async fn slides_receive(
 async fn slides_compile(
     State(state): State<BridgeState>,
     headers: HeaderMap,
-    body: Option<Json<SlideResetBody>>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !check_bearer(&headers, &state.token) {
         return unauthorized();
     }
-    if let Some(t) = body.as_ref().and_then(|b| b.0.title.as_deref()) {
-        if slides_title_too_long(Some(t)) {
-            return slides_error(StatusCode::BAD_REQUEST, "title too long");
-        }
+    let parsed: SlideResetBody = match parse_optional_slide_reset_body(&body) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    if slides_title_too_long(parsed.title.as_deref()) {
+        return slides_error(StatusCode::BAD_REQUEST, "title too long");
     }
     let (mut indexed_svgs, title) = match slides_buffer().lock() {
         Ok(mut guard) => {
-            if let Some(t) = body
-                .and_then(|b| b.0.title)
-                .filter(|t| !t.trim().is_empty())
-            {
+            if let Some(t) = parsed.title.filter(|t| !t.trim().is_empty()) {
                 guard.title = Some(t);
             }
             (
@@ -1682,6 +1720,19 @@ mod tests {
         assert!(!is_loopback_host("localhost:47720/path"));
         assert!(!is_loopback_host(""));
         assert!(!is_loopback_host("0177.0.0.1"));
+        // Port suffix must be strict ASCII digits in 1..=65535.
+        assert!(!is_loopback_host("localhost:abc"));
+        assert!(!is_loopback_host("[::1]:evil"));
+        assert!(!is_loopback_host("127.0.0.1:80:90"));
+        assert!(!is_loopback_host("localhost:"));
+        assert!(!is_loopback_host("localhost:0"));
+        assert!(!is_loopback_host("[::1]:0"));
+        assert!(!is_loopback_host("127.0.0.1:0"));
+        assert!(!is_loopback_host("localhost:65536"));
+        assert!(!is_loopback_host("localhost:+80"));
+        assert!(!is_loopback_host("localhost:-1"));
+        assert!(is_loopback_host("localhost:65535"));
+        assert!(is_loopback_host("[::1]:65535"));
     }
 
     #[test]
