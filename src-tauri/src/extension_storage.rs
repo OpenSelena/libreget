@@ -55,7 +55,10 @@ fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    opts.mode(0o600);
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
     let mut file = opts.open(path)?;
     file.write_all(content.as_bytes())
 }
@@ -399,7 +402,15 @@ fn take_extension_metadata_at(path: &Path, url: &str) -> Option<ExtensionMetadat
     let original_len = map.len();
     prune_expired_metadata(&mut map, now);
 
-    let entry = map.remove(url)?;
+    let entry = match map.remove(url) {
+        Some(entry) => entry,
+        None => {
+            if map.len() != original_len {
+                let _ = write_metadata_map(path, &map);
+            }
+            return None;
+        }
+    };
     let result = parse_metadata_entry(&entry);
 
     if map.len() != original_len {

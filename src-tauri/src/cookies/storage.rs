@@ -160,7 +160,10 @@ fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    opts.mode(0o600);
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
     let mut file = opts.open(path)?;
     file.write_all(content.as_bytes())
 }
