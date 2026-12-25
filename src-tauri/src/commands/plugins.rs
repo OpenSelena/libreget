@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use crate::plugin_host::PluginHostImpl;
-use crate::plugin_loader::{PluginLoadError, PluginManager};
+use crate::plugin_loader::{
+    PluginLoadError, PluginManager, REMOTE_PLUGINS_DISABLED_MSG, REMOTE_PLUGINS_ENABLED,
+};
 
 fn emit_plugins_changed(app: &tauri::AppHandle) {
     let _ = app.emit("plugins-changed", ());
@@ -16,6 +18,17 @@ fn build_plugin_host(
     plugins_dir: std::path::PathBuf,
 ) -> Arc<dyn PluginHost> {
     Arc::new(PluginHostImpl::new(app.clone(), plugins_dir))
+}
+
+/// Central rejection for every remote-install path while
+/// `REMOTE_PLUGINS_ENABLED` is off. Callers invoke it before any network
+/// request or disk write, so a disabled build fails closed.
+fn remote_plugins_rejection() -> Result<(), String> {
+    if REMOTE_PLUGINS_ENABLED {
+        Ok(())
+    } else {
+        Err(REMOTE_PLUGINS_DISABLED_MSG.to_string())
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -267,6 +280,9 @@ pub struct MarketplaceEntry {
     pub installed_version: Option<String>,
 }
 
+/// Read-only marketplace listing. Installing from the registry is disabled
+/// (see `remote_plugins_rejection`); the browse page renders this list and
+/// the install command surfaces the disabled message to the user.
 #[tauri::command]
 pub async fn fetch_marketplace_registry(
     state: tauri::State<'_, Arc<tokio::sync::RwLock<PluginManager>>>,
@@ -380,11 +396,174 @@ struct GitHubAsset {
     browser_download_url: String,
 }
 
+const MAX_PLUGIN_ZIP_ENTRIES: usize = 256;
+const MAX_PLUGIN_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PLUGIN_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Strict `owner/repo` slug check for every URL built from a repo string.
+fn validate_github_repo(repo: &str) -> Result<(), String> {
+    let invalid = || format!("Invalid GitHub repository slug: {repo:?} (expected 'owner/repo')");
+    let segments: Vec<&str> = repo.split('/').collect();
+    if segments.len() != 2 {
+        return Err(invalid());
+    }
+    for segment in segments {
+        if segment.is_empty()
+            || segment == "."
+            || segment.contains("..")
+            || !segment
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn validate_browser_download_url(url: &str, repo: &str) -> Result<(), String> {
+    let prefix = format!("https://github.com/{repo}/releases/download/");
+    if url.starts_with(&prefix) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Refusing plugin asset from unexpected download URL: {url:?}"
+        ))
+    }
+}
+
+fn is_zip_symlink(mode: Option<u32>) -> bool {
+    mode.map(|m| m & 0o170000 == 0o120000).unwrap_or(false)
+}
+
+fn is_zip_special_entry(mode: Option<u32>) -> bool {
+    mode.map(|m| {
+        let kind = m & 0o170000;
+        kind != 0 && kind != 0o100000 && kind != 0o040000
+    })
+    .unwrap_or(false)
+}
+
+fn extract_plugin_zip<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    plugin_dir: &std::path::Path,
+) -> Result<(), String> {
+    extract_plugin_zip_with_limits(
+        archive,
+        plugin_dir,
+        MAX_PLUGIN_ZIP_ENTRIES,
+        MAX_PLUGIN_FILE_BYTES,
+        MAX_PLUGIN_TOTAL_BYTES,
+    )
+}
+
+fn extract_plugin_zip_with_limits<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    plugin_dir: &std::path::Path,
+    max_entries: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    if archive.len() > max_entries {
+        return Err(format!(
+            "Plugin zip has too many entries ({} > {})",
+            archive.len(),
+            max_entries
+        ));
+    }
+    std::fs::create_dir_all(plugin_dir).map_err(|e| e.to_string())?;
+    let canonical_dir = plugin_dir.canonicalize().map_err(|e| e.to_string())?;
+    let mut total_bytes: u64 = 0;
+
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let entry_name = file.name().to_string();
+        if is_zip_symlink(file.unix_mode()) || is_zip_special_entry(file.unix_mode()) {
+            return Err(format!(
+                "Plugin zip contains a non-regular entry: {entry_name:?}"
+            ));
+        }
+        let Some(rel) = file.enclosed_name() else {
+            return Err(format!(
+                "Plugin zip entry escapes the plugin directory: {entry_name:?}"
+            ));
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let outpath = plugin_dir.join(&rel);
+        if !outpath.starts_with(plugin_dir) {
+            return Err(format!(
+                "Plugin zip entry escapes the plugin directory: {entry_name:?}"
+            ));
+        }
+        if file.is_dir() {
+            std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
+            let canonical = outpath.canonicalize().map_err(|e| e.to_string())?;
+            if !canonical.starts_with(&canonical_dir) {
+                return Err(format!(
+                    "Plugin zip entry escapes the plugin directory: {entry_name:?}"
+                ));
+            }
+            continue;
+        }
+        if let Some(parent) = outpath.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let canonical_parent = parent.canonicalize().map_err(|e| e.to_string())?;
+            if !canonical_parent.starts_with(&canonical_dir) {
+                return Err(format!(
+                    "Plugin zip entry escapes the plugin directory: {entry_name:?}"
+                ));
+            }
+        }
+        if file.size() > max_file_bytes {
+            return Err(format!(
+                "Plugin zip entry {entry_name:?} exceeds the per-file size limit ({max_file_bytes} bytes)"
+            ));
+        }
+        if file.size() > max_total_bytes.saturating_sub(total_bytes) {
+            return Err(format!(
+                "Plugin zip exceeds the total size limit ({max_total_bytes} bytes)"
+            ));
+        }
+        // Never write through a pre-existing symlink at the destination.
+        if let Ok(metadata) = std::fs::symlink_metadata(&outpath) {
+            if metadata.file_type().is_symlink() {
+                std::fs::remove_file(&outpath).map_err(|e| e.to_string())?;
+            }
+        }
+        let mut outfile = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
+        let limit = max_file_bytes.min(max_total_bytes.saturating_sub(total_bytes));
+        let copied = std::io::copy(&mut file.take(limit.saturating_add(1)), &mut outfile)
+            .map_err(|e| e.to_string());
+        drop(outfile);
+        let copied = match copied {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_file(&outpath);
+                return Err(e);
+            }
+        };
+        if copied > limit {
+            let _ = std::fs::remove_file(&outpath);
+            return Err(format!(
+                "Plugin zip entry {entry_name:?} exceeds the size limit ({limit} bytes)"
+            ));
+        }
+        total_bytes += copied;
+    }
+    Ok(())
+}
+
 pub async fn install_plugin_zip_from_repo(
     state: &Arc<tokio::sync::RwLock<PluginManager>>,
     plugin_id: String,
     repo: String,
 ) -> Result<String, String> {
+    // Fail-closed before any network call or disk write while disabled.
+    remote_plugins_rejection()?;
+    validate_github_repo(&repo)?;
     {
         let manager = state.read().await;
         if let Some(lp) = manager.get(&plugin_id) {
@@ -422,6 +601,7 @@ pub async fn install_plugin_zip_from_repo(
         .iter()
         .find(|a| a.name.contains(suffix) && a.name.ends_with(".zip"))
         .ok_or_else(|| format!("No artifact found for {}", suffix))?;
+    validate_browser_download_url(&asset.browser_download_url, &repo)?;
 
     let zip_bytes = client
         .get(&asset.browser_download_url)
@@ -440,29 +620,7 @@ pub async fn install_plugin_zip_from_repo(
 
     let cursor = std::io::Cursor::new(zip_bytes);
     let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("Invalid ZIP: {}", e))?;
-
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let mangled = file.mangled_name();
-        let outpath = plugin_dir.join(&mangled);
-        if !outpath.starts_with(&plugin_dir) {
-            return Err("Malicious zip path traversal detected".to_string());
-        }
-        if file.is_dir() {
-            std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(parent) = outpath.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            if outpath.exists() {
-                let old = outpath.with_extension("old");
-                let _ = std::fs::remove_file(&old);
-                let _ = std::fs::rename(&outpath, &old);
-            }
-            let mut outfile = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
-            std::io::copy(&mut file, &mut outfile).map_err(|e| e.to_string())?;
-        }
-    }
+    extract_plugin_zip(&mut archive, &plugin_dir)?;
 
     let version = release.tag_name.trim_start_matches('v').to_string();
 
@@ -489,6 +647,7 @@ pub async fn install_plugin_from_registry(
     plugin_id: String,
     repo: String,
 ) -> Result<String, String> {
+    remote_plugins_rejection()?;
     let version =
         install_plugin_zip_from_repo(&state.inner().clone(), plugin_id.clone(), repo).await?;
     {
@@ -537,6 +696,10 @@ async fn fetch_registry_entries() -> Result<Vec<RegistryEntry>, String> {
 }
 
 pub async fn ensure_default_plugins(state: Arc<tokio::sync::RwLock<PluginManager>>) {
+    if let Err(e) = remote_plugins_rejection() {
+        tracing::info!("ensure_default_plugins: {}", e);
+        return;
+    }
     let entries = match fetch_registry_entries().await {
         Ok(e) => e,
         Err(e) => {
@@ -567,6 +730,10 @@ pub async fn ensure_default_plugins(state: Arc<tokio::sync::RwLock<PluginManager
 }
 
 pub async fn auto_update_plugins(state: Arc<tokio::sync::RwLock<PluginManager>>) {
+    if let Err(e) = remote_plugins_rejection() {
+        tracing::info!("auto_update_plugins: {}", e);
+        return;
+    }
     let installed = {
         let manager = state.read().await;
         manager.installed_plugins().to_vec()
@@ -644,6 +811,9 @@ pub async fn check_plugin_updates(
             Some(r) => r.clone(),
             None => continue,
         };
+        if validate_github_repo(&repo).is_err() {
+            continue;
+        }
 
         let api_url = format!("https://api.github.com/repos/{}/releases/latest", repo);
         let release: GitHubRelease = match client.get(&api_url).send().await {
@@ -676,5 +846,238 @@ pub async fn update_plugin(
     plugin_id: String,
     repo: String,
 ) -> Result<String, String> {
+    remote_plugins_rejection()?;
     install_plugin_from_registry(app, state, plugin_id, repo).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "libreget-plugins-cmd-test-{}-{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, data) in entries {
+                writer.start_file(*name, options).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    fn archive(bytes: Vec<u8>) -> zip::ZipArchive<std::io::Cursor<Vec<u8>>> {
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap()
+    }
+
+    #[test]
+    fn validate_github_repo_accepts_owner_slash_repo() {
+        for repo in [
+            "OpenSelena/libreget-plugins",
+            "owner/my-plugin_2",
+            "a.b-c_d/repo.js",
+            "123/456",
+        ] {
+            assert!(
+                validate_github_repo(repo).is_ok(),
+                "rejected valid repo {repo:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_github_repo_rejects_bad_slugs() {
+        for repo in [
+            "",
+            "owner",
+            "owner/repo/extra",
+            "/repo",
+            "owner/",
+            "owner//repo",
+            "..",
+            "../repo",
+            "owner/..",
+            "owner/re..po",
+            "./repo",
+            "owner/repo?query",
+            "owner/repo#fragment",
+            "owner /repo",
+            "owner/repo name",
+            "ow ner/repo",
+            "owner\\repo",
+            "owner/repo\\name",
+            "owner/repo\n",
+        ] {
+            assert!(
+                validate_github_repo(repo).is_err(),
+                "accepted bad repo {repo:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_download_url_must_be_github_release_for_repo() {
+        assert!(validate_browser_download_url(
+            "https://github.com/owner/repo/releases/download/v1/x.zip",
+            "owner/repo"
+        )
+        .is_ok());
+        for url in [
+            "https://evil.example/owner/repo/releases/download/v1/x.zip",
+            "http://github.com/owner/repo/releases/download/v1/x.zip",
+            "https://github.com/other/repo/releases/download/v1/x.zip",
+            "https://github.com/owner/repo/releases/latest",
+        ] {
+            assert!(
+                validate_browser_download_url(url, "owner/repo").is_err(),
+                "accepted bad url {url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_plugins_are_disabled_by_default() {
+        assert!(!REMOTE_PLUGINS_ENABLED);
+        assert_eq!(
+            remote_plugins_rejection().unwrap_err(),
+            REMOTE_PLUGINS_DISABLED_MSG
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_install_is_rejected_without_disk_write() {
+        let dir = temp_dir("remote-install");
+        let state = Arc::new(tokio::sync::RwLock::new(PluginManager::new(dir.clone())));
+        let result =
+            install_plugin_zip_from_repo(&state, "evil-plugin".into(), "owner/repo".into()).await;
+        assert_eq!(result.unwrap_err(), REMOTE_PLUGINS_DISABLED_MSG);
+        assert!(
+            !dir.exists(),
+            "disabled install must not create the plugin dir"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_default_plugins_is_noop_when_disabled() {
+        let dir = temp_dir("ensure-default");
+        let state = Arc::new(tokio::sync::RwLock::new(PluginManager::new(dir.clone())));
+        ensure_default_plugins(state).await;
+        assert!(
+            !dir.exists(),
+            "disabled ensure_default_plugins must not fetch or write"
+        );
+    }
+
+    #[test]
+    fn zip_valid_file_extracts() {
+        let root = temp_dir("zip-valid");
+        let out = root.join("plugin");
+        let mut archive = archive(make_zip(&[
+            ("plugin.json", br#"{"id":"x"}"#),
+            ("frontend/index.html", b"<p>hi</p>"),
+        ]));
+        extract_plugin_zip(&mut archive, &out).unwrap();
+        assert_eq!(
+            std::fs::read(out.join("plugin.json")).unwrap(),
+            br#"{"id":"x"}"#
+        );
+        assert_eq!(
+            std::fs::read(out.join("frontend/index.html")).unwrap(),
+            b"<p>hi</p>"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_traversal_is_rejected() {
+        let root = temp_dir("zip-traversal");
+        let out = root.join("plugin");
+        let mut archive = archive(make_zip(&[("../evil.txt", b"x")]));
+        let result = extract_plugin_zip(&mut archive, &out);
+        assert!(
+            result.is_err(),
+            "expected traversal rejection, got {result:?}"
+        );
+        assert!(!root.join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_symlink_entry_is_rejected() {
+        let root = temp_dir("zip-symlink");
+        let out = root.join("plugin");
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            writer
+                .add_symlink(
+                    "link",
+                    "../../etc/passwd",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let mut archive = archive(cursor.into_inner());
+        let result = extract_plugin_zip(&mut archive, &out);
+        assert!(
+            result.is_err(),
+            "expected symlink rejection, got {result:?}"
+        );
+        assert!(!out.join("link").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_entry_count_cap_is_enforced() {
+        let root = temp_dir("zip-count");
+        let out = root.join("plugin");
+        let mut archive = archive(make_zip(&[
+            ("a.txt", b"a"),
+            ("b.txt", b"b"),
+            ("c.txt", b"c"),
+        ]));
+        let result = extract_plugin_zip_with_limits(&mut archive, &out, 2, 1024, 1024);
+        assert!(
+            result.is_err(),
+            "expected entry-count rejection, got {result:?}"
+        );
+        assert!(!out.join("a.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_size_caps_are_enforced() {
+        let root = temp_dir("zip-size");
+        let out = root.join("plugin");
+        let big = vec![b'x'; 64];
+
+        let mut archive = archive(make_zip(&[("big.bin", &big)]));
+        let result = extract_plugin_zip_with_limits(&mut archive, &out, 256, 8, 1024);
+        assert!(
+            result.is_err(),
+            "expected per-file rejection, got {result:?}"
+        );
+        assert!(!out.join("big.bin").exists());
+
+        let mut archive = archive(make_zip(&[("a.bin", &big[..8]), ("b.bin", &big[..8])]));
+        let result = extract_plugin_zip_with_limits(&mut archive, &out, 256, 16, 10);
+        assert!(result.is_err(), "expected total rejection, got {result:?}");
+        assert!(!out.join("b.bin").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
