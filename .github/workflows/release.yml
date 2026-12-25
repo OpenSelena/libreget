@@ -48,6 +48,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Require SignPath token (Windows release)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          if [ -z "${SIGNPATH_API_TOKEN:-}" ]; then
+            echo "::error::SIGNPATH_API_TOKEN secret is missing or empty; refusing to publish unsigned Windows binaries on a tag push."
+            exit 1
+          fi
+
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-22.04' || matrix.platform == 'ubuntu-24.04-arm'
         run: |
@@ -101,7 +110,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          LDAI_UPDATE_INFORMATION: ${{ contains(matrix.platform, 'ubuntu') && 'gh-releases-zsync|OpenSelena|libreget|latest|*AppImage.zsync' || '' }}
+          LDAI_UPDATE_INFORMATION: ${{ matrix.platform == 'ubuntu-24.04-arm' && 'gh-releases-zsync|OpenSelena|libreget|latest|*aarch64.AppImage.zsync' || matrix.platform == 'ubuntu-22.04' && 'gh-releases-zsync|OpenSelena|libreget|latest|*amd64.AppImage.zsync' || '' }}
           # linuxdeploy bundles an old `strip` that fails on modern .relr.dyn
           # relocations; disable stripping so AppImage bundling succeeds.
           NO_STRIP: ${{ contains(matrix.platform, 'ubuntu') && '1' || '' }}
@@ -188,7 +197,6 @@ jobs:
 
       - name: Sign Windows NSIS installer via SignPath
         if: matrix.platform == 'windows-latest' && env.SIGNPATH_API_TOKEN != '' && steps.upload-unsigned-setup.outputs.artifact-id != ''
-        continue-on-error: true
         uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -199,6 +207,20 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: 'src-tauri/target/release/bundle/nsis-signed'
+
+      - name: Verify Windows installer Authenticode signature
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $SIGNED_SETUP = Get-ChildItem "src-tauri/target/release/bundle/nsis-signed" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $SIGNED_SETUP) { throw "No signed Windows installer found in nsis-signed directory; refusing to publish unsigned installer." }
+          $SIG = Get-AuthenticodeSignature $SIGNED_SETUP.FullName
+          Write-Host "Installer Authenticode status: $($SIG.Status) ($($SIGNED_SETUP.FullName))"
+          if ($SIG.Status -eq 'Valid') {
+            Write-Host "Windows installer Authenticode signature is Valid."
+          } else {
+            throw "Windows installer Authenticode signature is not Valid (Status: $($SIG.Status))"
+          }
 
       - name: Publish signed Windows installer to release
         if: matrix.platform == 'windows-latest' && env.SIGNPATH_API_TOKEN != ''
@@ -222,7 +244,7 @@ jobs:
             gh release upload $TAG $SIGNED_SETUP.FullName --repo ${{ github.repository }} --clobber
             Write-Host "Successfully published signed installer to release $TAG"
           } else {
-            Write-Host "No signed installer found in nsis-signed directory; keeping draft installer."
+            throw "No signed installer found in nsis-signed directory; refusing to publish unsigned installer."
           }
         shell: pwsh
 
@@ -237,7 +259,6 @@ jobs:
 
       - name: Sign Windows portable binary via SignPath
         if: matrix.platform == 'windows-latest' && env.SIGNPATH_API_TOKEN != '' && steps.upload-unsigned-portable.outputs.artifact-id != ''
-        continue-on-error: true
         uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -249,6 +270,20 @@ jobs:
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: 'src-tauri/target/release/portable-signed'
 
+      - name: Verify Windows portable Authenticode signature
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $SIGNED_PORTABLE = Get-ChildItem "src-tauri/target/release/portable-signed" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $SIGNED_PORTABLE) { throw "No signed Windows portable binary found in portable-signed directory; refusing to upload unsigned portable binary." }
+          $SIG = Get-AuthenticodeSignature $SIGNED_PORTABLE.FullName
+          Write-Host "Portable Authenticode status: $($SIG.Status) ($($SIGNED_PORTABLE.FullName))"
+          if ($SIG.Status -eq 'Valid') {
+            Write-Host "Windows portable Authenticode signature is Valid."
+          } else {
+            throw "Windows portable Authenticode signature is not Valid (Status: $($SIG.Status))"
+          }
+
       - name: Upload Windows portable binary
         if: matrix.platform == 'windows-latest'
         env:
@@ -257,13 +292,13 @@ jobs:
           $TAG = "${{ github.ref_name }}"
           $VERSION = $TAG -replace '^v', ''
           $SIGNED_PORTABLE = Get-ChildItem "src-tauri/target/release/portable-signed" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          $SRC = if ($SIGNED_PORTABLE) { $SIGNED_PORTABLE.FullName } else { "src-tauri/target/release/libreget.exe" }
+          if (-not $SIGNED_PORTABLE) { throw "No signed Windows portable binary found in portable-signed directory; refusing to upload unsigned portable binary." }
+          $SRC = $SIGNED_PORTABLE.FullName
           $DEST = "libreget_${VERSION}_x64-portable.exe"
-          if (Test-Path $SRC) {
-            Write-Host "Uploading portable binary from $SRC to $DEST..."
-            Copy-Item $SRC $DEST
-            gh release upload $TAG $DEST --repo ${{ github.repository }} --clobber
-          }
+          if (-not (Test-Path $SRC)) { throw "Signed portable binary not found: $SRC" }
+          Write-Host "Uploading signed portable binary from $SRC to $DEST..."
+          Copy-Item $SRC $DEST
+          gh release upload $TAG $DEST --repo ${{ github.repository }} --clobber
         shell: pwsh
 
       - name: Package and upload CLI (Unix)
@@ -374,6 +409,11 @@ jobs:
             sleep 30
           done
 
+          if [ "${MISSING:-1}" -ne 0 ]; then
+            echo "Missing expected .sig asset(s) after 10 attempts; refusing to upload a partial latest.json." >&2
+            exit 1
+          fi
+
           TMPDIR=$(mktemp -d)
 
           for SUFFIX in "${!PLATFORM_MAP[@]}"; do
@@ -403,8 +443,17 @@ jobs:
                 --arg sig "$SIG_CONTENT" \
                 --arg url "$URL" \
                 '.platforms[$p] = {signature: $sig, url: $url}')
+            else
+              echo "Missing expected .sig asset for platform $PLATFORM ($SUFFIX); refusing to upload a partial latest.json." >&2
+              exit 1
             fi
           done
+
+          PLATFORM_COUNT=$(echo "$JSON" | jq '.platforms | length')
+          if [ "$PLATFORM_COUNT" -ne "${#PLATFORM_MAP[@]}" ]; then
+            echo "latest.json has $PLATFORM_COUNT platform(s), expected ${#PLATFORM_MAP[@]}; refusing to upload a partial manifest." >&2
+            exit 1
+          fi
 
           echo "$JSON" > latest.json
           echo "Generated latest.json:"
