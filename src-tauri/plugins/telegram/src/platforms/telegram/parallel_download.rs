@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use grammers_client::grammers_tl_types as tl;
 use grammers_client::Client;
@@ -31,7 +32,7 @@ pub fn media_to_location(media: &tl::enums::MessageMedia) -> Option<MediaLocatio
             );
             Some(MediaLocation {
                 location,
-                size: doc.size as u64,
+                size: u64::try_from(doc.size).unwrap_or(0),
                 dc_id: doc.dc_id,
                 mime_type: doc.mime_type.clone(),
             })
@@ -60,7 +61,7 @@ pub fn media_to_location(media: &tl::enums::MessageMedia) -> Option<MediaLocatio
             );
             Some(MediaLocation {
                 location,
-                size: largest.size as u64,
+                size: u64::try_from(largest.size).unwrap_or(0),
                 dc_id: photo.dc_id,
                 mime_type: "image/jpeg".to_string(),
             })
@@ -231,6 +232,7 @@ pub async fn download_file(
     let mut file = tokio::fs::File::create(output_path).await?;
     let mut downloaded: u64 = 0;
     let mut offset: i64 = 0;
+    let mut flood_retries: u32 = 0;
 
     loop {
         if cancel_token.is_cancelled() {
@@ -253,8 +255,20 @@ pub async fn download_file(
                     break;
                 }
 
-                file.write_all(&f.bytes).await?;
-                downloaded += f.bytes.len() as u64;
+                // Never write past the declared size (guards against a
+                // server returning more bytes than the document claims).
+                let chunk: &[u8] = if media.size > 0 {
+                    let remaining = media.size.saturating_sub(downloaded);
+                    if remaining == 0 {
+                        break;
+                    }
+                    let n = (f.bytes.len() as u64).min(remaining) as usize;
+                    &f.bytes[..n]
+                } else {
+                    &f.bytes
+                };
+                file.write_all(chunk).await?;
+                downloaded += chunk.len() as u64;
                 offset += MAX_CHUNK_SIZE as i64;
 
                 if media.size > 0 {
@@ -305,6 +319,27 @@ pub async fn download_file(
                 continue;
             }
             Err(e) => {
+                let err_str = e.to_string();
+                if let Some(secs) = super::api::parse_flood_wait_secs(&err_str) {
+                    if flood_retries < 3 {
+                        flood_retries += 1;
+                        tracing::warn!(
+                            "[tg-dl] FLOOD_WAIT {}s on upload.getFile, waiting {}s (retry {}/3)",
+                            secs,
+                            secs.saturating_add(1),
+                            flood_retries
+                        );
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs(secs.saturating_add(1))) => {},
+                            _ = cancel_token.cancelled() => {
+                                drop(file);
+                                let _ = tokio::fs::remove_file(output_path).await;
+                                return Err(anyhow::anyhow!("Download cancelled"));
+                            }
+                        }
+                        continue;
+                    }
+                }
                 drop(file);
                 let _ = tokio::fs::remove_file(output_path).await;
                 return Err(anyhow::anyhow!("upload.getFile failed: {}", e));
@@ -323,10 +358,23 @@ pub async fn fetch_media_chunk(
     aligned_offset: i64,
     limit: i32,
 ) -> anyhow::Result<Vec<u8>> {
+    if aligned_offset < 0 {
+        return Err(anyhow::anyhow!(
+            "fetch_media_chunk: negative offset {}",
+            aligned_offset
+        ));
+    }
+    if limit <= 0 {
+        return Err(anyhow::anyhow!(
+            "fetch_media_chunk: non-positive limit {}",
+            limit
+        ));
+    }
+    let limit = limit.min(MAX_CHUNK_SIZE);
     let mut dc = media.dc_id;
     ensure_auth_on_dc(client, dc).await?;
 
-    for _ in 0..3 {
+    for _ in 0..5 {
         let request = tl::functions::upload::GetFile {
             precise: true,
             cdn_supported: false,
@@ -355,6 +403,11 @@ pub async fn fetch_media_chunk(
                 let new_dc = err.value.map(|v| v as i32).unwrap_or(dc);
                 dc = new_dc;
                 ensure_auth_on_dc(client, dc).await?;
+            }
+            Err(ref e) if super::api::parse_flood_wait_secs(&e.to_string()).is_some() => {
+                let secs = super::api::parse_flood_wait_secs(&e.to_string()).unwrap_or(0);
+                tracing::warn!("[tg-dl] FLOOD_WAIT {}s on upload.getFile chunk", secs);
+                tokio::time::sleep(Duration::from_secs(secs.saturating_add(1))).await;
             }
             Err(e) => return Err(anyhow::anyhow!("upload.getFile failed: {}", e)),
         }

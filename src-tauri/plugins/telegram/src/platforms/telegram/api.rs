@@ -159,17 +159,57 @@ fn ensure_extension(name: &str, mime_type: &str) -> String {
     }
 }
 
-fn parse_flood_wait(err: &str) -> Option<u64> {
-    for pattern in &["FLOOD_WAIT_", "FLOOD_PREMIUM_WAIT_"] {
-        if let Some(pos) = err.find(pattern) {
-            let after = &err[pos + pattern.len()..];
+/// Parse a FLOOD_WAIT duration (seconds) out of an error message.
+///
+/// Handles every shape grammers/Telegram produce, case-insensitively:
+/// `FLOOD_WAIT_42`, `FLOOD_PREMIUM_WAIT_42`, and the `RpcError` display
+/// form `rpc error 420: FLOOD_WAIT (value: 42)`.
+pub(crate) fn parse_flood_wait_secs(msg: &str) -> Option<u64> {
+    let lower = msg.to_ascii_lowercase();
+    for pattern in ["flood_premium_wait_", "flood_wait_"] {
+        if let Some(pos) = lower.find(pattern) {
+            let after = &lower[pos + pattern.len()..];
             let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(secs) = digits.parse::<u64>() {
-                return Some(secs);
+            if !digits.is_empty() {
+                if let Ok(secs) = digits.parse::<u64>() {
+                    return Some(secs);
+                }
+            }
+        }
+    }
+    for marker in ["flood_premium_wait", "flood_wait"] {
+        if let Some(pos) = lower.find(marker) {
+            let after = &lower[pos + marker.len()..];
+            if let Some(vpos) = after.find("value:") {
+                let rest = after[vpos + "value:".len()..].trim_start();
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() {
+                    if let Ok(secs) = digits.parse::<u64>() {
+                        return Some(secs);
+                    }
+                }
+            } else if let Some(open) = after.find('(') {
+                let rest = after[open + 1..].trim_start();
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() {
+                    if let Ok(secs) = digits.parse::<u64>() {
+                        return Some(secs);
+                    }
+                }
             }
         }
     }
     None
+}
+
+fn rpc_flood_wait_secs(err: &grammers_mtsender::InvocationError) -> Option<u64> {
+    match err {
+        grammers_mtsender::InvocationError::Rpc(rpc) if rpc.code == 420 => rpc
+            .value
+            .map(u64::from)
+            .or_else(|| parse_flood_wait_secs(&rpc.name)),
+        _ => parse_flood_wait_secs(&err.to_string()),
+    }
 }
 
 async fn invoke_with_flood_wait<R>(
@@ -179,13 +219,21 @@ async fn invoke_with_flood_wait<R>(
 where
     R: grammers_tl_types::RemoteCall + Serializable,
 {
+    // Set when the server answers 303 *_MIGRATE: the retry goes straight
+    // to the new DC via the public `invoke_in_dc`. grammers-client 0.8 has
+    // no public "change home DC" API (its own 303 handling is internal to
+    // auth/files), so we deliberately do not mutate the session home DC.
+    let mut migrated_dc: Option<i32> = None;
     for attempt in 0..3u32 {
-        match client.invoke(request).await {
+        let result = match migrated_dc {
+            Some(dc) => client.invoke_in_dc(dc, request).await,
+            None => client.invoke(request).await,
+        };
+        match result {
             Ok(result) => return Ok(result),
             Err(e) => {
-                let err_str = e.to_string();
-                if let Some(secs) = parse_flood_wait(&err_str) {
-                    let wait = secs + 1;
+                if let Some(secs) = rpc_flood_wait_secs(&e) {
+                    let wait = secs.saturating_add(1);
                     tracing::warn!(
                         "[tg-api] FLOOD_WAIT_{} on attempt {}, waiting {}s",
                         secs,
@@ -194,6 +242,23 @@ where
                     );
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                     continue;
+                }
+                if let grammers_mtsender::InvocationError::Rpc(ref rpc) = e {
+                    if rpc.code == 303 {
+                        if let Some(new_dc) = rpc.value.map(|v| v as i32) {
+                            if migrated_dc != Some(new_dc) {
+                                tracing::warn!(
+                                    "[tg-api] {} to DC {} on attempt {}, retrying in DC {}",
+                                    rpc.name,
+                                    new_dc,
+                                    attempt + 1,
+                                    new_dc
+                                );
+                                migrated_dc = Some(new_dc);
+                                continue;
+                            }
+                        }
+                    }
                 }
                 return Err(e);
             }
@@ -891,7 +956,7 @@ pub async fn download_media_with_retry(
             Err(e) => {
                 let err_str = e.to_string();
 
-                if parse_flood_wait(&err_str).is_some() {
+                if parse_flood_wait_secs(&err_str).is_some() {
                     // Flood wait is handled inside invoke_with_flood_wait,
                     // but if it bubbles up, retry
                     tracing::warn!(
@@ -2721,6 +2786,215 @@ pub async fn resolve_destination_peer(
     ))
 }
 
+/// Generate a fresh stream-server token: 24 CSPRNG bytes, hex-encoded
+/// to 48 lowercase hex chars.
+fn generate_stream_token() -> String {
+    use rand::RngExt;
+    let mut buf = [0u8; 24];
+    rand::rng().fill(&mut buf);
+    let mut token = String::with_capacity(48);
+    for byte in buf {
+        token.push_str(&format!("{:02x}", byte));
+    }
+    token
+}
+
+/// Constant-time string equality: always scans the longer input and folds
+/// the length difference in, with no early return.
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let max = a.len().max(b.len());
+    let mut diff: u8 = 0;
+    for i in 0..max {
+        let ab = if i < a.len() { a[i] } else { 0 };
+        let bb = if i < b.len() { b[i] } else { 0 };
+        diff |= ab ^ bb;
+    }
+    let len_diff = a.len() ^ b.len();
+    diff |= len_diff as u8;
+    diff |= (len_diff >> 8) as u8;
+    diff |= (len_diff >> 16) as u8;
+    diff |= (len_diff >> 24) as u8;
+    diff |= (len_diff >> 32) as u8;
+    diff |= (len_diff >> 40) as u8;
+    diff |= (len_diff >> 48) as u8;
+    diff |= (len_diff >> 56) as u8;
+    diff == 0
+}
+
+fn is_valid_port(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok()
+}
+
+/// Strict loopback `Host` check: `127.0.0.1`, `localhost` or `[::1]`, each
+/// with an optional valid numeric port. Anything else is rejected.
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim();
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    if let Some(rest) = host.strip_prefix('[') {
+        let Some(close) = rest.find(']') else {
+            return false;
+        };
+        if !rest[..close].eq_ignore_ascii_case("::1") {
+            return false;
+        }
+        let after = &rest[close + 1..];
+        if after.is_empty() {
+            return true;
+        }
+        return after
+            .strip_prefix(':')
+            .is_some_and(|port| is_valid_port(port));
+    }
+    if host.matches(':').count() > 1 {
+        return false;
+    }
+    let (name, port) = match host.split_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (host, None),
+    };
+    if !name.eq_ignore_ascii_case("127.0.0.1") && !name.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    match port {
+        Some(p) => is_valid_port(p),
+        None => true,
+    }
+}
+
+/// Validate a media MIME type against an allowlist, falling back to
+/// `application/octet-stream` for anything unsafe (CR/LF injection,
+/// `text/html`, `image/svg+xml`, scripts, unknown types).
+fn safe_content_type(mime: &str) -> String {
+    let mime = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if mime.is_empty() || mime.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return "application/octet-stream".to_string();
+    }
+    let Some((kind, subtype)) = mime.split_once('/') else {
+        return "application/octet-stream".to_string();
+    };
+    if kind.is_empty()
+        || subtype.is_empty()
+        || !subtype
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_'))
+    {
+        return "application/octet-stream".to_string();
+    }
+    match kind {
+        "audio" | "video" | "font" => mime,
+        "image" if subtype != "svg+xml" => mime,
+        "application"
+            if matches!(
+                subtype,
+                "octet-stream"
+                    | "pdf"
+                    | "zip"
+                    | "gzip"
+                    | "x-gzip"
+                    | "x-tar"
+                    | "x-7z-compressed"
+                    | "x-rar-compressed"
+                    | "vnd.rar"
+                    | "json"
+                    | "x-pdf"
+            ) =>
+        {
+            mime
+        }
+        "text" if subtype == "plain" => mime,
+        _ => "application/octet-stream".to_string(),
+    }
+}
+
+/// Parse a single-range `Range` header against `total`.
+/// Returns `None` for multi-range, inverted, non-numeric, out-of-bounds,
+/// or empty-file requests (all answered with `416` by the caller).
+fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let header = header.trim();
+    if header.len() < 6 || !header.is_ascii() || !header[..6].eq_ignore_ascii_case("bytes=") {
+        return None;
+    }
+    let spec = header[6..].trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_s, end_s) = spec.split_once('-')?;
+    let (start_s, end_s) = (start_s.trim(), end_s.trim());
+    if start_s.is_empty() {
+        if end_s.is_empty() {
+            return None;
+        }
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((total - suffix.min(total), total - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    if end_s.is_empty() {
+        return Some((start, total - 1));
+    }
+    let end: u64 = end_s.parse().ok()?;
+    if start > end {
+        return None;
+    }
+    Some((start, end.min(total - 1)))
+}
+
+fn is_tauri_localhost(authority: &str) -> bool {
+    let name = match authority.split_once(':') {
+        Some((n, p)) => {
+            if !is_valid_port(p) {
+                return false;
+            }
+            n
+        }
+        None => authority,
+    };
+    name.eq_ignore_ascii_case("tauri.localhost")
+}
+
+/// Echo back an `Origin` only when it is a Tauri webview or loopback
+/// origin. The frontend loads media through `<video crossorigin>` /
+/// `<audio>` / `<img>` (`TelegramMediaPlayer.svelte`, `PlayerShell.svelte`),
+/// so no wildcard is needed and arbitrary origins get no CORS grant.
+fn allowed_stream_origin(origin: &str) -> Option<String> {
+    let origin = origin.trim();
+    let (scheme, rest) = origin.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("http")
+        || scheme.eq_ignore_ascii_case("https")
+        || scheme.eq_ignore_ascii_case("tauri"))
+    {
+        return None;
+    }
+    if rest.contains('@') {
+        return None;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if is_loopback_host(authority) || is_tauri_localhost(authority) {
+        Some(origin.trim_end_matches('/').to_string())
+    } else {
+        None
+    }
+}
+
+const STREAM_SECURITY_HEADERS: &str =
+    "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n";
+
 pub async fn ensure_stream_server(
     session: TelegramSessionHandle,
     slot: std::sync::Arc<tokio::sync::Mutex<Option<crate::state::TelegramStreamInfo>>>,
@@ -2732,7 +3006,7 @@ pub async fn ensure_stream_server(
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
-    let token = format!("{:016x}", next_random_id(port as u64) as u64);
+    let token = generate_stream_token();
     let info = crate::state::TelegramStreamInfo {
         port,
         token: token.clone(),
@@ -2741,11 +3015,17 @@ pub async fn ensure_stream_server(
     *guard = Some(info.clone());
     drop(guard);
 
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(32));
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
+            let permit = match semaphore.clone().try_acquire_owned() {
+                Ok(permit) => permit,
+                Err(_) => continue,
+            };
             let session_clone = session.clone();
             let token_clone = token.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let _ = handle_stream_connection(stream, session_clone, &token_clone).await;
             });
         }
@@ -2761,20 +3041,106 @@ async fn handle_stream_connection(
 ) -> anyhow::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut req_buf = vec![0u8; 8192];
-    let n = socket.read(&mut req_buf).await?;
-    if n == 0 {
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+    let mut req_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let read_headers = async {
+        loop {
+            if req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                return Ok::<(), std::io::Error>(());
+            }
+            if req_buf.len() > MAX_HEADER_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "request headers too large",
+                ));
+            }
+            match socket.read(&mut chunk).await {
+                Ok(0) => return Ok(()),
+                Ok(n) => req_buf.extend_from_slice(&chunk[..n]),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(10), read_headers).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => {
+            let resp = format!(
+                "HTTP/1.1 431 Request Header Fields Too Large\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+                STREAM_SECURITY_HEADERS
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            return Ok(());
+        }
+        Err(_) => {
+            let resp = format!(
+                "HTTP/1.1 408 Request Timeout\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+                STREAM_SECURITY_HEADERS
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            return Ok(());
+        }
+    }
+    if req_buf.is_empty() {
         return Ok(());
     }
-    let req_str = String::from_utf8_lossy(&req_buf[..n]);
+    let req_str = String::from_utf8_lossy(&req_buf);
     let mut lines = req_str.lines();
     let first_line = lines.next().unwrap_or("");
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or("GET");
     let raw_target = parts.next().unwrap_or("/");
 
+    let mut host_header: Option<String> = None;
+    let mut origin_header: Option<String> = None;
+    let mut range_header_str: Option<String> = None;
+    for line in lines.by_ref() {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim();
+            if k.trim().eq_ignore_ascii_case("host") {
+                host_header = Some(v.to_string());
+            } else if k.trim().eq_ignore_ascii_case("origin") {
+                origin_header = Some(v.to_string());
+            } else if k.trim().eq_ignore_ascii_case("range") {
+                range_header_str = Some(v.to_string());
+            }
+        }
+    }
+
+    if !host_header.as_deref().is_some_and(is_loopback_host) {
+        let resp = format!(
+            "HTTP/1.1 403 Forbidden\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+            STREAM_SECURITY_HEADERS
+        );
+        socket.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
+    let cors_headers = match origin_header.as_deref().and_then(allowed_stream_origin) {
+        Some(origin) => format!(
+            "Access-Control-Allow-Origin: {}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nAccess-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\n",
+            origin
+        ),
+        None => String::new(),
+    };
+
     if method == "OPTIONS" {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 204 No Content\r\n{}{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+            cors_headers, STREAM_SECURITY_HEADERS
+        );
+        socket.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
+    if method != "GET" && method != "HEAD" {
+        let resp = format!(
+            "HTTP/1.1 405 Method Not Allowed\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+            STREAM_SECURITY_HEADERS
+        );
         socket.write_all(resp.as_bytes()).await?;
         return Ok(());
     }
@@ -2782,14 +3148,17 @@ async fn handle_stream_connection(
     let (path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
     let token_ok = query.split('&').any(|kv| {
         if let Some((k, v)) = kv.split_once('=') {
-            k == "token" && v == expected_token
+            k == "token" && ct_eq(v, expected_token)
         } else {
             false
         }
     });
 
     if !token_ok {
-        let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 403 Forbidden\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+            STREAM_SECURITY_HEADERS
+        );
         socket.write_all(resp.as_bytes()).await?;
         return Ok(());
     }
@@ -2804,23 +3173,6 @@ async fn handle_stream_connection(
     let chat_type = segs[1];
     let chat_id: i64 = segs[2].parse().unwrap_or(0);
     let message_id: i32 = segs[3].parse().unwrap_or(0);
-
-    let mut range_header: Option<(u64, Option<u64>)> = None;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("range") {
-                let val = v.trim();
-                if let Some(bytes_spec) = val.strip_prefix("bytes=") {
-                    if let Some((start_s, end_s)) = bytes_spec.split_once('-') {
-                        if let Ok(start) = start_s.trim().parse::<u64>() {
-                            let end = end_s.trim().parse::<u64>().ok();
-                            range_header = Some((start, end));
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     let (client, access_hash) = {
         let guard = session.lock().await;
@@ -2864,34 +3216,49 @@ async fn handle_stream_connection(
     };
 
     let total_size = media.size;
-    if total_size == 0 {
-        let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
-        socket.write_all(resp.as_bytes()).await?;
-        return Ok(());
-    }
 
-    let (start, end, is_partial) = match range_header {
-        Some((s, e_opt)) => {
-            let s = s.min(total_size.saturating_sub(1));
-            let e = e_opt
-                .unwrap_or(total_size - 1)
-                .min(total_size.saturating_sub(1))
-                .max(s);
-            (s, e, true)
+    let (start, end, is_partial) = match range_header_str.as_deref() {
+        Some(range_value) => match parse_range(range_value, total_size) {
+            Some((s, e)) => (s, e, true),
+            None => {
+                let resp = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\n{}Content-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    STREAM_SECURITY_HEADERS, total_size
+                );
+                socket.write_all(resp.as_bytes()).await?;
+                return Ok(());
+            }
+        },
+        None => {
+            if total_size == 0 {
+                let resp = format!(
+                    "HTTP/1.1 404 Not Found\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+                    STREAM_SECURITY_HEADERS
+                );
+                socket.write_all(resp.as_bytes()).await?;
+                return Ok(());
+            }
+            (0, total_size - 1, false)
         }
-        None => (0, total_size - 1, false),
     };
 
     let content_length = end - start + 1;
+    let content_type = safe_content_type(&media.mime_type);
     let headers = if is_partial {
         format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-            media.mime_type, start, end, total_size, content_length
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\n{}{}Accept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            content_type,
+            STREAM_SECURITY_HEADERS,
+            cors_headers,
+            start,
+            end,
+            total_size,
+            content_length
         )
     } else {
         format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-            media.mime_type, content_length
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\n{}{}Accept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            content_type, STREAM_SECURITY_HEADERS, cors_headers, content_length
         )
     };
 
@@ -2929,4 +3296,122 @@ async fn handle_stream_connection(
 
     let _ = socket.flush().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_token_is_48_lowercase_hex_and_unique() {
+        let a = generate_stream_token();
+        let b = generate_stream_token();
+        assert_eq!(a.len(), 48);
+        assert!(a
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn ct_eq_matches_only_identical_strings() {
+        assert!(ct_eq("abc123", "abc123"));
+        assert!(ct_eq("", ""));
+        assert!(!ct_eq("abc123", "abc124"));
+        assert!(!ct_eq("abc123", "abc12"));
+        assert!(!ct_eq("abc12", "abc123"));
+        assert!(!ct_eq("", "a"));
+    }
+
+    #[test]
+    fn loopback_host_accepts_and_rejects() {
+        for ok in [
+            "127.0.0.1:1234",
+            "localhost",
+            "[::1]:8080",
+            "127.0.0.1",
+            "[::1]",
+        ] {
+            assert!(is_loopback_host(ok), "expected accept: {ok}");
+        }
+        for bad in [
+            "evil.com",
+            "localhost:abc",
+            "[::1]:evil",
+            "127.0.0.1:80:90",
+            "localhost:99999",
+            "",
+            "127.0.0.1.evil.com",
+        ] {
+            assert!(!is_loopback_host(bad), "expected reject: {bad}");
+        }
+    }
+
+    #[test]
+    fn mime_allowlist_downgrades_unsafe_types() {
+        assert_eq!(safe_content_type("video/mp4"), "video/mp4");
+        assert_eq!(safe_content_type("audio/mpeg"), "audio/mpeg");
+        assert_eq!(safe_content_type("image/jpeg"), "image/jpeg");
+        assert_eq!(safe_content_type("application/pdf"), "application/pdf");
+        for bad in [
+            "text/html",
+            "image/svg+xml",
+            "application/javascript",
+            "video/mp4\r\nX-Injected: 1",
+            "",
+        ] {
+            assert_eq!(
+                safe_content_type(bad),
+                "application/octet-stream",
+                "expected downgrade: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn range_parser_handles_single_ranges_only() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(parse_range("bytes=100-", 1000), Some((100, 999)));
+        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
+        assert_eq!(parse_range("bytes=0-9999", 1000), Some((0, 999)));
+        assert_eq!(parse_range("bytes=0-1,2-3", 1000), None);
+        assert_eq!(parse_range("bytes=1000-", 1000), None);
+        assert_eq!(parse_range("bytes=50-10", 1000), None);
+        assert_eq!(parse_range("bytes=abc-def", 1000), None);
+        assert_eq!(parse_range("bytes=0-1", 0), None);
+    }
+
+    #[test]
+    fn flood_wait_parser_handles_grammers_formats() {
+        assert_eq!(parse_flood_wait_secs("FLOOD_WAIT_42"), Some(42));
+        assert_eq!(parse_flood_wait_secs("FLOOD_WAIT (value: 42)"), Some(42));
+        assert_eq!(
+            parse_flood_wait_secs("rpc error 420: FLOOD_WAIT (value: 7)"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_flood_wait_secs("rpc error 420: FLOOD_PREMIUM_WAIT (value: 3)"),
+            Some(3)
+        );
+        assert_eq!(parse_flood_wait_secs("flood_wait_5"), Some(5));
+        assert_eq!(parse_flood_wait_secs("some other error"), None);
+    }
+
+    #[test]
+    fn stream_origin_allowlist_only_tauri_and_loopback() {
+        assert_eq!(
+            allowed_stream_origin("tauri://localhost"),
+            Some("tauri://localhost".to_string())
+        );
+        assert_eq!(
+            allowed_stream_origin("http://tauri.localhost"),
+            Some("http://tauri.localhost".to_string())
+        );
+        assert_eq!(
+            allowed_stream_origin("http://localhost:1420"),
+            Some("http://localhost:1420".to_string())
+        );
+        assert_eq!(allowed_stream_origin("https://evil.com"), None);
+        assert_eq!(allowed_stream_origin("http://user@localhost"), None);
+    }
 }

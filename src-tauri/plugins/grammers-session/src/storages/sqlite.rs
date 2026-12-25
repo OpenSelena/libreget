@@ -34,7 +34,7 @@ enum PeerSubtype {
 }
 
 impl Database {
-    fn init(&self) -> rusqlite::Result<()> {
+    fn init(&mut self) -> rusqlite::Result<()> {
         let user_version: i64 = self
             .0
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -51,10 +51,10 @@ impl Database {
         Ok(())
     }
 
-    fn migrate_v0_to_v1(&self) -> rusqlite::Result<()> {
-        self.0.execute_batch(
-            "BEGIN TRANSACTION;
-             CREATE TABLE IF NOT EXISTS dc_home (
+    fn migrate_v0_to_v1(&mut self) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS dc_home (
                  dc_id INTEGER NOT NULL,
                  PRIMARY KEY(dc_id));
              CREATE TABLE IF NOT EXISTS dc_option (
@@ -76,9 +76,9 @@ impl Database {
              CREATE TABLE IF NOT EXISTS channel_state (
                  peer_id INTEGER NOT NULL,
                  pts INTEGER NOT NULL,
-                 PRIMARY KEY (peer_id));
-             COMMIT;",
+                 PRIMARY KEY (peer_id));",
         )?;
+        tx.commit()?;
         Ok(())
     }
 }
@@ -88,7 +88,7 @@ impl SqliteSession {
     /// creating one if it doesn't exist.
     pub fn open<P: AsRef<Path>>(path: P) -> rusqlite::Result<Self> {
         let conn = rusqlite::Connection::open(path)?;
-        let db = Database(conn);
+        let mut db = Database(conn);
         db.init()?;
         Ok(SqliteSession {
             database: Mutex::new(db.0),
@@ -98,7 +98,7 @@ impl SqliteSession {
 
 impl Session for SqliteSession {
     fn home_dc_id(&self) -> i32 {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         db.query_row("SELECT dc_id FROM dc_home LIMIT 1", [], |row| {
             row.get::<_, i64>(0)
         })
@@ -107,18 +107,23 @@ impl Session for SqliteSession {
     }
 
     fn set_home_dc_id(&self, dc_id: i32) {
-        let db = self.database.lock().unwrap();
-        let _ = db.execute_batch("BEGIN;");
-        let _ = db.execute("DELETE FROM dc_home", []);
-        let _ = db.execute(
-            "INSERT INTO dc_home VALUES (?1)",
-            rusqlite::params![dc_id as i64],
-        );
-        let _ = db.execute_batch("COMMIT;");
+        let mut db = self.database.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(tx) = db.transaction() else {
+            return;
+        };
+        let work = tx.execute("DELETE FROM dc_home", []).and_then(|_| {
+            tx.execute(
+                "INSERT INTO dc_home VALUES (?1)",
+                rusqlite::params![dc_id as i64],
+            )
+        });
+        if work.is_ok() {
+            let _ = tx.commit();
+        }
     }
 
     fn dc_option(&self, dc_id: i32) -> Option<DcOption> {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         let res = db
             .query_row(
                 "SELECT dc_id, ipv4, ipv6, auth_key FROM dc_option WHERE dc_id = ?1 LIMIT 1",
@@ -130,9 +135,31 @@ impl Session for SqliteSession {
                     let auth_key: Option<Vec<u8>> = row.get(3)?;
                     Ok(DcOption {
                         id: id as _,
-                        ipv4: ipv4_str.parse().unwrap(),
-                        ipv6: ipv6_str.parse().unwrap(),
-                        auth_key: auth_key.map(|k| k.try_into().unwrap()),
+                        ipv4: ipv4_str.parse().map_err(|_| {
+                            rusqlite::Error::InvalidColumnType(
+                                1,
+                                "ipv4".to_string(),
+                                rusqlite::types::Type::Text,
+                            )
+                        })?,
+                        ipv6: ipv6_str.parse().map_err(|_| {
+                            rusqlite::Error::InvalidColumnType(
+                                2,
+                                "ipv6".to_string(),
+                                rusqlite::types::Type::Text,
+                            )
+                        })?,
+                        auth_key: auth_key
+                            .map(|k| {
+                                k.try_into().map_err(|_| {
+                                    rusqlite::Error::InvalidColumnType(
+                                        3,
+                                        "auth_key".to_string(),
+                                        rusqlite::types::Type::Blob,
+                                    )
+                                })
+                            })
+                            .transpose()?,
                     })
                 },
             )
@@ -147,7 +174,7 @@ impl Session for SqliteSession {
     }
 
     fn set_dc_option(&self, dc_option: &DcOption) {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         let _ = db.execute(
             "INSERT OR REPLACE INTO dc_option VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![
@@ -160,7 +187,7 @@ impl Session for SqliteSession {
     }
 
     fn peer(&self, peer: PeerId) -> Option<PeerInfo> {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         let (query, param) = if peer.kind() == PeerKind::UserSelf {
             (
                 "SELECT peer_id, hash, subtype FROM peer_info WHERE subtype & ?1 LIMIT 1",
@@ -207,7 +234,7 @@ impl Session for SqliteSession {
     }
 
     fn cache_peer(&self, peer: &PeerInfo) {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         let hash = if peer.auth() != PeerAuth::default() {
             Some(peer.auth().hash())
         } else {
@@ -240,7 +267,7 @@ impl Session for SqliteSession {
     }
 
     fn updates_state(&self) -> UpdatesState {
-        let db = self.database.lock().unwrap();
+        let db = self.database.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = db
             .query_row(
                 "SELECT pts, qts, date, seq FROM update_state LIMIT 1",
@@ -271,67 +298,74 @@ impl Session for SqliteSession {
     }
 
     fn set_update_state(&self, update: UpdateState) {
-        let db = self.database.lock().unwrap();
-        let _ = db.execute_batch("BEGIN;");
-        match update {
-            UpdateState::All(updates_state) => {
-                let _ = db.execute("DELETE FROM update_state", []);
-                let _ = db.execute(
-                    "INSERT INTO update_state VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![
-                        updates_state.pts as i64,
-                        updates_state.qts as i64,
-                        updates_state.date as i64,
-                        updates_state.seq as i64,
-                    ],
-                );
-                let _ = db.execute("DELETE FROM channel_state", []);
-                for channel in updates_state.channels {
-                    let _ = db.execute(
-                        "INSERT INTO channel_state VALUES (?1, ?2)",
-                        rusqlite::params![channel.id, channel.pts as i64],
-                    );
+        let mut db = self.database.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(tx) = db.transaction() else {
+            return;
+        };
+        let work = || -> rusqlite::Result<()> {
+            match update {
+                UpdateState::All(updates_state) => {
+                    tx.execute("DELETE FROM update_state", [])?;
+                    tx.execute(
+                        "INSERT INTO update_state VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![
+                            updates_state.pts as i64,
+                            updates_state.qts as i64,
+                            updates_state.date as i64,
+                            updates_state.seq as i64,
+                        ],
+                    )?;
+                    tx.execute("DELETE FROM channel_state", [])?;
+                    for channel in updates_state.channels {
+                        tx.execute(
+                            "INSERT INTO channel_state VALUES (?1, ?2)",
+                            rusqlite::params![channel.id, channel.pts as i64],
+                        )?;
+                    }
+                }
+                UpdateState::Primary { pts, date, seq } => {
+                    let exists: bool = tx
+                        .query_row("SELECT 1 FROM update_state LIMIT 1", [], |_| Ok(true))
+                        .unwrap_or(false);
+                    if exists {
+                        tx.execute(
+                            "UPDATE update_state SET pts = ?1, date = ?2, seq = ?3",
+                            rusqlite::params![pts as i64, date as i64, seq as i64],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO update_state VALUES (?1, 0, ?2, ?3)",
+                            rusqlite::params![pts as i64, date as i64, seq as i64],
+                        )?;
+                    }
+                }
+                UpdateState::Secondary { qts } => {
+                    let exists: bool = tx
+                        .query_row("SELECT 1 FROM update_state LIMIT 1", [], |_| Ok(true))
+                        .unwrap_or(false);
+                    if exists {
+                        tx.execute(
+                            "UPDATE update_state SET qts = ?1",
+                            rusqlite::params![qts as i64],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO update_state VALUES (0, ?1, 0, 0)",
+                            rusqlite::params![qts as i64],
+                        )?;
+                    }
+                }
+                UpdateState::Channel { id, pts } => {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO channel_state VALUES (?1, ?2)",
+                        rusqlite::params![id, pts as i64],
+                    )?;
                 }
             }
-            UpdateState::Primary { pts, date, seq } => {
-                let exists: bool = db
-                    .query_row("SELECT 1 FROM update_state LIMIT 1", [], |_| Ok(true))
-                    .unwrap_or(false);
-                if exists {
-                    let _ = db.execute(
-                        "UPDATE update_state SET pts = ?1, date = ?2, seq = ?3",
-                        rusqlite::params![pts as i64, date as i64, seq as i64],
-                    );
-                } else {
-                    let _ = db.execute(
-                        "INSERT INTO update_state VALUES (?1, 0, ?2, ?3)",
-                        rusqlite::params![pts as i64, date as i64, seq as i64],
-                    );
-                }
-            }
-            UpdateState::Secondary { qts } => {
-                let exists: bool = db
-                    .query_row("SELECT 1 FROM update_state LIMIT 1", [], |_| Ok(true))
-                    .unwrap_or(false);
-                if exists {
-                    let _ = db.execute(
-                        "UPDATE update_state SET qts = ?1",
-                        rusqlite::params![qts as i64],
-                    );
-                } else {
-                    let _ = db.execute(
-                        "INSERT INTO update_state VALUES (0, ?1, 0, 0)",
-                        rusqlite::params![qts as i64],
-                    );
-                }
-            }
-            UpdateState::Channel { id, pts } => {
-                let _ = db.execute(
-                    "INSERT OR REPLACE INTO channel_state VALUES (?1, ?2)",
-                    rusqlite::params![id, pts as i64],
-                );
-            }
+            Ok(())
+        };
+        if work().is_ok() {
+            let _ = tx.commit();
         }
-        let _ = db.execute_batch("COMMIT;");
     }
 }
