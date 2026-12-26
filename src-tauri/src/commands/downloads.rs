@@ -1457,18 +1457,17 @@ pub async fn restore_recovery(
     state: tauri::State<'_, AppState>,
 ) -> Result<u32, String> {
     let items = crate::core::recovery::list();
-    crate::core::recovery::clear_all();
     let mut restored: u32 = 0;
-    for item in items {
+    for item in &items {
         match download_from_url(
             app.clone(),
             state.clone(),
-            item.url,
-            item.output_dir,
-            item.download_mode,
-            item.quality,
-            item.format_id,
-            item.referer,
+            item.url.clone(),
+            item.output_dir.clone(),
+            item.download_mode.clone(),
+            item.quality.clone(),
+            item.format_id.clone(),
+            item.referer.clone(),
             None,
             None,
             None,
@@ -1478,9 +1477,24 @@ pub async fn restore_recovery(
         )
         .await
         {
-            Ok(_) => restored += 1,
-            Err(e) => tracing::warn!("[recovery] restore failed: {}", e),
+            Ok(_) => {
+                restored += 1;
+                // Sai da fila de recuperacao so quem voltou de verdade. O
+                // item novo gerado pelo enqueue persiste a si mesmo com id
+                // novo — esse nao pode ser descartado aqui.
+                crate::core::recovery::remove_pending_item(item.id);
+            }
+            Err(e) => {
+                // Fica pendente: o proximo boot oferece de novo em vez de o
+                // item sumir porque limpar tudo antes do loop era o caminho.
+                tracing::warn!("[recovery] restore failed: {}", e);
+            }
         }
+    }
+    if crate::core::recovery::list().is_empty() {
+        // Nada pendente (inclusive o caso "nada para restaurar"): o WAL pode
+        // sair inteiro em vez de acumular Removed para sempre.
+        crate::core::recovery::discard_pending();
     }
     Ok(restored)
 }

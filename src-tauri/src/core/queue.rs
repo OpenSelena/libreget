@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 static EMIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -27,13 +27,62 @@ use tauri::{Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-fn shared_http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::core::http_client::apply_global_proxy(reqwest::Client::builder())
-            .build()
-            .unwrap_or_default()
-    })
+/// Cliente HTTP compartilhado, reconstruido quando o proxy global muda.
+///
+/// A epoca e capturada **antes** de montar o cliente: se `init_proxy`
+/// disparar no meio do build, o par gravado fica com a epoca antiga e a
+/// proxima chamada reconstrói — o inverso (capturar depois) carimbaria um
+/// cliente do proxy velho com a epoca nova para sempre.
+fn shared_http_client() -> reqwest::Client {
+    static CLIENT: OnceLock<Mutex<Option<(u64, reqwest::Client)>>> = OnceLock::new();
+    let epoch = libreget_core::core::http_client::client_epoch();
+    let slot = CLIENT.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_epoch, client)) = guard.as_ref() {
+        if *cached_epoch == epoch {
+            return client.clone();
+        }
+    }
+    let client = libreget_core::core::http_client::apply_global_proxy(reqwest::Client::builder())
+        .build()
+        .unwrap_or_default();
+    *guard = Some((epoch, client.clone()));
+    client
+}
+
+static SCHEDULER_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+fn scheduler_notify() -> &'static tokio::sync::Notify {
+    SCHEDULER_NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Acorda o scheduler na hora: item recem-enfileirado, retry rearmado ou
+/// `scheduled_at` novo nao esperam o tick periodico.
+pub fn notify_scheduler() {
+    scheduler_notify().notify_one();
+}
+
+/// Proximo prazo que o scheduler precisa acordar para cumprir, para um item:
+/// `stop_at_ms` de quem esta rodando ou na fila, `scheduled_at_ms` futuro de
+/// quem esta na fila. Prazos ja vencidos retornam `None` — eles sao tratados
+/// no tick imediato, nao agendados.
+fn pending_deadline_ms(
+    status: &QueueStatus,
+    scheduled_at_ms: Option<u64>,
+    stop_at_ms: Option<u64>,
+    now: u64,
+) -> Option<u64> {
+    match status {
+        QueueStatus::Active => stop_at_ms.filter(|s| *s > now),
+        QueueStatus::Queued => [
+            scheduled_at_ms.filter(|s| *s > now),
+            stop_at_ms.filter(|s| *s > now),
+        ]
+        .into_iter()
+        .flatten()
+        .min(),
+        _ => None,
+    }
 }
 
 use crate::core::ffmpeg::{self, MetadataEmbed};
@@ -56,12 +105,44 @@ fn info_cache() -> &'static tokio::sync::Mutex<HashMap<String, CachedInfo>> {
 
 const INFO_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
-static IN_FLIGHT_FETCHES: OnceLock<
-    tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-> = OnceLock::new();
+/// Locks de fetch em voo por URL, como `Weak`: o mapa nao segura o `Arc`
+/// vivo. Uma entrada cujo fetch terminou e ninguem mais referenciou morre sozinha
+/// no proximo `prune` — o mapa antigo guardava um lock por URL para sempre.
+type InFlightMap = HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>;
 
-fn in_flight_map() -> &'static tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
+static IN_FLIGHT_FETCHES: OnceLock<tokio::sync::Mutex<InFlightMap>> = OnceLock::new();
+
+fn in_flight_map() -> &'static tokio::sync::Mutex<InFlightMap> {
     IN_FLIGHT_FETCHES.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+fn in_flight_entry(map: &mut InFlightMap, url: &str) -> Arc<tokio::sync::Mutex<()>> {
+    if let Some(existing) = map.get(url).and_then(|weak| weak.upgrade()) {
+        return existing;
+    }
+    let fresh = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(url.to_string(), Arc::downgrade(&fresh));
+    fresh
+}
+
+fn prune_in_flight(map: &mut InFlightMap) {
+    map.retain(|_, weak| weak.upgrade().is_some());
+}
+
+fn release_in_flight_entry(map: &mut InFlightMap, url: &str, lock: &Arc<tokio::sync::Mutex<()>>) {
+    prune_in_flight(map);
+    let ours = Arc::downgrade(lock);
+    if map.get(url).is_some_and(|weak| weak.ptr_eq(&ours)) {
+        map.remove(url);
+    }
+}
+
+/// Solta a entrada do mapa depois que o fetch terminou (ou acerto o cache
+/// de um fetch alheio). Quem espera pelo mesmo lock nao e afetado: ja tem o
+/// `Arc` clonado, e o proximo a acordar recheca o cache antes de buscar.
+async fn release_in_flight(url: &str, lock: &Arc<tokio::sync::Mutex<()>>) {
+    let mut map = in_flight_map().lock().await;
+    release_in_flight_entry(&mut map, url, lock);
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,7 +202,14 @@ pub fn is_retryable_error_message(message: &str) -> bool {
         return false;
     }
     let (category, _) = libreget_core::core::errors::classify_download_error(message);
-    matches!(category, "unknown" | "rate_limited")
+    matches!(category, "unknown" | "rate_limited" | "server_error")
+}
+
+/// Retry automatico so para item que continua rodando e nao foi cancelado.
+/// Sem a checagem de status/token, um cancelamento que chega entre o fim do
+/// download e a decisao de retry reenfileirava um item morto.
+fn can_auto_retry(status: &QueueStatus, cancelled: bool) -> bool {
+    *status == QueueStatus::Active && !cancelled
 }
 
 #[derive(Clone, Serialize)]
@@ -409,6 +497,9 @@ impl DownloadQueue {
             referer: item.referer.clone(),
         });
         self.items.push(item);
+        // Acorda o scheduler: pode haver slot livre ou um `scheduled_at_ms`
+        // que vence antes do tick periodico.
+        notify_scheduler();
     }
 
     pub fn hydrate_from_history(&mut self) {
@@ -509,9 +600,44 @@ impl DownloadQueue {
             .iter()
             .filter(|i| i.status == QueueStatus::Queued)
             .filter(|i| i.scheduled_at_ms.map(|t| now >= t).unwrap_or(true))
+            // Item enfileirado cujo `stop_at` ja passou nao comeca atrasado:
+            // o tick do scheduler o expira para Error; aqui ele so nao ocupa slot.
+            .filter(|i| i.stop_at_ms.map(|t| now < t).unwrap_or(true))
             .take(slots)
             .map(|i| i.id)
             .collect()
+    }
+
+    /// Tick de prazos do scheduler: cancela o token de quem esta
+    /// rodando alem do `stop_at_ms` e expira quem esta na fila alem dele
+    /// (Queued -> Error nao-retryable + sai do recovery). Devolve os ids
+    /// expirados da fila.
+    pub fn expire_stop_at(&mut self, now: u64) -> Vec<u64> {
+        let mut expired = Vec::new();
+        for item in &mut self.items {
+            if !item.stop_at_ms.is_some_and(|stop| stop <= now) {
+                continue;
+            }
+            match item.status {
+                QueueStatus::Queued => {
+                    item.status = QueueStatus::Error {
+                        message: "Expired: stop time passed".to_string(),
+                        retryable: false,
+                    };
+                    item.speed_bytes_per_sec = 0.0;
+                    item.eta_seconds = None;
+                    expired.push(item.id);
+                }
+                QueueStatus::Active if !item.cancel_token.is_cancelled() => {
+                    item.cancel_token.cancel();
+                }
+                _ => {}
+            }
+        }
+        for id in &expired {
+            crate::core::recovery::remove_pending_item(*id);
+        }
+        expired
     }
 
     /// Reserva um id livre. E `&mut self` de proposito: a reserva precisa
@@ -527,11 +653,12 @@ impl DownloadQueue {
     }
 
     pub fn mark_active(&mut self, id: u64) {
-        if let Some(item) = self
-            .items
-            .iter_mut()
-            .find(|i| i.id == id && i.status == QueueStatus::Queued)
-        {
+        let now = now_ms();
+        if let Some(item) = self.items.iter_mut().find(|i| {
+            i.id == id
+                && i.status == QueueStatus::Queued
+                && i.stop_at_ms.map(|t| now < t).unwrap_or(true)
+        }) {
             item.status = QueueStatus::Active;
             item.cancel_token = CancellationToken::new();
             item.reset_run_state();
@@ -953,6 +1080,7 @@ impl DownloadQueue {
                 item.retry_count = 0;
                 item.ytdlp_argv_override = None;
                 item.reset_run_state();
+                notify_scheduler();
                 return true;
             }
         }
@@ -990,6 +1118,7 @@ impl DownloadQueue {
         item.max_retries = 0;
         item.ytdlp_argv_override = Some(argv);
         item.reset_run_state();
+        notify_scheduler();
         Ok(())
     }
 
@@ -1243,6 +1372,10 @@ async fn spawn_download_inner(
     item_id: u64,
 ) {
     tracing::info!("[queue] download {} started", item_id);
+    // Fora de qualquer lock da fila: o append faz fsync, e lock de fila
+    // segura disco e o caminho errado. O slot ja foi ocupado pelo
+    // `try_start_next` (mark_active), entao `Started` reflete a realidade.
+    crate::core::recovery::record_started(item_id);
 
     let _ = app.emit(
         "queue-item-progress",
@@ -1267,6 +1400,20 @@ async fn spawn_download_inner(
             .find(|i| i.id == item_id)
             .map(|i| crate::core::host_limiter::host_key_for_url(&i.url))
     };
+    // Cancelamento antes do permit: item cancelado/removido nao pode sentar
+    // na fila do host_limiter ocupando vaga de quem esta vivo. O
+    // ActiveJobSlot cuida do resto (item nao-Active nao dispara).
+    let cancelled_before_permit = {
+        let q = queue.lock().await;
+        q.items
+            .iter()
+            .find(|i| i.id == item_id)
+            .map(|i| i.cancel_token.is_cancelled())
+            .unwrap_or(true)
+    };
+    if cancelled_before_permit {
+        return;
+    }
     let _host_lease = match host_key {
         Some(key) => Some(crate::core::host_limiter::acquire(&key).await),
         None => None,
@@ -1412,14 +1559,34 @@ async fn spawn_download_inner(
             } else {
                 libreget_core::core::ytdlp::DEFAULT_VIDEO_INFO_TOTAL_TIMEOUT_SECS
             };
-            let info_result = tokio::time::timeout(
-                std::time::Duration::from_secs(info_timeout_secs),
-                scoped_info_future,
-            )
-            .await;
+            let info_result = tokio::select! {
+                r = tokio::time::timeout(
+                    std::time::Duration::from_secs(info_timeout_secs),
+                    scoped_info_future,
+                ) => Some(r),
+                // Cancelar durante o fetch de info nao pode esperar o
+                // timeout: o `select!` larga o future na hora.
+                _ = cancel_token.cancelled() => None,
+            };
 
             match info_result {
-                Ok(Ok(i)) => {
+                None => {
+                    let state = {
+                        let mut q = queue.lock().await;
+                        q.mark_complete(
+                            item_id,
+                            false,
+                            Some("Download cancelado".to_string()),
+                            None,
+                            None,
+                        );
+                        q.get_state()
+                    };
+                    emit_queue_state_from_state(&app, state);
+                    try_start_next(app, queue).await;
+                    return;
+                }
+                Some(Ok(Ok(i))) => {
                     append_download_log(
                         &app,
                         item_id,
@@ -1431,7 +1598,7 @@ async fn spawn_download_inner(
                     );
                     i
                 }
-                Ok(Err(e)) => {
+                Some(Ok(Err(e))) => {
                     append_download_log(
                         &app,
                         item_id,
@@ -1450,7 +1617,7 @@ async fn spawn_download_inner(
                     try_start_next(app, queue).await;
                     return;
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     tracing::warn!(
                         "[queue] info fetch timed out for {} after {}s",
                         item_id,
@@ -1618,6 +1785,7 @@ async fn spawn_download_inner(
         let mut stalled = false;
         let mut current_stream: Option<StreamInfo> = None;
         let mut current_fragment: Option<(u32, u32)> = None;
+        let mut last_logged_percent: Option<f64> = None;
 
         loop {
             let update = tokio::select! {
@@ -1790,6 +1958,14 @@ async fn spawn_download_inner(
                 );
             }
 
+            // O guard da fila ja caiu: o append do WAL faz fsync e nao pode
+            // acontecer sob o lock. Throttle por faixa de 5% (o mesmo
+            // criterio do `should_log_progress`), nao por evento.
+            if crate::core::queue_wal::should_log_progress(last_logged_percent, clamped) {
+                crate::core::recovery::record_progress(item_id, clamped, Some(downloaded_bytes));
+                last_logged_percent = Some(clamped);
+            }
+
             let _ = app_progress.emit(
                 "queue-item-progress",
                 &QueueItemProgress {
@@ -1936,7 +2112,7 @@ async fn spawn_download_inner(
                     &dl.file_path,
                     &metadata,
                     settings.download.embed_thumbnail,
-                    shared_http_client(),
+                    &shared_http_client(),
                 )
                 .await
                 {
@@ -2025,7 +2201,11 @@ async fn spawn_download_inner(
                     if item.downloaded_bytes > 5 * 1024 * 1024 {
                         item.retry_count = 0;
                     }
-                    let retryable = is_retryable_category(category);
+                    // Guarda de cancelamento/status: item pausado, cancelado
+                    // ou ja terminado entre o fim do download e esta decisao
+                    // nao e reenfileirado por baixo do usuario.
+                    let retryable = is_retryable_category(category)
+                        && can_auto_retry(&item.status, item.cancel_token.is_cancelled());
                     let attempt = item.retry_count;
                     let max = item.max_retries;
                     if retryable && attempt < max {
@@ -2052,11 +2232,16 @@ async fn spawn_download_inner(
                 let state = {
                     let mut q = queue.lock().await;
                     if let Some(item) = q.items.iter_mut().find(|i| i.id == item_id) {
-                        item.status = QueueStatus::Queued;
-                        item.cancel_token = CancellationToken::new();
-                        item.percent = 0.0;
-                        item.speed_bytes_per_sec = 0.0;
-                        item.downloaded_bytes = 0;
+                        // Re-checa sob o lock: o cancelamento pode ter
+                        // chegado entre a decisao e este ponto.
+                        if can_auto_retry(&item.status, item.cancel_token.is_cancelled()) {
+                            item.status = QueueStatus::Queued;
+                            item.cancel_token = CancellationToken::new();
+                            item.percent = 0.0;
+                            item.speed_bytes_per_sec = 0.0;
+                            item.downloaded_bytes = 0;
+                            notify_scheduler();
+                        }
                     }
                     q.get_state()
                 };
@@ -2083,7 +2268,7 @@ async fn spawn_download_inner(
 }
 
 fn is_retryable_category(category: &str) -> bool {
-    matches!(category, "unknown" | "rate_limited")
+    matches!(category, "unknown" | "rate_limited" | "server_error")
 }
 
 const OUTPUT_MISSING_ERROR: &str =
@@ -2131,23 +2316,24 @@ async fn fetch_and_cache_info(
 
     let url_lock = {
         let mut map = in_flight_map().lock().await;
-        map.entry(url.to_string())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
+        in_flight_entry(&mut map, url)
     };
     let _guard = url_lock.lock().await;
 
-    {
+    let dedup_hit = {
         let cache = info_cache().lock().await;
-        if let Some(entry) = cache.get(url) {
-            if entry.cached_at.elapsed() < INFO_CACHE_TTL {
-                tracing::debug!(
-                    "[perf] fetch_and_cache_info: dedup cache hit for {}",
-                    platform
-                );
-                return Ok(entry.info.clone());
-            }
-        }
+        cache
+            .get(url)
+            .filter(|entry| entry.cached_at.elapsed() < INFO_CACHE_TTL)
+            .map(|entry| entry.info.clone())
+    };
+    if let Some(info) = dedup_hit {
+        tracing::debug!(
+            "[perf] fetch_and_cache_info: dedup cache hit for {}",
+            platform
+        );
+        release_in_flight(&url, &url_lock).await;
+        return Ok(info);
     }
 
     tracing::debug!("[perf] fetch_and_cache_info: fetching for {}", platform);
@@ -2183,6 +2369,8 @@ async fn fetch_and_cache_info(
     if cache.len() > 50 {
         cache.retain(|_, v| v.cached_at.elapsed() < INFO_CACHE_TTL);
     }
+    drop(cache);
+    release_in_flight(url, &url_lock).await;
     Ok(info)
 }
 
@@ -2335,39 +2523,44 @@ pub async fn try_start_next(app: tauri::AppHandle, queue: Arc<tokio::sync::Mutex
     tracing::debug!("[perf] try_start_next took {:?}", _timer_start.elapsed());
 }
 
-// Periodic tick so a future-scheduled download still starts when its time
-// arrives even if the queue is otherwise idle, and so a download with a
-// stop time is cancelled when that time passes.
+// Scheduler: acorda por notificacao (item novo/rearmado) ou no prazo mais
+// proximo (`scheduled_at_ms`/`stop_at_ms`), com teto de 15s como rede de
+// seguranca — sem polling apertado nem sleep cego que atrasa item novo.
+// Cada tick expira prazos vencidos antes de iniciar o que esta devido.
 pub fn start_scheduler(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         loop {
             let state = app.state::<crate::AppState>();
             let queue = state.download_queue.clone();
-            let (has_due, stopped_any) = {
-                let q = queue.lock().await;
+            let (has_due, wait_ms) = {
+                let mut q = queue.lock().await;
                 let now = now_ms();
-                let mut stopped = false;
-                for item in &q.items {
-                    if item.status == QueueStatus::Active {
-                        if let Some(stop) = item.stop_at_ms {
-                            if now >= stop {
-                                item.cancel_token.cancel();
-                                stopped = true;
-                            }
-                        }
-                    }
-                }
+                let _ = q.expire_stop_at(now);
                 let due = q.items.iter().any(|i| {
                     i.status == QueueStatus::Queued
                         && i.scheduled_at_ms.map(|t| now >= t).unwrap_or(false)
                 });
-                (due, stopped)
+                let deadline = q
+                    .items
+                    .iter()
+                    .filter_map(|i| {
+                        pending_deadline_ms(&i.status, i.scheduled_at_ms, i.stop_at_ms, now)
+                    })
+                    .min();
+                let wait = deadline
+                    .map(|d| d.saturating_sub(now))
+                    .unwrap_or(15_000)
+                    .clamp(50, 15_000);
+                (due, wait)
             };
-            if has_due || stopped_any {
+            if has_due {
                 try_start_next(app.clone(), queue.clone()).await;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            tokio::select! {
+                _ = scheduler_notify().notified() => {}
+                _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms)) => {}
+            }
         }
     });
 }
@@ -2503,5 +2696,164 @@ mod id_tests {
         let b = q.next_available_id(1_700_000_005_000);
         assert_eq!(a, 1_700_000_000_000);
         assert_eq!(b, 1_700_000_005_000);
+    }
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::{
+        can_auto_retry, in_flight_entry, now_ms, pending_deadline_ms, prune_in_flight,
+        release_in_flight_entry, shared_http_client, DownloadQueue, InFlightMap, QueueStatus,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn enqueue_simple(q: &mut DownloadQueue, id: u64, stop_at_ms: Option<u64>) {
+        q.enqueue(
+            id,
+            format!("https://example.com/watch/{id}"),
+            "youtube".to_string(),
+            "titulo".to_string(),
+            "/downloads".to_string(),
+            None, // download_mode
+            None, // quality
+            None, // format_id
+            None, // referer
+            None, // extra_headers
+            None, // page_url
+            None, // user_agent
+            None, // media_info
+            None, // total_bytes
+            None, // file_count
+            Arc::new(crate::platforms::noop::NoopDownloader::new()),
+            None,  // ytdlp_path
+            false, // from_hotkey
+            None,  // cookie_slug
+            None,  // custom_ytdlp_args
+            None,  // torrent_files
+            None,  // scheduled_at_ms
+            stop_at_ms,
+        );
+    }
+
+    #[test]
+    fn pending_deadline_tracks_schedule_and_stop() {
+        let now = 100_000;
+        // Rodando: so o stop importa.
+        assert_eq!(
+            pending_deadline_ms(&QueueStatus::Active, Some(now + 10), Some(now + 500), now),
+            Some(now + 500)
+        );
+        // Na fila: o que vencer primeiro entre agenda futura e stop.
+        assert_eq!(
+            pending_deadline_ms(&QueueStatus::Queued, Some(now + 300), Some(now + 500), now),
+            Some(now + 300)
+        );
+        assert_eq!(
+            pending_deadline_ms(&QueueStatus::Queued, Some(now + 900), Some(now + 500), now),
+            Some(now + 500)
+        );
+        // Vencidos nao agendam (o tick trata na hora); terminais nao agendam.
+        assert_eq!(
+            pending_deadline_ms(&QueueStatus::Queued, Some(now - 1), None, now),
+            None
+        );
+        assert_eq!(
+            pending_deadline_ms(
+                &QueueStatus::Complete { success: true },
+                Some(now + 10),
+                Some(now + 10),
+                now
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn auto_retry_requires_active_and_not_cancelled() {
+        assert!(can_auto_retry(&QueueStatus::Active, false));
+        assert!(!can_auto_retry(&QueueStatus::Active, true));
+        assert!(!can_auto_retry(&QueueStatus::Paused, false));
+        assert!(!can_auto_retry(&QueueStatus::Queued, false));
+        assert!(!can_auto_retry(
+            &QueueStatus::Complete { success: true },
+            false
+        ));
+        assert!(!can_auto_retry(
+            &QueueStatus::Error {
+                message: "Cancelled".to_string(),
+                retryable: false,
+            },
+            false
+        ));
+    }
+
+    #[test]
+    fn queued_past_stop_at_expires_instead_of_starting() {
+        crate::core::recovery::test_data_dir();
+        let mut q = DownloadQueue::new(2);
+        let now = now_ms();
+        enqueue_simple(&mut q, 8_800_001, Some(now.saturating_sub(1_000)));
+        enqueue_simple(&mut q, 8_800_002, Some(now + 60_000));
+
+        // Nao entra na selecao de quem comeca, e mark_active recusa.
+        let due = q.next_queued_ids();
+        assert!(!due.contains(&8_800_001), "vencido entrou: {due:?}");
+        assert!(due.contains(&8_800_002), "valido sumiu: {due:?}");
+        q.mark_active(8_800_001);
+        let still = q
+            .items
+            .iter()
+            .find(|i| i.id == 8_800_001)
+            .expect("item vencido");
+        assert_eq!(still.status, QueueStatus::Queued);
+
+        // O tick expira: Error nao-retryable, fora do recovery, fora da fila.
+        let expired = q.expire_stop_at(now);
+        assert_eq!(expired, vec![8_800_001]);
+        let item = q.items.iter().find(|i| i.id == 8_800_001).expect("item");
+        match &item.status {
+            QueueStatus::Error { message, retryable } => {
+                assert!(message.contains("Expired"), "{message}");
+                assert!(!retryable);
+            }
+            other => panic!("vencido nao expirou: {other:?}"),
+        }
+        assert!(
+            crate::core::recovery::list()
+                .iter()
+                .all(|r| r.id != 8_800_001),
+            "expirado continuou no recovery"
+        );
+    }
+
+    #[test]
+    fn in_flight_weak_entries_dedupe_and_prune() {
+        let mut map: InFlightMap = HashMap::new();
+        let a = in_flight_entry(&mut map, "https://example.com/a");
+        let b = in_flight_entry(&mut map, "https://example.com/a");
+        assert!(Arc::ptr_eq(&a, &b), "mesma URL devia compartilhar o lock");
+        let c = in_flight_entry(&mut map, "https://example.com/b");
+
+        // Sem ninguem segurando o Arc, a entrada morre no prune: o mapa nao
+        // cresce um lock por URL para sempre.
+        drop(a);
+        drop(b);
+        prune_in_flight(&mut map);
+        assert!(!map.contains_key("https://example.com/a"));
+        assert!(map.contains_key("https://example.com/b"));
+
+        release_in_flight_entry(&mut map, "https://example.com/b", &c);
+        assert!(!map.contains_key("https://example.com/b"));
+    }
+
+    #[test]
+    fn shared_http_client_survives_proxy_epoch_bump() {
+        let before = libreget_core::core::http_client::client_epoch();
+        let _c1 = shared_http_client();
+        libreget_core::core::http_client::init_proxy(Default::default());
+        assert!(libreget_core::core::http_client::client_epoch() > before);
+        // O caminho de reconstrucao (epoca nova) nao pode travar nem panicar.
+        let _c2 = shared_http_client();
     }
 }

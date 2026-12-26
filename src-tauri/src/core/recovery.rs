@@ -35,6 +35,27 @@ fn store() -> &'static Mutex<HashMap<u64, RecoveryItem>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Lock tolerante a poison: um panic segurando o store nao pode derrubar
+/// todo caminho de recovery pelo resto da sessao.
+fn lock_store() -> std::sync::MutexGuard<'static, HashMap<u64, RecoveryItem>> {
+    store().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) fn test_data_dir() -> &'static PathBuf {
+    // Testes que tocam o store apontam o app-data para um diretorio unico em
+    // /tmp: sem isto, `persist`/`discard_pending` escreveriam (ou apagariam!)
+    // o WAL real de quem roda a suite no dev.
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir =
+            std::env::temp_dir().join(format!("libreget-recovery-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("LIBREGET_DATA_DIR", &dir);
+        dir
+    })
+}
+
 fn file_path() -> Option<PathBuf> {
     crate::core::paths::app_data_dir().map(|d| d.join(RECOVERY_FILE))
 }
@@ -169,7 +190,7 @@ fn migrate_from_json() -> Vec<RecoveryItem> {
 }
 
 pub fn init_from_disk() {
-    let mut guard = store().lock().unwrap();
+    let mut guard = lock_store();
     guard.clear();
 
     let wal = wal_path().and_then(|p| std::fs::read_to_string(p).ok());
@@ -183,6 +204,19 @@ pub fn init_from_disk() {
                     descartados
                 );
             }
+            // Compactacao na abertura: a linha truncada precisa sair do
+            // arquivo antes do proximo append colar nela, e registro de item
+            // terminado nao precisa ser relido para sempre. A reescrita e
+            // atomica (queue_wal::rewrite_compacted), entao um crash no meio
+            // dela mantem o WAL antigo inteiro.
+            if crate::core::queue_wal::should_compact_on_open(&records, descartados) {
+                let compacted = crate::core::queue_wal::compact(&records);
+                if let Some(path) = wal_path() {
+                    if let Err(e) = crate::core::queue_wal::rewrite_compacted(&path, &compacted) {
+                        tracing::warn!("[recovery] compactacao do WAL falhou: {}", e);
+                    }
+                }
+            }
             for r in crate::core::queue_wal::replay(&records) {
                 guard.insert(r.id, recovered_to_item(&r));
             }
@@ -190,7 +224,7 @@ pub fn init_from_disk() {
         None => {
             drop(guard);
             let migrados = migrate_from_json();
-            let mut guard = store().lock().unwrap();
+            let mut guard = lock_store();
             for item in migrados {
                 guard.insert(item.id, item);
             }
@@ -199,30 +233,75 @@ pub fn init_from_disk() {
 }
 
 pub fn persist(item: RecoveryItem) {
-    let mut guard = store().lock().unwrap();
-    let position = guard.len() as u32;
-    append(&enqueued_record(&item, position));
-    guard.insert(item.id, item);
+    // O store e atualizado sob lock; o append (com fsync) acontece depois,
+    // fora do lock — fsync segurando mutex serializa a fila inteira atras
+    // do disco. A ordem entre appends concorrentes nao importa: o replay
+    // ordena por `position`, que e calculado aqui dentro.
+    let record = {
+        let mut guard = lock_store();
+        let position = guard.len() as u32;
+        let record = enqueued_record(&item, position);
+        guard.insert(item.id, item);
+        record
+    };
+    append(&record);
 }
 
 pub fn remove(id: u64) {
-    let mut guard = store().lock().unwrap();
-    if guard.remove(&id).is_some() {
+    remove_pending_item(id);
+}
+
+/// Remove um item pendente de recuperacao. Devolve se ele existia.
+///
+/// E o que o restore usa por item: so sai da fila de recuperacao quem foi
+/// restaurado de verdade. Limpar tudo antes do loop (o comportamento antigo)
+/// fazia um item que falhou no restore sumir em silencio — e o proximo boot
+/// nao o oferecia de novo.
+pub fn remove_pending_item(id: u64) -> bool {
+    let removed = lock_store().remove(&id).is_some();
+    if removed {
         append(&crate::core::queue_wal::WalRecord::Removed { id });
+    }
+    removed
+}
+
+/// Descarta todos os pendentes: esvazia o store e apaga o WAL (e o
+/// `recovery.json` legado, senao o proximo boot o migraria de volta).
+/// O unlink e atomico por construcao; nada depende de reescrever o arquivo.
+pub fn discard_pending() {
+    lock_store().clear();
+    if let Some(path) = wal_path() {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(path) = file_path() {
+        let _ = std::fs::remove_file(path);
     }
 }
 
+/// Item comecou a baixar: gravado pelo scheduler assim que o slot e ocupado,
+/// para a recuperacao saber que ele estava rodando (e com que progresso).
+pub fn record_started(id: u64) {
+    append(&crate::core::queue_wal::WalRecord::Started { id });
+}
+
+/// Progresso, ja throttled pelo chamador (`queue_wal::should_log_progress`:
+/// so a cada 5%). Append com fsync por evento sem throttle transformaria o
+/// WAL em gargalo de I/O num download rapido.
+pub fn record_progress(id: u64, percent: f64, downloaded_bytes: Option<u64>) {
+    append(&crate::core::queue_wal::WalRecord::Progress {
+        id,
+        percent,
+        downloaded_bytes,
+    });
+}
+
 pub fn list() -> Vec<RecoveryItem> {
-    let guard = store().lock().unwrap();
+    let guard = lock_store();
     guard.values().cloned().collect()
 }
 
 pub fn clear_all() {
-    let mut guard = store().lock().unwrap();
-    guard.clear();
-    if let Some(path) = wal_path() {
-        let _ = std::fs::remove_file(path);
-    }
+    discard_pending();
 }
 
 #[cfg(test)]
@@ -319,5 +398,61 @@ mod migracao_tests {
         let itens = replay(&registros);
         assert_eq!(itens.len(), 1);
         assert_eq!(itens[0].id, 2);
+    }
+}
+
+#[cfg(test)]
+mod discard_tests {
+    use super::*;
+
+    fn item(id: u64) -> RecoveryItem {
+        RecoveryItem {
+            id,
+            url: format!("https://example.com/{id}"),
+            title: format!("video {id}"),
+            platform: "youtube".into(),
+            output_dir: "/downloads".into(),
+            download_mode: None,
+            quality: None,
+            format_id: None,
+            referer: None,
+        }
+    }
+
+    #[test]
+    fn remove_pending_item_so_remove_quem_existe() {
+        test_data_dir();
+        // Ids unicos deste teste: o store e global e outros testes podem
+        // estar escrevendo nele em paralelo.
+        const ID: u64 = 8_700_001;
+        lock_store().insert(ID, item(ID));
+        assert!(remove_pending_item(ID), "existia, devia remover");
+        assert!(!lock_store().contains_key(&ID));
+        assert!(!remove_pending_item(ID), "segunda remocao nao existe");
+    }
+
+    #[test]
+    fn discard_pending_apaga_o_item_e_o_wal() {
+        let dir = test_data_dir().clone();
+        const ID: u64 = 8_700_002;
+        persist(item(ID));
+        assert!(lock_store().contains_key(&ID));
+
+        discard_pending();
+
+        assert!(!lock_store().contains_key(&ID));
+        // O arquivo WAL some junto — mas outro teste em paralelo pode
+        // recria-lo com um append inocuo, entao o que se afirma e o conteudo:
+        // replay de disco nao devolve o item.
+        let wal = dir.join(WAL_FILE);
+        if let Ok(contents) = std::fs::read_to_string(&wal) {
+            let (records, _) = crate::core::queue_wal::decode_log(&contents);
+            assert!(
+                crate::core::queue_wal::replay(&records)
+                    .iter()
+                    .all(|r| r.id != ID),
+                "item descartado voltou do disco"
+            );
+        }
     }
 }
