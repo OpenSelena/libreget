@@ -183,8 +183,10 @@ mod tests {
 
     #[test]
     fn bypass_system_proxy_builds_without_proxy_url() {
-        let mut proxy = ProxySettings::default();
-        proxy.bypass_system_proxy = true;
+        let proxy = ProxySettings {
+            bypass_system_proxy: true,
+            ..ProxySettings::default()
+        };
         assert!(build_proxy_url(&proxy).is_none());
         let client = apply_proxy(reqwest::Client::builder(), &proxy)
             .build()

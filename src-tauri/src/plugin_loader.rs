@@ -824,7 +824,9 @@ mod plugin_id_tests {
 
     #[test]
     fn external_load_rejected_while_builtin_works() {
-        assert!(!REMOTE_PLUGINS_ENABLED);
+        const {
+            assert!(!REMOTE_PLUGINS_ENABLED);
+        }
         let base = std::env::temp_dir().join(format!(
             "libreget-plugin-loader-test-{}",
             std::process::id()

@@ -203,9 +203,7 @@ fn overlap_matches(on_disk: &[u8], received: &[u8]) -> bool {
 /// Last `VERIFY_OVERLAP` bytes of the partial file, if it is that long.
 fn read_tail(path: &Path, existing_bytes: u64) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
-    if overlap_start(existing_bytes).is_none() {
-        return None;
-    }
+    overlap_start(existing_bytes)?;
     let mut file = std::fs::File::open(path).ok()?;
     file.seek(SeekFrom::Start(existing_bytes - VERIFY_OVERLAP))
         .ok()?;

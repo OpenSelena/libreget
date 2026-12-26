@@ -115,6 +115,7 @@ impl NetStream {
 /// Strip any `username`/`password` userinfo from a proxy URL so it is safe
 /// to include in error messages and logs. Unparseable input (no scheme
 /// separator) collapses to a fixed placeholder.
+#[cfg(any(feature = "proxy", test))]
 fn redact_proxy_url(proxy_url: &str) -> String {
     let Some((scheme, rest)) = proxy_url.split_once("://") else {
         return "<redacted-proxy-url>".to_string();

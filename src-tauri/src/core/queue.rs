@@ -2331,7 +2331,7 @@ async fn fetch_and_cache_info(
             "[perf] fetch_and_cache_info: dedup cache hit for {}",
             platform
         );
-        release_in_flight(&url, &url_lock).await;
+        release_in_flight(url, &url_lock).await;
         return Ok(info);
     }
 

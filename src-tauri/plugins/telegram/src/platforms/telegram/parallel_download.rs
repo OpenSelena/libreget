@@ -592,6 +592,7 @@ async fn download_parallel_resumable(
     let file = tokio::fs::OpenOptions::new()
         .write(true)
         .create(true)
+        .truncate(false)
         .open(part_path)
         .await?;
 

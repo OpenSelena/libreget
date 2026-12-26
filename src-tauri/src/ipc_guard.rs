@@ -2,10 +2,7 @@ use tauri::ipc::Invoke;
 use tauri::Wry;
 
 pub fn allowed(label: &str, _command: &str) -> bool {
-    match label {
-        "main" => true,
-        _ => false,
-    }
+    matches!(label, "main")
 }
 
 pub fn guard<F>(handler: F) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static

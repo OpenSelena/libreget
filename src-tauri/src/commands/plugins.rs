@@ -951,7 +951,9 @@ mod tests {
 
     #[test]
     fn remote_plugins_are_disabled_by_default() {
-        assert!(!REMOTE_PLUGINS_ENABLED);
+        const {
+            assert!(!REMOTE_PLUGINS_ENABLED);
+        }
         assert_eq!(
             remote_plugins_rejection().unwrap_err(),
             REMOTE_PLUGINS_DISABLED_MSG

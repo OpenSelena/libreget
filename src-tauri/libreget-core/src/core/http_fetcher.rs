@@ -502,6 +502,7 @@ impl HttpFetcher {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn download_chunked(
         &self,
         part_path: &Path,
@@ -898,6 +899,7 @@ fn plan_segments(total: u64, hint: u64, max_segments: usize) -> Vec<ResumeSegmen
     segments
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn worker_loop(
     client: reqwest::Client,
     url: Arc<String>,

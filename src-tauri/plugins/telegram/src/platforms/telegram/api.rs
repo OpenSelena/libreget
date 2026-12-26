@@ -2847,9 +2847,7 @@ fn is_loopback_host(host: &str) -> bool {
         if after.is_empty() {
             return true;
         }
-        return after
-            .strip_prefix(':')
-            .is_some_and(|port| is_valid_port(port));
+        return after.strip_prefix(':').is_some_and(is_valid_port);
     }
     if host.matches(':').count() > 1 {
         return false;

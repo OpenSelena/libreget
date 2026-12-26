@@ -60,7 +60,7 @@ fn redact_url(raw: &str) -> String {
             if let Some(scheme_end) = base.find("://") {
                 let after = &base[scheme_end + 3..];
                 if let Some(at) = after.find('@') {
-                    if after.find('/').map_or(true, |slash| at < slash) {
+                    if after.find('/').is_none_or(|slash| at < slash) {
                         return format!("{}{}", &base[..scheme_end + 3], &after[at + 1..]);
                     }
                 }

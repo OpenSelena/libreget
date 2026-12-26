@@ -855,7 +855,7 @@ fn resolve_url(base: &str, relative: &str) -> String {
                 // only within the playlist's own origin: a
                 // protocol-relative reference may point at a different
                 // host that never issued the token.
-                if !relative.contains('?') && url_origin(&joined.to_string()) == url_origin(base) {
+                if !relative.contains('?') && url_origin(joined.as_str()) == url_origin(base) {
                     if let Some(q) = base_url.query() {
                         joined.set_query(Some(q));
                     }
@@ -1224,6 +1224,7 @@ async fn download_segment_with_retry(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_segment_watched(
     client: &Client,
     url: &str,

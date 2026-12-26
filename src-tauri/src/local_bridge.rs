@@ -1052,6 +1052,7 @@ fn check_mcp_bearer(headers: &HeaderMap, fallback: &str) -> bool {
     true
 }
 
+#[allow(clippy::result_large_err)]
 fn parse_json_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Response> {
     serde_json::from_slice(body).map_err(|e| {
         error_response(
@@ -1356,6 +1357,7 @@ struct SlideResetBody {
 /// whitespace-only bytes parse as the default (no title). Callers must
 /// check the bearer before calling this, so unauthenticated requests
 /// never reach JSON parsing.
+#[allow(clippy::result_large_err)]
 fn parse_optional_slide_reset_body(body: &[u8]) -> Result<SlideResetBody, Response> {
     if body.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(SlideResetBody::default());
