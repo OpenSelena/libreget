@@ -589,7 +589,7 @@ async fn download_parallel_resumable(
     let mut manifest =
         manifest.unwrap_or_else(|| ChunkManifest::new(total, chunk_size, media.dc_id));
 
-    let mut file = tokio::fs::OpenOptions::new()
+    let file = tokio::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .open(part_path)
@@ -824,7 +824,7 @@ async fn download_parallel_resumable(
     }
 
     {
-        let mut guard = file.lock().await;
+        let guard = file.lock().await;
         let _ = guard.sync_all().await;
     }
     // Close the handle before any rename (mandatory on Windows).

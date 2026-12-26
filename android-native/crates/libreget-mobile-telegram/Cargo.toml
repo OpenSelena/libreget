@@ -23,6 +23,7 @@ grammers-mtsender = "0.8"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dirs = { package = "libreget-mobile-dirs-shim", path = "../libreget-mobile-dirs-shim" }
 sanitize-filename = "0.6"
+rand = "0.10.0"
 url = "2"
 filetime = "0.2.27"
 os_info = "3"

@@ -3840,7 +3840,7 @@ pub async fn download_video(
         "--progress-template".to_string(),
         PROGRESS_TEMPLATE.to_string(),
         "-o".to_string(),
-        output_template,
+        output_template.clone(),
         "--skip-unavailable-fragments".to_string(),
     ]);
 
