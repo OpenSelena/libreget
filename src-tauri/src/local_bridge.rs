@@ -643,7 +643,7 @@ pub fn get_mcp_token(app: &AppHandle) -> Result<String, String> {
     load_or_create_mcp_token(app)
 }
 
-pub fn rotate_mcp_token(app: &AppHandle) -> Result<String, String> {
+pub fn rotate_mcp_token(_app: &AppHandle) -> Result<String, String> {
     let mut token = generate_token();
     while token == active_token().unwrap_or_default() || Some(&token) == active_mcp_token().as_ref()
     {

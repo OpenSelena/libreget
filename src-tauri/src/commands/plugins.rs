@@ -477,7 +477,7 @@ fn extract_plugin_zip_with_limits<R: std::io::Read + std::io::Seek>(
     let mut total_bytes: u64 = 0;
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let file = archive.by_index(i).map_err(|e| e.to_string())?;
         let entry_name = file.name().to_string();
         if is_zip_symlink(file.unix_mode()) || is_zip_special_entry(file.unix_mode()) {
             return Err(format!(
@@ -1066,16 +1066,16 @@ mod tests {
         let out = root.join("plugin");
         let big = vec![b'x'; 64];
 
-        let mut archive = archive(make_zip(&[("big.bin", &big)]));
-        let result = extract_plugin_zip_with_limits(&mut archive, &out, 256, 8, 1024);
+        let mut first = archive(make_zip(&[("big.bin", &big)]));
+        let result = extract_plugin_zip_with_limits(&mut first, &out, 256, 8, 1024);
         assert!(
             result.is_err(),
             "expected per-file rejection, got {result:?}"
         );
         assert!(!out.join("big.bin").exists());
 
-        let mut archive = archive(make_zip(&[("a.bin", &big[..8]), ("b.bin", &big[..8])]));
-        let result = extract_plugin_zip_with_limits(&mut archive, &out, 256, 16, 10);
+        let mut second = archive(make_zip(&[("a.bin", &big[..8]), ("b.bin", &big[..8])]));
+        let result = extract_plugin_zip_with_limits(&mut second, &out, 256, 16, 10);
         assert!(result.is_err(), "expected total rejection, got {result:?}");
         assert!(!out.join("b.bin").exists());
         let _ = std::fs::remove_dir_all(&root);
