@@ -681,8 +681,11 @@ async fn download_parallel_resumable(
                 let offset = i64::try_from(start).map_err(|_| {
                     anyhow::anyhow!("chunk offset {} overflows i64", start)
                 })?;
-                let limit = i32::try_from(expected_len.min(MAX_CHUNK_SIZE as u64))
-                    .unwrap_or(MAX_CHUNK_SIZE);
+                // Always request the full aligned chunk size: Telegram rejects
+                // unaligned limits with 400 LIMIT_INVALID. For the final
+                // chunk it returns only the remaining bytes, and the write
+                // below clamps to `expected_len`.
+                let limit = MAX_CHUNK_SIZE;
 
                 let mut attempts: u32 = 0;
                 loop {
