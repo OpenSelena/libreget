@@ -405,6 +405,15 @@ mod migracao_tests {
 mod discard_tests {
     use super::*;
 
+    // Os dois testes abaixo mexem no store global e rodam em paralelo sob
+    // `cargo test`: sem serializacao, o `discard_pending` de um apaga o item
+    // que o outro acabou de inserir e o teste falha de forma intermitente.
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn item(id: u64) -> RecoveryItem {
         RecoveryItem {
             id,
@@ -421,6 +430,7 @@ mod discard_tests {
 
     #[test]
     fn remove_pending_item_so_remove_quem_existe() {
+        let _guard = test_lock();
         test_data_dir();
         // Ids unicos deste teste: o store e global e outros testes podem
         // estar escrevendo nele em paralelo.
@@ -433,6 +443,7 @@ mod discard_tests {
 
     #[test]
     fn discard_pending_apaga_o_item_e_o_wal() {
+        let _guard = test_lock();
         let dir = test_data_dir().clone();
         const ID: u64 = 8_700_002;
         persist(item(ID));

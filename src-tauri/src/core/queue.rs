@@ -610,8 +610,10 @@ impl DownloadQueue {
 
     /// Tick de prazos do scheduler: cancela o token de quem esta
     /// rodando alem do `stop_at_ms` e expira quem esta na fila alem dele
-    /// (Queued -> Error nao-retryable + sai do recovery). Devolve os ids
-    /// expirados da fila.
+    /// (Queued -> Error nao-retryable). Devolve os ids expirados da fila para
+    /// o chamador tirar do recovery **fora** do lock da fila — o append do
+    /// WAL faz fsync sincrono e nao pode acontecer sob o mutex assincrono.
+    /// Esta funcao so muta `self.items` e tokens.
     pub fn expire_stop_at(&mut self, now: u64) -> Vec<u64> {
         let mut expired = Vec::new();
         for item in &mut self.items {
@@ -633,9 +635,6 @@ impl DownloadQueue {
                 }
                 _ => {}
             }
-        }
-        for id in &expired {
-            crate::core::recovery::remove_pending_item(*id);
         }
         expired
     }
@@ -2533,10 +2532,10 @@ pub fn start_scheduler(app: tauri::AppHandle) {
         loop {
             let state = app.state::<crate::AppState>();
             let queue = state.download_queue.clone();
-            let (has_due, wait_ms) = {
+            let (has_due, wait_ms, expired) = {
                 let mut q = queue.lock().await;
                 let now = now_ms();
-                let _ = q.expire_stop_at(now);
+                let expired = q.expire_stop_at(now);
                 let due = q.items.iter().any(|i| {
                     i.status == QueueStatus::Queued
                         && i.scheduled_at_ms.map(|t| now >= t).unwrap_or(false)
@@ -2552,8 +2551,13 @@ pub fn start_scheduler(app: tauri::AppHandle) {
                     .map(|d| d.saturating_sub(now))
                     .unwrap_or(15_000)
                     .clamp(50, 15_000);
-                (due, wait)
+                (due, wait, expired)
             };
+            // O guard da fila ja caiu: remover do recovery faz fsync no WAL
+            // e nao pode acontecer sob o mutex.
+            for id in expired {
+                crate::core::recovery::remove_pending_item(id);
+            }
             if has_due {
                 try_start_next(app.clone(), queue.clone()).await;
             }
@@ -2808,7 +2812,11 @@ mod scheduler_tests {
             .expect("item vencido");
         assert_eq!(still.status, QueueStatus::Queued);
 
-        // O tick expira: Error nao-retryable, fora do recovery, fora da fila.
+        // O tick expira: Error nao-retryable, fora da fila. `expire_stop_at`
+        // e puro em relacao ao recovery (so muta items/tokens e devolve os
+        // ids) — quem chama tira do recovery fora do lock da fila, entao
+        // este teste nao afirma nada sobre o store global, que o teste de
+        // discard pode estar limpando em paralelo.
         let expired = q.expire_stop_at(now);
         assert_eq!(expired, vec![8_800_001]);
         let item = q.items.iter().find(|i| i.id == 8_800_001).expect("item");
@@ -2819,12 +2827,6 @@ mod scheduler_tests {
             }
             other => panic!("vencido nao expirou: {other:?}"),
         }
-        assert!(
-            crate::core::recovery::list()
-                .iter()
-                .all(|r| r.id != 8_800_001),
-            "expirado continuou no recovery"
-        );
     }
 
     #[test]
