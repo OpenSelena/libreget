@@ -2035,9 +2035,11 @@ mod tests {
         let url = format!("http://{}/file.bin", addr);
         let output = temp_dir.join("file.bin");
         let part = part_path_for(&output);
-        // Partial file: first half present, but its last 64 bytes are wrong.
-        let mut partial = payload[..half].to_vec();
-        for b in &mut partial[half - 64..half] {
+        // Partial file: segment 0 is partially downloaded (still below `half`
+        // so a worker actually resumes it) and its last 64 bytes are wrong.
+        let already = half - 128;
+        let mut partial = payload[..already].to_vec();
+        for b in &mut partial[already - 64..already] {
             *b ^= 0xFF;
         }
         std::fs::write(&part, &partial).unwrap();
@@ -2053,7 +2055,7 @@ mod tests {
                 ResumeSegment {
                     begin: 0,
                     end: (half - 1) as u64,
-                    downloaded: half as u64,
+                    downloaded: already as u64,
                 },
                 ResumeSegment {
                     begin: half as u64,

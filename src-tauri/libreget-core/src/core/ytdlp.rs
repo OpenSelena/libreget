@@ -1108,19 +1108,70 @@ pub fn is_disallowed_ytdlp_flag(flag: &str) -> bool {
     }
 }
 
-pub(crate) fn merge_extra_flags(configured: &[String], explicit: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = configured
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && !is_disallowed_ytdlp_flag(s))
-        .map(String::from)
-        .collect();
-    for flag in explicit {
-        let trimmed = flag.trim();
-        if !trimmed.is_empty() && !is_disallowed_ytdlp_flag(trimmed) {
-            out.push(trimmed.to_string());
+fn blocked_flag_trailing_values(flag: &str) -> u8 {
+    let t = flag.trim();
+    if let Some(rest) = t.strip_prefix("--") {
+        if rest.contains('=') {
+            0
+        } else {
+            let name = rest.to_ascii_lowercase();
+            if !name.is_empty() && "alias".starts_with(&name) {
+                2
+            } else {
+                1
+            }
         }
+    } else if let Some(rest) = t.strip_prefix('-') {
+        // Walk the short-flag cluster: if the blocking value-taking flag
+        // (`-a`, `-o`, `-P`) sits at the very end, its value is the next argv
+        // token; if characters follow it, those characters already are its value.
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            if matches!(c, 'a' | 'o' | 'P') {
+                return u8::from(chars.next().is_none());
+            }
+        }
+        0
+    } else {
+        0
     }
+}
+
+fn push_allowed_extra_flags(out: &mut Vec<String>, args: &[String]) {
+    let mut skip_values: u8 = 0;
+    let mut after_terminator = false;
+    for raw in args {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if skip_values > 0 {
+            if !trimmed.starts_with('-') {
+                skip_values -= 1;
+                continue;
+            }
+            skip_values = 0;
+        }
+        if !after_terminator && trimmed == "--" {
+            after_terminator = true;
+            out.push(trimmed.to_string());
+            continue;
+        }
+        if !after_terminator && is_disallowed_ytdlp_flag(trimmed) {
+            // Drop both the disallowed flag and its separate value token(s)
+            // so a value like `node:C:\node.exe` is never left dangling as a
+            // positional URL argument.
+            skip_values = blocked_flag_trailing_values(trimmed);
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+}
+
+pub(crate) fn merge_extra_flags(configured: &[String], explicit: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    push_allowed_extra_flags(&mut out, configured);
+    push_allowed_extra_flags(&mut out, explicit);
     out
 }
 
@@ -6881,6 +6932,8 @@ ERROR: [youtube] abc123: Requested format is not available";
             &[
                 "--js-runtimes".to_string(),
                 "node:C:\\node.exe".to_string(),
+                "--concurrent-fragments".to_string(),
+                "4".to_string(),
                 "--extractor-args".to_string(),
                 "youtube:player_client=web_safari".to_string(),
             ],
@@ -6889,8 +6942,8 @@ ERROR: [youtube] abc123: Requested format is not available";
         assert_eq!(
             merged,
             vec![
-                "--js-runtimes".to_string(),
-                "node:C:\\node.exe".to_string(),
+                "--concurrent-fragments".to_string(),
+                "4".to_string(),
                 "--extractor-args".to_string(),
                 "youtube:player_client=web_safari".to_string(),
                 "--no-overwrites".to_string(),

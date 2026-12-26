@@ -406,7 +406,15 @@ mod tests {
         let mut builder = tar::Builder::new(enc);
         for (path, data) in entries {
             let mut header = tar::Header::new_gnu();
-            header.set_path(path).unwrap();
+            if path.contains("..") {
+                let raw = path.as_bytes();
+                assert!(raw.len() < 100);
+                let dst = &mut header.as_mut_bytes()[..100];
+                dst.fill(0);
+                dst[..raw.len()].copy_from_slice(raw);
+            } else {
+                header.set_path(path).unwrap();
+            }
             header.set_size(data.len() as u64);
             header.set_cksum();
             builder.append(&header, *data).unwrap();
