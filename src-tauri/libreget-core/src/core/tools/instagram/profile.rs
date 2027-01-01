@@ -132,10 +132,15 @@ pub async fn resolve_user(client: &IgClient, name_or_id: &str) -> Result<UserInf
     if name.chars().all(|c| c.is_ascii_digit()) {
         return user_by_id(client, &name).await;
     }
+    resolve_username(client, &name).await
+}
+
+/// Look up a normalized username from a URL, even if it consists only of digits.
+pub async fn resolve_username(client: &IgClient, name: &str) -> Result<UserInfo, IgError> {
     if let Ok(json) = client
         .get_json(
             "/api/v1/users/web_profile_info/",
-            &[("username", name.clone())],
+            &[("username", name.to_owned())],
         )
         .await
     {
@@ -159,7 +164,7 @@ pub async fn resolve_user(client: &IgClient, name_or_id: &str) -> Result<UserInf
     let json = client
         .get_json(
             "/api/v1/web/search/topsearch/",
-            &[("query", name.clone()), ("context", "blended".into())],
+            &[("query", name.to_owned()), ("context", "blended".into())],
         )
         .await?;
     let users = json

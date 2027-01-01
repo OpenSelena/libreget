@@ -7,6 +7,7 @@ use libreget_core::core::registry::PlatformRegistry;
 use libreget_core::core::ytdlp;
 use libreget_core::models::media::{DownloadOptions, MediaInfo};
 use libreget_core::models::settings::ProxySettings;
+use libreget_core::platforms::instagram::IncompleteCarousel;
 use libreget_core::platforms::{
     BilibiliDownloader, BlueskyDownloader, DirectFileDownloader, DouyinDownloader, GdocsDownloader,
     GenericYtdlpDownloader, InstagramDownloader, P2pDownloader, PinterestDownloader,
@@ -137,34 +138,55 @@ pub fn extract_url(input: &str) -> &str {
     trimmed
 }
 
+pub struct ResolvedMedia {
+    pub platform: Arc<dyn PlatformDownloader>,
+    pub info: MediaInfo,
+    pub story_id: Option<String>,
+}
+
 pub async fn resolve_media_info(
     registry: &PlatformRegistry,
     raw_url: &str,
-) -> Result<(Arc<dyn PlatformDownloader>, MediaInfo)> {
+) -> Result<ResolvedMedia> {
     let url = extract_url(raw_url);
     let platform = registry
         .find_platform(url)
         .unwrap_or_else(|| Arc::new(GenericYtdlpDownloader::new()));
 
-    match platform.get_media_info(url).await {
-        Ok(info) => Ok((platform, info)),
+    if platform.name() == "instagram" {
+        if let Some((username, id)) = InstagramDownloader::story_target(url)? {
+            let (info, story_id) = super::instagram::resolve_story(&username, &id).await?;
+            return Ok(ResolvedMedia {
+                platform,
+                info,
+                story_id: Some(story_id),
+            });
+        }
+    }
+
+    let (platform, info) = match platform.get_media_info(url).await {
+        Ok(info) => (platform, info),
+        Err(error) if error.is::<IncompleteCarousel>() => return Err(error),
         Err(primary_error)
             if platform.name() != "generic" && GenericYtdlpDownloader::new().can_handle(url) =>
         {
             let generic: Arc<dyn PlatformDownloader> = Arc::new(GenericYtdlpDownloader::new());
-            match generic.get_media_info(url).await {
-                Ok(info) => Ok((generic, info)),
-                Err(fallback_error) => Err(fallback_error).with_context(|| {
-                    format!(
-                        "{} extractor failed first: {}; generic fallback also failed",
-                        platform.name(),
-                        primary_error
-                    )
-                }),
-            }
+            let info = generic.get_media_info(url).await.with_context(|| {
+                format!(
+                    "{} extractor failed first: {}; generic fallback also failed",
+                    platform.name(),
+                    primary_error
+                )
+            })?;
+            (generic, info)
         }
-        Err(error) => Err(error),
-    }
+        Err(error) => return Err(error),
+    };
+    Ok(ResolvedMedia {
+        platform,
+        info,
+        story_id: None,
+    })
 }
 
 /// Turns `--format` into a yt-dlp format selector and extra flags.

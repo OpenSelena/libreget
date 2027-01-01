@@ -28,6 +28,11 @@ struct CarouselItem {
     is_video: bool,
 }
 
+/// A video-only fallback would silently omit the photos in this post.
+#[derive(Debug, thiserror::Error)]
+#[error("Instagram did not return every item in the carousel")]
+pub struct IncompleteCarousel;
+
 struct GqlParams {
     csrf_token: String,
     device_id: String,
@@ -84,9 +89,13 @@ impl InstagramDownloader {
         let parsed = url::Url::parse(url).ok()?;
         let segments: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
 
-        match segments.first() {
-            Some(&"p") | Some(&"reel") | Some(&"reels") | Some(&"tv") => {
-                segments.get(1).map(|s| s.to_string())
+        match segments.as_slice() {
+            ["p" | "reel" | "reels" | "tv", code, ..] | [_, "p", code, ..]
+                if code
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) =>
+            {
+                Some(code.to_string())
             }
             _ => None,
         }
@@ -106,9 +115,38 @@ impl InstagramDownloader {
     fn is_story_url(url: &str) -> bool {
         if let Ok(parsed) = url::Url::parse(url) {
             let path = parsed.path().to_lowercase();
-            return path.starts_with("/stories/");
+            return path == "/stories" || path.starts_with("/stories/");
         }
         false
+    }
+
+    /// Once the URL identifies a Story, never let an invalid or missing ID
+    /// turn into an account-wide request through a generic downloader.
+    pub fn story_target(url: &str) -> anyhow::Result<Option<(String, String)>> {
+        if !Self::is_story_url(url) {
+            return Ok(None);
+        }
+        let parsed = url::Url::parse(url)?;
+        let path = parsed.path().strip_suffix('/').unwrap_or(parsed.path());
+        let parts: Vec<_> = path.split('/').collect();
+        if let ["", "stories", user, id] = parts.as_slice() {
+            if matches!(
+                parsed.host_str(),
+                Some("instagram.com" | "www.instagram.com" | "m.instagram.com")
+            ) && !user.eq_ignore_ascii_case("highlights")
+                && !user.is_empty()
+                && user
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.'))
+                && id.bytes().all(|c| c.is_ascii_digit())
+                && id
+                    .parse::<u64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == *id)
+            {
+                return Ok(Some((user.to_ascii_lowercase(), id.to_string())));
+            }
+        }
+        anyhow::bail!("Expected an individual Instagram Story URL /stories/USERNAME/NUMERIC_ID/")
     }
 
     fn is_reel_url(url: &str) -> bool {
@@ -457,12 +495,62 @@ impl InstagramDownloader {
             .send()
             .await?;
 
-        let html = response.text().await?;
+        let html = response.error_for_status()?.text().await?;
+        Self::parse_embed(&html, post_id)
+    }
 
-        if let Some(json_str) = Self::regex_extract(r#""init",\[\],\[(.*?)\]\],"#, &html) {
-            if let Ok(embed_data) = serde_json::from_str::<serde_json::Value>(&json_str) {
-                if let Some(context_json) = embed_data.get("contextJSON").and_then(|v| v.as_str()) {
-                    let context: serde_json::Value = serde_json::from_str(context_json)?;
+    fn embed_photo(html: &str, post_id: &str) -> Option<String> {
+        // A simple photo embed has null contextJSON. Only accept the post image
+        // when the page explicitly identifies this shortcode as a GraphImage.
+        // The same image class is also used for video and carousel covers.
+        let marker = html.find(r#"data-media-type=""#)?;
+        let start = html[..marker].rfind('<')?;
+        let (tag, body) = html[start..].split_once('>')?;
+        if !tag.contains(r#"data-media-type="GraphImage""#) {
+            return None;
+        }
+        let id = Self::regex_extract(r#"data-media-id="(\d+)""#, tag)?
+            .parse()
+            .ok()?;
+        if crate::core::tools::instagram::pk_to_shortcode(id) != post_id {
+            return None;
+        }
+        let image =
+            Self::regex_extract(r#"(<img\b[^>]*\sclass="EmbeddedMediaImage"[^>]*>)"#, body)?;
+        let src = Self::regex_extract(r#"\ssrc="([^"]+)""#, &image)?.replace("&amp;", "&");
+        let url = url::Url::parse(&src).ok()?;
+        let host = url.host_str()?;
+        (url.scheme() == "https"
+            && (host.ends_with(".cdninstagram.com") || host.ends_with(".fbcdn.net")))
+        .then_some(src)
+    }
+
+    fn parse_embed(html: &str, post_id: &str) -> anyhow::Result<serde_json::Value> {
+        if let Some(src) = Self::embed_photo(html, post_id) {
+            return Ok(serde_json::json!({"display_url": src}));
+        }
+
+        // Read one JSON value, independent of the surrounding script's
+        // array nesting or the modules that follow the embed.
+        for tail in html.split(r#""contextJSON""#).skip(1) {
+            let Some(value) = tail.trim_start().strip_prefix(':') else {
+                continue;
+            };
+            let mut parser = serde_json::Deserializer::from_str(value).into_iter::<String>();
+            if let Some(Ok(raw)) = parser.next() {
+                let context: serde_json::Value = serde_json::from_str(&raw)?;
+                if [
+                    "/context/shortcode",
+                    "/gql_data/shortcode_media/shortcode",
+                    "/gql_data/xdt_shortcode_media/shortcode",
+                ]
+                .iter()
+                .all(|key| {
+                    context
+                        .pointer(key)
+                        .and_then(|v| v.as_str())
+                        .is_none_or(|s| s == post_id)
+                }) {
                     return Ok(context);
                 }
             }
@@ -470,7 +558,7 @@ impl InstagramDownloader {
 
         if let Some(json_str) = Self::regex_extract(
             r#"window\.__additionalDataLoaded\('extra',\s*(\{.*?\})\s*\)"#,
-            &html,
+            html,
         ) {
             let data: serde_json::Value = serde_json::from_str(&json_str)?;
             return Ok(data);
@@ -517,12 +605,11 @@ impl InstagramDownloader {
             if let Some(edges) = sidecar.get("edges").and_then(|v| v.as_array()) {
                 let items: Vec<CarouselItem> = edges
                     .iter()
-                    .filter_map(|edge| {
+                    .map(|edge| {
                         let node = edge.get("node")?;
-                        let is_video = node
-                            .get("is_video")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false);
+                        let is_video = node["is_video"] == true
+                            || node["__typename"] == "GraphVideo"
+                            || node["video_url"].is_string();
 
                         let url = if is_video {
                             node.get("video_url").and_then(|v| v.as_str())
@@ -530,17 +617,29 @@ impl InstagramDownloader {
                             node.get("display_url").and_then(|v| v.as_str())
                         }?;
 
+                        if url.is_empty() {
+                            return None;
+                        }
                         Some(CarouselItem {
                             url: url.to_string(),
                             is_video,
                         })
                     })
-                    .collect();
+                    .collect::<Option<_>>()
+                    .ok_or(IncompleteCarousel)?;
 
-                if !items.is_empty() {
+                if !items.is_empty()
+                    && sidecar["count"]
+                        .as_u64()
+                        .is_none_or(|n| n == items.len() as u64)
+                {
                     return Ok(InstagramMedia::Carousel { items });
                 }
             }
+            return Err(IncompleteCarousel.into());
+        }
+        if data["__typename"] == "GraphSidecar" {
+            return Err(IncompleteCarousel.into());
         }
 
         if let Some(video_url) = data.get("video_url").and_then(|v| v.as_str()) {
@@ -550,6 +649,9 @@ impl InstagramDownloader {
             });
         }
 
+        if data["is_video"] == true || data["__typename"] == "GraphVideo" {
+            return Err(anyhow!("No media found in post"));
+        }
         if let Some(display_url) = data.get("display_url").and_then(|v| v.as_str()) {
             return Ok(InstagramMedia::Single {
                 url: display_url.to_string(),
@@ -558,6 +660,19 @@ impl InstagramDownloader {
         }
 
         Err(anyhow!("No media found in post"))
+    }
+
+    /// Ordered paths used for both the actual downloads and CLI JSON.
+    pub fn carousel_paths(info: &MediaInfo, opts: &DownloadOptions) -> Vec<std::path::PathBuf> {
+        let stem = sanitize_filename::sanitize(&info.title);
+        info.available_qualities
+            .iter()
+            .enumerate()
+            .map(|(i, quality)| {
+                opts.output_dir
+                    .join(format!("{}_{}.{}", stem, i + 1, quality.format))
+            })
+            .collect()
     }
 
     fn instagram_headers() -> reqwest::header::HeaderMap {
@@ -644,11 +759,28 @@ impl InstagramDownloader {
     }
 
     fn extract_media_from_embed(data: &serde_json::Value) -> anyhow::Result<InstagramMedia> {
-        if let Some(video_url) = data.get("gql_data").and_then(|g| {
+        let media = data.get("gql_data").and_then(|g| {
             g.get("shortcode_media")
                 .or_else(|| g.get("xdt_shortcode_media"))
-        }) {
-            return Self::extract_media_from_gql(video_url);
+        });
+        // The embed can identify a cover even when the inner media has no type.
+        match data.pointer("/context/type").and_then(|v| v.as_str()) {
+            Some("GraphSidecar")
+                if media.is_none_or(|m| m.get("edge_sidecar_to_children").is_none()) =>
+            {
+                return Err(IncompleteCarousel.into());
+            }
+            Some("GraphVideo")
+                if media.unwrap_or(data)["video_url"]
+                    .as_str()
+                    .is_none_or(str::is_empty) =>
+            {
+                return Err(anyhow!("No video found in embed"));
+            }
+            _ => {}
+        }
+        if let Some(media) = media {
+            return Self::extract_media_from_gql(media);
         }
 
         if let Some(video_url) = data.get("video_url").and_then(|v| v.as_str()) {
@@ -712,46 +844,58 @@ impl PlatformDownloader for InstagramDownloader {
             Self::extract_post_id(url).ok_or_else(|| anyhow!("Could not extract post ID"))?
         };
 
-        if let Ok(info) = self.fallback_ytdlp(url, &post_id).await {
-            return Ok(info);
-        }
-
         let filename_base = format!("instagram_{}", post_id);
 
+        // yt-dlp can return only the video entries in a mixed carousel.
+        // Prefer a complete native post, but keep video format selection.
+        let reel = Self::is_reel_url(url);
+        let mut video_error = None;
+        if reel {
+            match self.fallback_ytdlp(url, &post_id).await {
+                Ok(info) => return Ok(info),
+                Err(error) => video_error = Some(error),
+            }
+        }
         let embed_result = self.request_embed(&post_id).await;
-        let media = match &embed_result {
-            Ok(data) => Self::extract_media_from_embed(data),
-            Err(_) => match self.request_gql(&post_id).await {
-                Ok(data) => Self::extract_media_from_gql(&data),
+        let embedded = embed_result
+            .as_ref()
+            .ok()
+            .map(Self::extract_media_from_embed);
+        let media = match embedded {
+            Some(Ok(media)) => media,
+            Some(Err(error)) if error.is::<IncompleteCarousel>() => return Err(error),
+            _ => match self
+                .request_gql(&post_id)
+                .await
+                .and_then(|data| Self::extract_media_from_gql(&data))
+            {
+                Ok(media) => media,
+                Err(error) if error.is::<IncompleteCarousel>() => return Err(error),
                 Err(_) => {
-                    return self.fallback_ytdlp(url, &post_id).await;
+                    return match video_error {
+                        Some(error) => Err(error),
+                        None => self.fallback_ytdlp(url, &post_id).await,
+                    }
                 }
             },
         };
-
-        let media = match media {
-            Ok(m) => m,
-            Err(_) => {
-                return self.fallback_ytdlp(url, &post_id).await;
+        if !reel && matches!(media, InstagramMedia::Single { is_video: true, .. }) {
+            if let Ok(info) = self.fallback_ytdlp(url, &post_id).await {
+                return Ok(info);
             }
-        };
+        }
 
-        // Instagram embed metadata can expose only a Reel's display_url,
-        // which is the cover image rather than the video. In that case,
-        // use yt-dlp to resolve and download the actual video streams.
-        if Self::is_reel_url(url)
-            && matches!(
-                &media,
+        // A Reel's display_url alone is a cover. Preserve the video error.
+        if let Some(error) = video_error {
+            if matches!(
+                media,
                 InstagramMedia::Single {
                     is_video: false,
                     ..
                 }
-            )
-        {
-            tracing::debug!(
-                "[instagram] Reel embed returned only a display image; falling back to yt-dlp"
-            );
-            return self.fallback_ytdlp(url, &post_id).await;
+            ) {
+                return Err(error);
+            }
         }
 
         let author = embed_result
@@ -843,7 +987,7 @@ impl PlatformDownloader for InstagramDownloader {
 
         let count = info.available_qualities.len();
 
-        if count == 1 {
+        if count == 1 && info.media_type != MediaType::Carousel {
             let quality = info.available_qualities.first().unwrap();
 
             let filename = format!(
@@ -876,7 +1020,7 @@ impl PlatformDownloader for InstagramDownloader {
                     });
                 }
                 Err(e) => {
-                    if Self::is_html_block_error(&e) {
+                    if info.media_type == MediaType::Video && Self::is_html_block_error(&e) {
                         if let Some(post_url) = Self::resolve_fallback_post_url(info, opts) {
                             tracing::warn!(
                                 "[instagram] direct CDN fetch returned HTML for {}; falling back to yt-dlp",
@@ -893,21 +1037,18 @@ impl PlatformDownloader for InstagramDownloader {
         let mut total_bytes = 0u64;
         let mut last_path = opts.output_dir.clone();
 
-        for (i, quality) in info.available_qualities.iter().enumerate() {
-            let filename = format!(
-                "{}_{}.{}",
-                sanitize_filename::sanitize(&info.title),
-                i + 1,
-                quality.format,
-            );
-            let output = opts.output_dir.join(&filename);
-            let (tx, _rx) = mpsc::channel(8);
+        let paths = Self::carousel_paths(info, opts);
+        for (i, (quality, output)) in info.available_qualities.iter().zip(paths).enumerate() {
+            // Report overall progress below. An undrained receiver would
+            // block large files once the per-file progress channel fills.
+            let (tx, rx) = mpsc::channel(1);
+            drop(rx);
 
             let mut hdr_map = Self::instagram_headers();
             crate::core::http_client::inject_ua_header(&mut hdr_map, opts.user_agent.as_deref());
             let headers = Some(hdr_map);
 
-            match download_direct_with_headers(
+            let bytes = download_direct_with_headers(
                 &self.client,
                 &quality.url,
                 &output,
@@ -915,30 +1056,11 @@ impl PlatformDownloader for InstagramDownloader {
                 headers,
                 Some(&opts.cancel_token),
             )
-            .await
-            {
-                Ok(bytes) => {
-                    total_bytes += bytes;
-                    last_path = output;
-
-                    let percent = ((i + 1) as f64 / count as f64) * 100.0;
-                    let _ = progress.send(ProgressUpdate::percent(percent)).await;
-                }
-                Err(e) => {
-                    if Self::is_html_block_error(&e) {
-                        if let Some(post_url) = Self::resolve_fallback_post_url(info, opts) {
-                            tracing::warn!(
-                                "[instagram] carousel item {}/{} returned HTML for {}; falling back to yt-dlp for full post",
-                                i + 1,
-                                count,
-                                post_url
-                            );
-                            return Self::ytdlp_download_post(&post_url, opts, progress).await;
-                        }
-                    }
-                    return Err(e);
-                }
-            }
+            .await?;
+            total_bytes += bytes;
+            last_path = output;
+            let percent = ((i + 1) as f64 / count as f64) * 100.0;
+            let _ = progress.send(ProgressUpdate::percent(percent)).await;
         }
 
         Ok(DownloadResult {
@@ -955,6 +1077,129 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn story_requires_a_single_numeric_media_id() {
+        let target = InstagramDownloader::story_target;
+        assert_eq!(
+            target("https://www.instagram.com/stories/00123/456/").unwrap(),
+            Some(("00123".into(), "456".into()))
+        );
+        assert_eq!(
+            target("https://www.instagram.com/stories/Alice.a/3811480328699137079/?x=1").unwrap(),
+            Some(("alice.a".into(), "3811480328699137079".into()))
+        );
+        for path in [
+            "stories",
+            "stories/alice/",
+            "stories/alice/0",
+            "stories/alice/bad",
+            "stories/alice/1/2",
+            "stories/highlights/7",
+            "stories//7",
+        ] {
+            assert!(target(&format!("https://www.instagram.com/{path}")).is_err());
+        }
+        let url = "https://www.instagram.com/alice/p/ABc_1-/";
+        assert!(target(url).unwrap().is_none());
+        assert_eq!(
+            InstagramDownloader::extract_post_id(url).as_deref(),
+            Some("ABc_1-")
+        );
+    }
+
+    #[test]
+    fn simple_photo_matches_post_id_and_skips_avatar_and_video_covers() {
+        let html = r#"<div data-media-type="GraphImage" data-media-id="123">
+          <img src="https://example.org/avatar.jpg">
+          <img class="EmbeddedMediaImage" alt="Photo" src="https://scontent.cdninstagram.com/photo.jpg?a=1&amp;b=2">
+          </div><script>["init",[],[{"contextJSON":null}]],[]</script>"#;
+        let data = InstagramDownloader::parse_embed(html, "B7").unwrap();
+        let media = InstagramDownloader::extract_media_from_embed(&data).unwrap();
+        assert!(
+            matches!(media, InstagramMedia::Single { url, is_video: false }
+            if url == "https://scontent.cdninstagram.com/photo.jpg?a=1&b=2")
+        );
+        assert!(InstagramDownloader::parse_embed(html, "B8").is_err());
+        for other in ["GraphVideo", "GraphSidecar"] {
+            assert!(
+                InstagramDownloader::parse_embed(&html.replace("GraphImage", other), "B7").is_err()
+            );
+        }
+        assert!(InstagramDownloader::parse_embed(
+            &html.replace("cdninstagram.com", "example.org"),
+            "B7"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn embed_context_rejects_video_and_sidecar_covers_without_inner_type() {
+        for kind in ["GraphVideo", "GraphSidecar"] {
+            let mut data = serde_json::json!({
+                "context": {"type": kind},
+                "display_url": "cover.jpg"
+            });
+            for key in [None, Some("shortcode_media"), Some("xdt_shortcode_media")] {
+                if let Some(key) = key {
+                    data["gql_data"] = serde_json::json!({(key): {"display_url": "cover.jpg"}});
+                }
+                let result = InstagramDownloader::extract_media_from_embed(&data);
+                assert!(
+                    matches!(result, Err(e) if e.is::<IncompleteCarousel>() == (kind == "GraphSidecar"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rich_embed_preserves_mixed_carousel_order_and_ignores_cover() {
+        let context = serde_json::json!({
+            "context": {"type": "GraphSidecar", "shortcode": "B7"},
+            "gql_data": {"shortcode_media": {
+                "display_url": "cover.jpg",
+                "edge_sidecar_to_children": {"edges": [
+                    {"node":{"is_video":false,"display_url":"1.jpg"}},
+                    {"node":{"is_video":true,"display_url":"poster.jpg","video_url":"2.mp4"}},
+                    {"node":{"is_video":false,"display_url":"3.jpg"}}
+                ]}
+            }}
+        });
+        let init = serde_json::json!({"contextJSON":context.to_string()});
+        let html = format!(r#"[["PolarisEmbedSimple","init",[],[{init}]],["other"]]"#);
+        let data = InstagramDownloader::parse_embed(&html, "B7").unwrap();
+        let InstagramMedia::Carousel { items } =
+            InstagramDownloader::extract_media_from_embed(&data).unwrap()
+        else {
+            panic!("expected a carousel")
+        };
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| (i.url.as_str(), i.is_video))
+                .collect::<Vec<_>>(),
+            [("1.jpg", false), ("2.mp4", true), ("3.jpg", false)]
+        );
+        assert!(InstagramDownloader::parse_embed(&html, "other").is_err());
+    }
+
+    #[test]
+    fn incomplete_sidecar_does_not_return_a_cover_or_partial_album() {
+        let invalid = serde_json::json!({
+            "display_url": "cover.jpg",
+            "edge_sidecar_to_children": {"edges": [
+                {"node":{"display_url":"1.jpg"}},
+                {"node":{"is_video":true,"display_url":"poster.jpg"}}
+            ]}
+        });
+        let truncated = serde_json::json!({"edge_sidecar_to_children": {
+            "count":2, "edges":[{"node":{"display_url":"1.jpg"}}]
+        }});
+        for data in [invalid, truncated] {
+            let result = InstagramDownloader::extract_media_from_gql(&data);
+            assert!(matches!(result, Err(e) if e.is::<IncompleteCarousel>()));
+        }
+    }
 
     fn make_opts(page_url: Option<&str>) -> DownloadOptions {
         DownloadOptions {

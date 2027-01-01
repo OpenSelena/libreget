@@ -691,6 +691,10 @@ libreget-cli import-cookies cookies.txt                # Netscape 形式
 
 グローバルフラグ: `--json`、`--proxy <url>`。
 
+Instagram では投稿の URL `https://www.instagram.com/p/SHORTCODE/` または個別のストーリーズの URL `https://www.instagram.com/stories/USERNAME/NUMERIC_ID/` を指定します。ストーリーズを閲覧できるアカウントをデフォルトのアカウントとしてインポートしてください。対象が見つからない場合、期限切れの場合、一意に特定できない場合は、アカウントのストーリーズを一括ダウンロードせずにエラーで終了します。Instagram からの直接ダウンロードでは `--audio-only` は使えません。
+
+`libreget-cli --json info URL` でダウンロード前に種類を確認できます。写真は `Photo`、カルーセルは `Carousel` と表示され、カルーセルの項目数は `format_count` に入ります。カルーセルの `--json download` の最終レコードには、投稿順のファイルパス一覧が `file_paths` に、最後のファイルのパスが `file_path` に入ります。個別のストーリーズでは、どちらのコマンドも確認済みの `story_id` を 10 進数の文字列で返します。
+
 ---
 
 ## ソースからのビルド

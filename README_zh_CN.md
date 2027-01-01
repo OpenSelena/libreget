@@ -690,6 +690,10 @@ libreget-cli import-cookies cookies.txt                # Netscape 格式
 
 全局参数：`--json` 与 `--proxy <url>`。
 
+下载 Instagram 内容时，请使用帖子链接 `https://www.instagram.com/p/SHORTCODE/` 或单条快拍（Story）链接 `https://www.instagram.com/stories/USERNAME/NUMERIC_ID/`。要下载快拍，请将有权查看该快拍的账号导入为默认账号。如果快拍不存在、已过期或无法唯一确定，命令会报错退出，不会下载该账号的全部快拍。直接从 Instagram 下载时不支持 `--audio-only`。
+
+下载前可运行 `libreget-cli --json info URL` 查看媒体类型。照片返回 `Photo`，轮播帖返回 `Carousel`，并在 `format_count` 中给出项目数量。下载轮播帖时，`--json download` 的最后一条记录会在 `file_paths` 中按发布顺序列出文件路径，`file_path` 则保留最后一个文件的路径。对于单条快拍，两个命令都会以十进制数字字符串的形式返回已核实的 `story_id`。
+
 ---
 
 ## 从源码构建

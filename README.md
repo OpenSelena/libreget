@@ -691,6 +691,10 @@ libreget-cli import-cookies cookies.txt                # Netscape format
 
 Global flags: `--json` and `--proxy <url>`.
 
+For Instagram, use a post link such as `https://www.instagram.com/p/SHORTCODE/` or an individual Story link such as `https://www.instagram.com/stories/USERNAME/NUMERIC_ID/`. Stories require an account with access, imported as the default account. Missing, expired or ambiguous Stories fail without downloading the account feed. Direct Instagram downloads do not support `--audio-only`.
+
+Run `libreget-cli --json info URL` to check the media type before downloading. Photos report `Photo`. Carousels report `Carousel` and the number of items in `format_count`. The final `--json download` record lists the ordered `file_paths` for a carousel and keeps `file_path` for the last item. Both commands return the verified `story_id` as a decimal string for an individual Story.
+
 ---
 
 ## Build from source

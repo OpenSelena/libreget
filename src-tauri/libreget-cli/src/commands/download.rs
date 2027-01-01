@@ -3,7 +3,9 @@ use indicatif::{ProgressBar, ProgressStyle};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
+use libreget_core::models::media::MediaType;
 use libreget_core::models::progress::ProgressUpdate;
+use libreget_core::platforms::InstagramDownloader;
 
 use crate::commands::common;
 use crate::output;
@@ -53,7 +55,18 @@ pub async fn execute(
     tokio::fs::create_dir_all(&output_path).await.ok();
 
     let registry = common::core_platform_registry();
-    let (platform, info) = common::resolve_media_info(&registry, &url).await?;
+    let common::ResolvedMedia {
+        platform,
+        info,
+        story_id,
+    } = common::resolve_media_info(&registry, &url).await?;
+
+    if audio_only
+        && platform.name() == "instagram"
+        && !info.available_qualities.iter().any(|q| q.format == "ytdlp")
+    {
+        anyhow::bail!("--audio-only is unsupported for direct Instagram downloads");
+    }
 
     if !json_mode {
         pb.set_message(format!(
@@ -104,7 +117,7 @@ pub async fn execute(
     match result {
         Ok(dl_result) => {
             if output::is_json_mode() {
-                let json = serde_json::json!({
+                let mut json = serde_json::json!({
                     "type": "complete",
                     "success": true,
                     "platform": platform.name(),
@@ -112,6 +125,13 @@ pub async fn execute(
                     "size": dl_result.file_size_bytes,
                     "duration": dl_result.duration_seconds,
                 });
+                if let Some(id) = story_id {
+                    json["story_id"] = id.into();
+                }
+                if platform.name() == "instagram" && info.media_type == MediaType::Carousel {
+                    json["file_paths"] =
+                        serde_json::json!(InstagramDownloader::carousel_paths(&info, &opts));
+                }
                 println!("{}", json);
             } else {
                 println!("✓ Downloaded to: {}", dl_result.file_path.display());

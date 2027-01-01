@@ -8,10 +8,14 @@ pub async fn execute(url: String, proxy: Option<String>) -> Result<()> {
     let url = common::extract_url(&url).to_string();
 
     let registry = common::core_platform_registry();
-    let (platform, info) = common::resolve_media_info(&registry, &url).await?;
+    let common::ResolvedMedia {
+        platform,
+        info,
+        story_id,
+    } = common::resolve_media_info(&registry, &url).await?;
 
     if output::is_json_mode() {
-        let json = serde_json::json!({
+        let mut json = serde_json::json!({
             "url": url,
             "platform": platform.name(),
             "title": info.title,
@@ -22,6 +26,9 @@ pub async fn execute(url: String, proxy: Option<String>) -> Result<()> {
             "thumbnail_url": info.thumbnail_url,
             "file_size_bytes": info.file_size_bytes,
         });
+        if let Some(id) = story_id {
+            json["story_id"] = id.into();
+        }
         println!("{}", json);
     } else {
         println!("Platform: {}", platform.name());

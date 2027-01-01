@@ -690,6 +690,10 @@ libreget-cli import-cookies cookies.txt                # formato Netscape
 
 Flags globais: `--json` e `--proxy <url>`.
 
+Para o Instagram, use o link de uma publicação como `https://www.instagram.com/p/SHORTCODE/` ou de um Story individual como `https://www.instagram.com/stories/USERNAME/NUMERIC_ID/`. Para baixar Stories, importe como padrão uma conta com acesso ao conteúdo. Se o Story não for encontrado, tiver expirado ou houver mais de uma correspondência, o comando falha sem baixar todos os Stories da conta. Downloads diretos do Instagram não aceitam `--audio-only`.
+
+Use `libreget-cli --json info URL` para conferir o tipo de mídia antes de baixar. Fotos retornam `Photo`. Carrosséis retornam `Carousel` e a quantidade de itens em `format_count`. No último registro de `--json download` de um carrossel, `file_paths` lista os caminhos dos arquivos na ordem da publicação e `file_path` indica o último arquivo. Para um Story individual, os dois comandos retornam o `story_id` verificado como uma sequência de dígitos decimais em uma string.
+
 ---
 
 ## Compilar do código-fonte
