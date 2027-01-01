@@ -238,6 +238,7 @@ pub fn download_options(
         include_auto_subtitles: false,
         download_mode: audio_only.then(|| "audio".to_string()),
         audio_format: audio_only.then(|| format.clone()).flatten(),
+        audio_selection: None,
         format_id,
         referer: None,
         extra_headers: None,

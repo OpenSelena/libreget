@@ -19,6 +19,8 @@ pub struct RecoveryItem {
     pub quality: Option<String>,
     #[serde(default)]
     pub format_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_selection: Option<crate::models::media::AudioSelection>,
     #[serde(default)]
     pub referer: Option<String>,
 }
@@ -110,6 +112,7 @@ fn enqueued_record(item: &RecoveryItem, position: u32) -> crate::core::queue_wal
         quality: item.quality.clone(),
         download_mode: item.download_mode.clone(),
         format_id: item.format_id.clone(),
+        audio_selection: item.audio_selection.clone().map(Box::new),
         referer: item.referer.clone(),
         position,
     }
@@ -125,6 +128,7 @@ fn recovered_to_item(r: &crate::core::queue_wal::RecoveredItem) -> RecoveryItem 
         download_mode: r.download_mode.clone(),
         quality: r.quality.clone(),
         format_id: r.format_id.clone(),
+        audio_selection: r.audio_selection.clone(),
         referer: r.referer.clone(),
     }
 }
@@ -334,6 +338,31 @@ mod migracao_tests {
     }"#;
 
     #[test]
+    fn audio_selection_survives_wal_replay_and_compaction() {
+        use crate::core::queue_wal::{compact, decode_log, encode};
+        let legacy = replay(&json_para_registros(JSON_0_7_X));
+        let mut item = recovered_to_item(&legacy[1]);
+        assert!(item.audio_selection.is_none());
+        for (mode, video, output) in [("audio", None, Some("mp3")), ("auto", Some("137"), None)] {
+            item.download_mode = Some(mode.into());
+            item.format_id = video.map(str::to_owned);
+            item.audio_selection = Some(crate::models::media::AudioSelection {
+                format_id: Some("251-0".into()),
+                language: Some("es".into()),
+                kind: Some(crate::models::media::AudioTrackKind::Original),
+                output: output.map(str::to_owned),
+            });
+            let record = enqueued_record(&item, 0);
+            let (records, dropped) = decode_log(&(encode(&record).unwrap() + "\n"));
+            assert_eq!(dropped, 0);
+            let restored = recovered_to_item(&replay(&compact(&records))[0]);
+            assert_eq!(restored.download_mode, item.download_mode);
+            assert_eq!(restored.format_id, item.format_id);
+            assert_eq!(restored.audio_selection, item.audio_selection);
+        }
+    }
+
+    #[test]
     fn migracao_preserva_o_referer() {
         // O `Enqueued` do WAL nao tinha `referer` quando a #217 foi escrita.
         // Sem este teste, migrar teria descartado o campo em silencio, e o
@@ -424,6 +453,7 @@ mod discard_tests {
             download_mode: None,
             quality: None,
             format_id: None,
+            audio_selection: None,
             referer: None,
         }
     }

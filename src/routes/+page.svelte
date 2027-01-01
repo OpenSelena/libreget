@@ -6,6 +6,7 @@
   import BilibiliPreviewExtras from "$components/librebox/BilibiliPreviewExtras.svelte";
   import DownloadModeSelector from "$components/librebox/DownloadModeSelector.svelte";
   import QualityPicker from "$components/librebox/QualityPicker.svelte";
+  import AudioTrackPicker from "$components/librebox/AudioTrackPicker.svelte";
   import FormatSelector from "$components/librebox/FormatSelector.svelte";
   import CookieAccountPicker from "$components/librebox/CookieAccountPicker.svelte";
   import OutputLocationPicker from "$components/librebox/OutputLocationPicker.svelte";
@@ -20,6 +21,13 @@
   import HomeInspector from "$components/home/HomeInspector.svelte";
   import VideoOrListChoice from "$components/home/VideoOrListChoice.svelte";
   import { canonicalPlaylistUrl, videoOrListLink } from "$lib/home/video-or-list";
+  import {
+    audioOnly,
+    downloadFormatArgs,
+    isAudioStream,
+    type AudioOutput,
+    type FormatInfo,
+  } from "$lib/home/audio-track";
   import {
     type LibreState,
     type PlatformInfo,
@@ -50,22 +58,6 @@
     title: string;
   };
 
-  type FormatInfo = {
-    format_id: string;
-    ext: string;
-    resolution: string | null;
-    width: number | null;
-    height: number | null;
-    fps: number | null;
-    vcodec: string | null;
-    acodec: string | null;
-    filesize: number | null;
-    tbr: number | null;
-    has_video: boolean;
-    has_audio: boolean;
-    format_note: string | null;
-  };
-
   // Platforms whose content is downloaded via the Courses page (courses
   // plugin + logged-in account), not from a pasted URL.
   const COURSE_PLATFORMS = new Set(["hotmart", "udemy"]);
@@ -91,6 +83,14 @@
   let selectedTorrentFiles = $state<Set<number>>(new Set());
   let torrentLoading = $state(false);
   let selectedFormatId = $state<string | null>(null);
+  let audioStream = $state<FormatInfo | null>(null);
+  let audioFormatId = $derived(audioStream?.format_id ?? null);
+  let audioFormat = $state<AudioOutput>(null);
+  let singleYouTube = $derived(
+    libreState.kind === "detected" && libreState.info.platform === "youtube" &&
+    (libreState.info.content_type === "video" || libreState.info.content_type === "short" ||
+      (libreState.info.content_type === "playlist" && !wantsList(libreState.info)))
+  );
   let formats = $state<FormatInfo[]>([]);
   let loadingFormats = $state(false);
   let formatError = $state<string | null>(null);
@@ -98,7 +98,7 @@
   let referer = $state("");
 
   // Derived quality data from real yt-dlp format info.
-  // These update after the user loads formats via FormatSelector.
+  // Both the audio picker and the advanced format list use this response.
   let availableHeights = $derived(
     formats.length > 0
       ? [...new Set(
@@ -109,7 +109,7 @@
       : null
   );
   let hasAudioOnly = $derived(
-    formats.some(f => f.has_audio && !f.has_video)
+    !(singleYouTube && downloadMode === "mute") && formats.some(f => f.has_audio && !f.has_video)
   );
 
   type CookieAccount = {
@@ -398,6 +398,7 @@
     playlistEntries = [];
     selectedPlaylistItems = new Set();
     playlistLoading = false;
+    listChoice = "video";
     torrentEntries = [];
     selectedTorrentFiles = new Set();
     torrentLoading = false;
@@ -415,6 +416,8 @@
       downloadMode = savedMode === "audio" || savedMode === "mute" ? savedMode : "auto";
     }
     selectedFormatId = null;
+    audioStream = null;
+    audioFormat = null;
     formats = [];
     loadingFormats = false;
     formatError = null;
@@ -534,6 +537,7 @@
 
   function chooseVideoOrList(next: "video" | "list") {
     listChoice = next;
+    if (next === "list") selectedFormatId = null;
     if (next === "list" && playlistEntries.length === 0 && !playlistLoading) {
       loadPlaylistEntries(canonicalPlaylistUrl(url.trim()));
     }
@@ -656,6 +660,7 @@
     if (formats.length > 0) {
       formats = [];
       selectedFormatId = null;
+      audioStream = null;
       formatError = null;
       return;
     }
@@ -669,22 +674,56 @@
     const gen = ++formatFetchGeneration;
     try {
       const result = await invoke<FormatInfo[]>("get_media_formats", { url: targetUrl });
-      if (gen !== formatFetchGeneration) return;
+      if (gen !== formatFetchGeneration || url.trim() !== targetUrl) return;
       formats = result;
       if (result.length === 0) {
         formatError = $t("librebox.no_formats");
       }
     } catch (e: any) {
-      if (gen !== formatFetchGeneration) return;
+      if (gen !== formatFetchGeneration || url.trim() !== targetUrl) return;
       formats = [];
       const msg = typeof e === "string" ? e : e.message ?? "";
       formatError = msg ? translateBackendError(msg, $t) : $t("librebox.formats_error");
     } finally {
-      loadingFormats = false;
+      if (gen === formatFetchGeneration) loadingFormats = false;
     }
   }
 
+  function chooseAudioTrack(id: string | null) {
+    // Keep the selected stream's metadata. A later yt-dlp client can reuse its ID.
+    const stream = id && formats.find(f => f.format_id === id && isAudioStream(f));
+    if (id && !stream) {
+      showToast("error", $t("errors.format_unavailable") as string);
+      return;
+    }
+    audioStream = stream || null;
+    // A muxed format already contains audio and cannot be paired with another track.
+    if (id && formats.find(f => f.format_id === selectedFormatId)?.has_audio) {
+      selectedFormatId = null;
+    }
+  }
+
+  function changeDownloadMode() {
+    selectedFormatId = null;
+    if (!singleYouTube) return;
+    if (selectedQuality === "audio") selectedQuality = "best";
+    if (downloadMode === "mute") audioStream = null;
+  }
+
   function selectFormat(formatId: string) {
+    if (singleYouTube) {
+      const format = formats.find(f => f.format_id === formatId);
+      if (!format) return;
+      if (isAudioStream(format)) {
+        if (downloadMode !== "mute") chooseAudioTrack(formatId);
+        return;
+      }
+      if (format.has_audio) audioStream = null;
+      if (format.has_video && audioOnly(downloadMode, selectedQuality)) {
+        downloadMode = "auto";
+        if (selectedQuality === "audio") selectedQuality = "best";
+      }
+    }
     selectedFormatId = formatId;
   }
 
@@ -717,6 +756,7 @@
 
   async function handleAction() {
     if (libreState.kind !== "detected") return;
+    const detected = libreState;
     const info = libreState.info;
 
     if (COURSE_PLATFORMS.has(info.platform)) {
@@ -732,7 +772,9 @@
       return;
     }
 
-    const isPlaylist = wantsList(info) && playlistEntries.length > 0;
+    const list = wantsList(info);
+    const isPlaylist = list && playlistEntries.length > 0;
+    const currentUrl = isPlaylist ? canonicalPlaylistUrl(url.trim()) : url.trim();
     if (isPlaylist && selectedPlaylistItems.size === 0) {
       showToast("error", $t("librebox.playlist_none_selected") as string);
       return;
@@ -762,7 +804,6 @@
       outputDir = selected as string;
     }
 
-    const currentUrl = isPlaylist ? canonicalPlaylistUrl(url.trim()) : url.trim();
     const platform = info.platform;
 
     // B40: a regra do usuário decide antes de a gente perguntar de novo. Só
@@ -802,18 +843,27 @@
     } catch {
       // Aviso é cortesia: se falhar, o download segue como sempre seguiu.
     }
+    // The URL or list choice can change during the directory and rule checks.
+    if (libreState !== detected || list !== wantsList(info)) return;
     void invoke("record_media_snapshot", { url: currentUrl, snapshot }).catch(() => {});
 
+    const formatArgs = downloadFormatArgs({
+      singleYouTube,
+      mode: downloadMode,
+      quality: ruleQuality,
+      formatId: selectedFormatId,
+      audioStream,
+      audioFormat,
+    });
     libreState = { kind: "preparing", platform };
+    const preparing = libreState;
     url = "";
 
     try {
       await invoke<DownloadStarted>("download_from_url", {
         url: currentUrl,
         outputDir,
-        downloadMode: downloadMode === "auto" ? null : downloadMode,
-        quality: ruleQuality,
-        formatId: selectedFormatId,
+        ...formatArgs,
         referer: referer.trim() || null,
         cookieSlug: selectedCookieSlug,
         timeRange: buildTimeRange(),
@@ -822,6 +872,8 @@
         scheduledAt: toEpochMs(scheduleAt),
         stopAt: toEpochMs(scheduleStop),
       });
+      // An extension may have supplied a new link while this one was queued.
+      if (libreState !== preparing) return;
       persistLastDownloadOptions();
       clearMediaPreview();
       libreState = { kind: "idle" };
@@ -832,6 +884,10 @@
       }, 3000);
     } catch (e: any) {
       const msg = typeof e === "string" ? e : e.message ?? $t("librebox.error");
+      if (libreState !== preparing) {
+        showToast("error", translateBackendError(msg, $t));
+        return;
+      }
       libreState = {
         kind: "error",
         message: msg,
@@ -1284,9 +1340,22 @@
                   <details class="options-panel">
                     <summary class="options-toggle">{$t('librebox.options')}</summary>
                     <div class="options-content">
-                      <DownloadModeSelector bind:downloadMode onChange={() => { selectedFormatId = null; }} />
+                      <DownloadModeSelector bind:downloadMode canChooseAudioFormat={singleYouTube} onChange={changeDownloadMode} />
                       {#if downloadMode !== "audio"}
                         <QualityPicker bind:selectedQuality {selectedFormatId} {availableHeights} {hasAudioOnly} />
+                      {/if}
+                      {#if singleYouTube && downloadMode !== "mute"}
+                        <AudioTrackPicker
+                          {formats}
+                          loading={loadingFormats}
+                          error={formatError}
+                          onLoad={loadFormats}
+                          selected={audioFormatId}
+                          onChoose={chooseAudioTrack}
+                          audioOnly={audioOnly(downloadMode, selectedQuality)}
+                          defaultOutput={getSettings()?.download.music_audio_format}
+                          bind:output={audioFormat}
+                        />
                       {/if}
                       <OutputLocationPicker bind:selectedOutputDir />
                       {#if cookieAccounts.length > 1}
@@ -1333,9 +1402,11 @@
                           </div>
                           <FormatSelector
                             platform={libreState.info.platform}
-                            isPlaylist={libreState.info.content_type === "playlist"}
+                            isPlaylist={wantsList(libreState.info)}
                             bind:formats
                             bind:selectedFormatId
+                            selectedAudioFormatId={audioFormatId}
+                            muted={singleYouTube && downloadMode === "mute"}
                             {loadingFormats}
                             {formatError}
                             onLoadFormats={loadFormats}

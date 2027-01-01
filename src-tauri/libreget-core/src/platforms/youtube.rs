@@ -61,7 +61,10 @@ impl YouTubeDownloader {
             }
 
             let mut has_list = false;
-            let mut has_video = false;
+            // A shared youtu.be link carries the video ID in its path. As
+            // with watch?v=, the list only supplies playback context.
+            let mut has_video = matches!(parsed.host_str(), Some("youtu.be" | "www.youtu.be"))
+                && !parsed.path().trim_matches('/').is_empty();
             for (key, value) in parsed.query_pairs() {
                 if key == "list" && !value.is_empty() {
                     has_list = true;
@@ -230,6 +233,9 @@ mod tests {
         assert!(!YouTubeDownloader::is_playlist_url(
             "https://www.youtube.com/watch?v=abc123&list=PLxyz&index=2",
         ));
+        assert!(!YouTubeDownloader::is_playlist_url(
+            "https://youtu.be/abc123?list=PLxyz",
+        ));
     }
 
     #[test]
@@ -298,6 +304,10 @@ impl PlatformDownloader for YouTubeDownloader {
             .and_then(Self::extract_quality_height);
 
         if info.media_type == MediaType::Playlist {
+            anyhow::ensure!(
+                opts.audio_selection.is_none(),
+                "Audio selection requires a single YouTube video"
+            );
             return self
                 .download_playlist(info, opts, progress, &ytdlp_path, quality_height)
                 .await;
@@ -340,7 +350,10 @@ impl PlatformDownloader for YouTubeDownloader {
             opts.concurrent_fragments,
             opts.download_subtitles,
             &extra_flags,
-            opts.audio_format.as_deref(),
+            ytdlp::AudioOptions {
+                default_format: opts.audio_format.as_deref(),
+                selection: opts.audio_selection.as_ref(),
+            },
         )
         .await
     }

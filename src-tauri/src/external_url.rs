@@ -267,6 +267,7 @@ pub async fn queue_url_with_defaults(
             download_mode,
             None,
             None,
+            None,
             ext_referer,
             ext_headers,
             ext_page_url,

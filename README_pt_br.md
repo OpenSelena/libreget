@@ -184,6 +184,8 @@ No Windows, crie um arquivo vazio chamado `portable.txt` (ou `.portable`) ao lad
 2. Copie uma URL suportada, link magnet ou arquivo `.torrent`.
 3. Cole no campo da tela inicial. O LibreGet detecta o site, carrega título, miniatura e formatos disponíveis e inicia ao pressionar Enter.
 
+Para baixar um único vídeo do YouTube, abra **Opções** → **Áudio · Ver formatos**. Escolha o idioma e, se necessário, selecione um fluxo pela taxa de bits ou pelo ID. Baixe o vídeo com essa faixa ou mude para **Áudio** para salvá-la em MP3 ou M4A.
+
 A página Downloads lê velocidade, etapa e ETA diretamente do downloader ativo. Downloads interrompidos retomam de arquivos parciais. Hosts com limite de requisições usam retry com backoff, e a concorrência por host reduz quando recebe HTTP 429. Quando existe Python 3.10 ou mais novo instalado, o yt-dlp pode rodar como zipapp em vez de desempacotar o binário standalone a cada execução.
 
 <p align="center">

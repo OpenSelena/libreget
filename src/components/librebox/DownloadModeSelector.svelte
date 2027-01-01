@@ -1,7 +1,11 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
 
-  let { downloadMode = $bindable("auto" as "auto" | "audio" | "mute"), onChange = undefined } = $props();
+  let {
+    downloadMode = $bindable("auto" as "auto" | "audio" | "mute"),
+    canChooseAudioFormat = false,
+    onChange = undefined,
+  } = $props();
 </script>
 
 <div class="mode-group">
@@ -26,7 +30,7 @@
       <circle cx="6" cy="18" r="3" />
       <circle cx="18" cy="16" r="3" />
     </svg>
-    {$t('librebox.mode_audio')}
+    {$t(canChooseAudioFormat ? 'librebox.quality_audio' : 'librebox.mode_audio')}
   </button>
   <button
     class="mode-btn"

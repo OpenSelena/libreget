@@ -27,6 +27,8 @@ use tauri::{Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::models::media::AudioSelection;
+
 /// Cliente HTTP compartilhado, reconstruido quando o proxy global muda.
 ///
 /// A epoca e capturada **antes** de montar o cliente: se `init_proxy`
@@ -274,6 +276,7 @@ pub struct QueueItem {
     pub download_mode: Option<String>,
     pub quality: Option<String>,
     pub format_id: Option<String>,
+    pub audio_selection: Option<AudioSelection>,
     pub referer: Option<String>,
     pub extra_headers: Option<std::collections::HashMap<String, String>>,
     pub page_url: Option<String>,
@@ -408,6 +411,7 @@ impl DownloadQueue {
         download_mode: Option<String>,
         quality: Option<String>,
         format_id: Option<String>,
+        audio_selection: Option<AudioSelection>,
         referer: Option<String>,
         extra_headers: Option<std::collections::HashMap<String, String>>,
         page_url: Option<String>,
@@ -446,6 +450,7 @@ impl DownloadQueue {
             download_mode,
             quality,
             format_id,
+            audio_selection,
             referer,
             extra_headers,
             page_url,
@@ -494,6 +499,7 @@ impl DownloadQueue {
             download_mode: item.download_mode.clone(),
             quality: item.quality.clone(),
             format_id: item.format_id.clone(),
+            audio_selection: item.audio_selection.clone(),
             referer: item.referer.clone(),
         });
         self.items.push(item);
@@ -543,6 +549,7 @@ impl DownloadQueue {
                 download_mode: None,
                 quality: None,
                 format_id: None,
+                audio_selection: None,
                 referer: None,
                 extra_headers: None,
                 page_url: None,
@@ -1424,6 +1431,7 @@ async fn spawn_download_inner(
         download_mode,
         quality,
         format_id,
+        audio_selection,
         referer,
         extra_headers,
         page_url,
@@ -1450,6 +1458,7 @@ async fn spawn_download_inner(
             item.download_mode.clone(),
             item.quality.clone(),
             item.format_id.clone(),
+            item.audio_selection.clone(),
             item.referer.clone(),
             item.extra_headers.clone(),
             item.page_url.clone(),
@@ -1747,6 +1756,7 @@ async fn spawn_download_inner(
         include_auto_subtitles: settings.download.include_auto_subtitles,
         download_mode,
         audio_format,
+        audio_selection,
         format_id,
         referer,
         extra_headers,
@@ -2722,6 +2732,7 @@ mod scheduler_tests {
             None, // download_mode
             None, // quality
             None, // format_id
+            None, // audio_selection
             None, // referer
             None, // extra_headers
             None, // page_url

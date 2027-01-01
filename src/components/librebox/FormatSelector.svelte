@@ -1,29 +1,14 @@
 <script lang="ts">
-  import { t } from "$lib/i18n";
-
-  type FormatInfo = {
-    format_id: string;
-    ext: string;
-    resolution: string | null;
-    width: number | null;
-    height: number | null;
-    fps: number | null;
-    vcodec: string | null;
-    acodec: string | null;
-    filesize: number | null;
-    filesize_is_estimate?: boolean;
-    tbr: number | null;
-    has_video: boolean;
-    has_audio: boolean;
-    format_note: string | null;
-    audio_language?: string | null;
-  };
+  import { locale, t } from "$lib/i18n";
+  import { audioLanguage, type FormatInfo } from "$lib/home/audio-track";
 
   let {
     platform,
     isPlaylist = false,
-    formats = $bindable([]),
+    formats = $bindable<FormatInfo[]>([]),
     selectedFormatId = $bindable<string | null>(null),
+    selectedAudioFormatId = null as string | null,
+    muted = false,
     loadingFormats = false,
     formatError = null as string | null,
     onLoadFormats,
@@ -42,20 +27,6 @@
     if (bytes < 1024 * 1024) return `${prefix}${(bytes / 1024).toFixed(0)} KB`;
     if (bytes < 1024 * 1024 * 1024) return `${prefix}${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     return `${prefix}${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
-
-  const languageNames =
-    typeof Intl !== "undefined" && "DisplayNames" in Intl
-      ? new Intl.DisplayNames(undefined, { type: "language" })
-      : null;
-
-  function formatAudioLanguage(code: string | null | undefined): string | null {
-    if (!code) return null;
-    try {
-      return languageNames?.of(code) ?? code;
-    } catch {
-      return code;
-    }
   }
 
   function formatCodec(codec: string | null): string {
@@ -229,9 +200,12 @@
             <span>{$t('librebox.fmt_speed')}</span>
           </div>
           {#each formats as fmt (fmt.format_id)}
+            {@const selected = selectedFormatId === fmt.format_id || selectedAudioFormatId === fmt.format_id}
             <button
               class="format-row"
-              class:format-row-selected={selectedFormatId === fmt.format_id}
+              class:format-row-selected={selected}
+              aria-pressed={selected}
+              disabled={muted && !fmt.has_video}
               onclick={() => onSelectFormat(fmt.format_id)}
             >
               <span class="format-id">{fmt.format_id}</span>
@@ -250,7 +224,7 @@
               </span>
               <span class="format-vcodec">{formatCodec(fmt.vcodec)}</span>
               <span class="format-acodec">
-                {formatCodec(fmt.acodec)}{#if formatAudioLanguage(fmt.audio_language)}<span class="format-lang"> · {formatAudioLanguage(fmt.audio_language)}</span>{/if}
+                {formatCodec(fmt.acodec)}{#if fmt.audio_language}<span class="format-lang"> · {audioLanguage(fmt.audio_language, $locale ?? "en")}</span>{/if}
               </span>
               <span class="format-size">{formatFilesize(fmt.filesize, fmt.filesize_is_estimate)}</span>
               {#if fmt.tbr}

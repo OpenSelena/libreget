@@ -69,6 +69,7 @@ pub async fn enqueue_external_inner(
         download_mode: None,
         quality: None,
         format_id: None,
+        audio_selection: None,
         referer: None,
         extra_headers: None,
         page_url: None,

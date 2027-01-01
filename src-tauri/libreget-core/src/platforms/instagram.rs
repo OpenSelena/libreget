@@ -965,6 +965,7 @@ mod tests {
             include_auto_subtitles: false,
             download_mode: None,
             audio_format: None,
+            audio_selection: None,
             format_id: None,
             referer: None,
             extra_headers: None,

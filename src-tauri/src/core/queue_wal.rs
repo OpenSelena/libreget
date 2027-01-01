@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::models::media::AudioSelection;
+
 /// Redacao de URL unica, compartilhada com o flight recorder: o que e gravado
 /// aqui e o que um dump de diagnostico mostraria, entao as duas nao podem
 /// divergir. Reexportado para os chamadores do WAL nao precisarem saber onde
@@ -49,6 +51,8 @@ pub enum WalRecord {
         download_mode: Option<String>,
         #[serde(default)]
         format_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_selection: Option<Box<AudioSelection>>,
         /// Referer, quando a plataforma exige um para o download funcionar.
         /// Ausente nos registros gravados antes deste campo existir.
         #[serde(default)]
@@ -134,6 +138,7 @@ pub struct RecoveredItem {
     pub quality: Option<String>,
     pub download_mode: Option<String>,
     pub format_id: Option<String>,
+    pub audio_selection: Option<AudioSelection>,
     pub referer: Option<String>,
     pub position: u32,
     pub percent: f64,
@@ -159,6 +164,7 @@ pub fn replay(records: &[WalRecord]) -> Vec<RecoveredItem> {
                 quality,
                 download_mode,
                 format_id,
+                audio_selection,
                 referer,
                 position,
             } => {
@@ -173,6 +179,7 @@ pub fn replay(records: &[WalRecord]) -> Vec<RecoveredItem> {
                         quality: quality.clone(),
                         download_mode: download_mode.clone(),
                         format_id: format_id.clone(),
+                        audio_selection: audio_selection.as_deref().cloned(),
                         referer: referer.clone(),
                         position: *position,
                         percent: 0.0,
@@ -225,6 +232,7 @@ pub fn encode(record: &WalRecord) -> Option<String> {
             quality,
             download_mode,
             format_id,
+            audio_selection,
             referer,
             position,
         } => WalRecord::Enqueued {
@@ -236,6 +244,7 @@ pub fn encode(record: &WalRecord) -> Option<String> {
             quality: quality.clone(),
             download_mode: download_mode.clone(),
             format_id: format_id.clone(),
+            audio_selection: audio_selection.clone(),
             referer: referer.as_deref().map(redact_url),
             position: *position,
         },
@@ -372,6 +381,7 @@ pub fn compact(records: &[WalRecord]) -> Vec<WalRecord> {
                 quality: i.quality,
                 download_mode: i.download_mode,
                 format_id: i.format_id,
+                audio_selection: i.audio_selection.map(Box::new),
                 referer: i.referer,
                 position: i.position,
             }];
@@ -404,6 +414,7 @@ mod tests {
             quality: Some("1080".into()),
             download_mode: None,
             format_id: None,
+            audio_selection: None,
             referer: None,
             position: pos,
         }
@@ -578,6 +589,7 @@ mod tests {
             quality: None,
             download_mode: None,
             format_id: None,
+            audio_selection: None,
             referer: Some("https://user:hunter2@example.com/pagina".into()),
             position: 0,
         };

@@ -11,7 +11,9 @@ use crate::AppState;
 #[cfg(not(target_os = "android"))]
 use crate::core::ytdlp;
 #[cfg(not(target_os = "android"))]
-use crate::models::media::{FormatInfo, MediaInfo, MediaType, VideoQuality};
+use crate::models::media::{
+    AudioSelection, AudioTrackKind, FormatInfo, MediaInfo, MediaType, VideoQuality,
+};
 
 #[derive(Clone, Serialize)]
 pub struct PlatformInfo {
@@ -948,6 +950,10 @@ pub async fn download_from_url(
     download_mode: Option<String>,
     quality: Option<String>,
     format_id: Option<String>,
+    audio_format_id: Option<String>,
+    audio_language: Option<String>,
+    audio_track_kind: Option<AudioTrackKind>,
+    audio_format: Option<String>,
     referer: Option<String>,
     cookie_slug: Option<String>,
     time_range: Option<String>,
@@ -971,6 +977,38 @@ pub async fn download_from_url(
     if matches!(platform, Some(Platform::Hotmart) | Some(Platform::Udemy)) {
         return Err("Course platforms can't be downloaded from a URL. Open the Courses page (requires the Courses plugin and a logged-in account).".to_string());
     }
+
+    let audio_selection = if audio_format_id.is_some()
+        || audio_format.is_some()
+        || audio_language.is_some()
+        || audio_track_kind.is_some()
+    {
+        if !matches!(platform, Some(Platform::YouTube))
+            || crate::platforms::YouTubeDownloader::is_playlist_url(&url)
+            || playlist_items
+                .as_ref()
+                .is_some_and(|items| !items.is_empty())
+        {
+            return Err("Audio selection requires a single YouTube video".into());
+        }
+        let selection = AudioSelection {
+            format_id: audio_format_id,
+            language: audio_language,
+            kind: audio_track_kind,
+            output: audio_format,
+        };
+        let mode = download_mode
+            .as_deref()
+            .unwrap_or(if quality.as_deref() == Some("audio") {
+                "audio"
+            } else {
+                "auto"
+            });
+        selection.validate(mode, format_id.as_deref())?;
+        Some(selection)
+    } else {
+        None
+    };
 
     let custom_ytdlp_args = match time_range.as_deref().map(str::trim) {
         Some(r) if !r.is_empty() && is_valid_time_range(r) => {
@@ -1060,6 +1098,7 @@ pub async fn download_from_url(
             download_mode,
             quality,
             format_id,
+            audio_selection,
             referer,
             None,
             None,
@@ -1179,6 +1218,7 @@ pub async fn download_with_custom_args(
             "generic".to_string(),
             title.clone(),
             output_dir,
+            None,
             None,
             None,
             None,
@@ -1563,6 +1603,14 @@ pub async fn restore_recovery(
             item.download_mode.clone(),
             item.quality.clone(),
             item.format_id.clone(),
+            item.audio_selection
+                .as_ref()
+                .and_then(|a| a.format_id.clone()),
+            item.audio_selection
+                .as_ref()
+                .and_then(|a| a.language.clone()),
+            item.audio_selection.as_ref().and_then(|a| a.kind),
+            item.audio_selection.as_ref().and_then(|a| a.output.clone()),
             item.referer.clone(),
             None,
             None,

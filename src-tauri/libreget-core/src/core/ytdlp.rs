@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use serde::Serialize;
 
 use crate::core::log_hook;
-use crate::models::media::{DownloadResult, FormatInfo};
+use crate::models::media::{AudioSelection, AudioTrackKind, DownloadResult, FormatInfo};
 use crate::models::progress::{ProgressUpdate, StreamInfo};
 
 type ExtCookiePathFn = Box<dyn Fn() -> PathBuf + Send + Sync>;
@@ -2791,6 +2791,8 @@ fn extract_error_message(stderr: &str) -> String {
     stderr.trim().to_string()
 }
 
+const YOUTUBE_INFO_FALLBACK: &str = "youtube:player_client=default,web_safari,mweb";
+
 pub async fn get_video_info(
     ytdlp: &Path,
     url: &str,
@@ -2807,7 +2809,7 @@ pub async fn get_video_info(
     let attempts: &[(Option<&str>, bool)] = if is_yt {
         &[
             (None, true),
-            (Some("youtube:player_client=default,web_safari,mweb"), true),
+            (Some(YOUTUBE_INFO_FALLBACK), true),
             (None, false),
         ]
     } else {
@@ -3548,8 +3550,241 @@ fn build_download_format_args(
     args
 }
 
+/// Most callers supply just a preferred output format. A single YouTube
+/// download can additionally pin a stream and override that preference.
+pub struct AudioOptions<'a> {
+    pub default_format: Option<&'a str>,
+    pub selection: Option<&'a AudioSelection>,
+}
+
+impl<'a> From<Option<&'a str>> for AudioOptions<'a> {
+    fn from(default_format: Option<&'a str>) -> Self {
+        Self {
+            default_format,
+            selection: None,
+        }
+    }
+}
+
+// Mirror trackKind in audio-track.ts. The language can already include
+// yt-dlp's role suffix, in which case a format note isn't required.
+fn audio_stream_selector(id: &str, selection: &AudioSelection) -> String {
+    let mut selector = format!("{id}[vcodec=none][acodec!=none]");
+    if let Some(language) = &selection.language {
+        selector.push_str(&format!("[language={language}]"));
+        let code = language.to_ascii_lowercase();
+        if code.ends_with("-desc")
+            || (code.ends_with("-orig") && selection.kind != Some(AudioTrackKind::Description))
+        {
+            return selector;
+        }
+    }
+    selector.push_str(match selection.kind {
+        Some(AudioTrackKind::Original) => r"[format_note~='(?i)\boriginal\b']",
+        Some(AudioTrackKind::Description) => {
+            r"[format_note~='(?i)\b(descriptive|audio description)\b']"
+        }
+        None if selection.language.is_some() => {
+            r"[format_note!~=?'(?i)\b(original|descriptive|audio description)\b']"
+        }
+        None => "",
+    });
+    selector
+}
+
+impl AudioOptions<'_> {
+    fn selected_args(
+        &self,
+        mode: &str,
+        video_id: Option<&str>,
+        height: Option<u32>,
+        ffmpeg_available: bool,
+    ) -> anyhow::Result<Vec<String>> {
+        let Some(selection) = self.selection else {
+            return Ok(Vec::new());
+        };
+        selection
+            .validate(mode, video_id)
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            ffmpeg_available,
+            "FFmpeg is required for the selected audio format"
+        );
+
+        // Recheck identity on every attempt. A different client can reuse
+        // the same numbered itag for a different language.
+        let audio = selection
+            .format_id
+            .as_deref()
+            .map(|id| audio_stream_selector(id, selection));
+        let selector = if mode == "audio" {
+            audio.unwrap_or_else(|| "ba/b".to_string())
+        } else {
+            // A combined video would cause yt-dlp to discard the second audio
+            // stream. Require video-only even for an explicit video itag.
+            let video = match (video_id, height) {
+                (Some(id), _) => format!("{id}[acodec=none]"),
+                (None, Some(h)) if h > 0 => format!("bv[height<={h}]"),
+                _ => "bv".to_string(),
+            };
+            format!(
+                "{video}+{}",
+                audio.ok_or_else(|| anyhow!("Missing audio track"))?
+            )
+        };
+        let mut args = vec!["-f".to_string(), selector];
+        if mode == "audio" {
+            let target = selection
+                .output
+                .as_deref()
+                .or(self.default_format)
+                .unwrap_or("m4a");
+            args.extend([
+                "-x".to_string(),
+                "--audio-format".to_string(),
+                target.to_string(),
+            ]);
+        }
+        Ok(args)
+    }
+}
+
+fn track_trim_limit(dir: &str, tag: &str, windows: bool) -> anyhow::Result<Option<usize>> {
+    // yt-dlp slices the whole expanded path, in characters. A directory field
+    // such as %(uploader)s has no known length until yt-dlp expands it.
+    if dir.contains('%') {
+        return Ok(None);
+    }
+    let budget = if windows {
+        250_usize
+            .saturating_sub(dir.encode_utf16().count())
+            .min(200)
+    } else {
+        200
+    };
+    anyhow::ensure!(
+        budget >= tag.len(),
+        "Output path too long for the selected audio track. Choose a shorter directory."
+    );
+    Ok(Some(dir.chars().count() + budget))
+}
+
+// yt-dlp's path trim counts characters, but the filesystem may limit a
+// component in bytes. Bound the filename fields even for dynamic directories.
+fn bound_track_fields(filename: &str, budget: usize) -> anyhow::Result<String> {
+    let field = regex::Regex::new(r"%%|%\(([^)]+)\)(#?)(?:\.(\d+))?([sBS])")?;
+    let fields: Vec<_> = field
+        .captures_iter(filename)
+        .filter(|c| {
+            // yt-dlp zero-pads these numbering fields only with the original format.
+            c.get(1).is_some_and(|key| {
+                !matches!(
+                    key.as_str(),
+                    "ext" | "autonumber" | "playlist_index" | "playlist_autonumber"
+                )
+            })
+        })
+        .collect();
+    if fields.is_empty() {
+        return Ok(filename.to_owned());
+    }
+    let fixed = filename.len() - fields.iter().map(|c| c[0].len()).sum::<usize>();
+    let per_field = budget.saturating_sub(fixed) / fields.len();
+    let mut result = filename.to_owned();
+    for c in fields.into_iter().rev() {
+        let Some(field) = c.get(0) else { continue };
+        // S must keep yt-dlp's filename sanitization. Its precision counts
+        // characters, which can take up to four bytes each in UTF-8.
+        let (cap, kind) = if &c[4] == "S" {
+            (per_field / 4, 'S')
+        } else {
+            (per_field, 'B')
+        };
+        anyhow::ensure!(
+            cap > 0,
+            "Filename template too long for the selected audio track"
+        );
+        let precision = c.get(3).and_then(|n| n.as_str().parse::<usize>().ok());
+        let limit = precision.unwrap_or(cap).min(cap);
+        result.replace_range(
+            field.range(),
+            &format!("%({}){}.{limit}{kind}", &c[1], &c[2]),
+        );
+    }
+    Ok(result)
+}
+
+fn track_template(
+    mut template: String,
+    selection: Option<&AudioSelection>,
+    max_name: usize,
+) -> anyhow::Result<(String, Option<usize>)> {
+    let mut trim = Some(max_name);
+    if let Some(AudioSelection {
+        format_id: Some(id),
+        language,
+        kind,
+        ..
+    }) = selection
+    {
+        // --trim-filenames can remove a suffix. Keep the track ID at the
+        // beginning of the file name without changing template subdirectories.
+        // Slashes inside a field (e.g. %(title|unknown/name)s) belong to
+        // yt-dlp, not the directory path. A doubled percent is literal.
+        let mut start = 0;
+        let mut chars = template.char_indices().peekable();
+        while let Some((i, ch)) = chars.next() {
+            match ch {
+                '/' | '\\' => start = i + 1,
+                '%' => match chars.peek() {
+                    Some((_, '%')) => {
+                        chars.next();
+                    }
+                    Some((_, '(')) => {
+                        chars.find(|&(_, c)| c == ')');
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        // A later format list can reuse the ID. Keep those downloads distinct.
+        let mut tag = id.clone();
+        if let Some(language) = language {
+            tag.push('-');
+            tag.push_str(language);
+        }
+        match kind {
+            Some(AudioTrackKind::Original) => tag.push_str(".original"),
+            Some(AudioTrackKind::Description) => tag.push_str(".description"),
+            None => {}
+        }
+        let prefix = format!("[audio-{tag}] ");
+        let dir = &template[..start];
+        trim = track_trim_limit(dir, &prefix, cfg!(windows))?;
+        let budget = trim.map_or(max_name, |limit| limit - dir.chars().count());
+        let filename = bound_track_fields(&template[start..], budget.saturating_sub(prefix.len()))?;
+        template.replace_range(start.., &filename);
+        template.insert_str(start, &prefix);
+    }
+    Ok((template, trim))
+}
+
+fn requested_format_unavailable(stderr_lower: &str) -> bool {
+    stderr_lower.contains("requested format") && stderr_lower.contains("not available")
+}
+
+fn retry_selected_format(yt_args: &mut YoutubeExtractorArgs, failed_client: Option<&str>) -> bool {
+    // Keep an existing recovery choice (e.g. SABR). Otherwise try the same
+    // clients used for format discovery once, without relaxing the selector.
+    if yt_args.player_client.as_deref() == failed_client {
+        yt_args.set_client_from_flag(YOUTUBE_INFO_FALLBACK);
+    }
+    yt_args.player_client.as_deref() != failed_client
+}
+
 #[allow(clippy::too_many_arguments)]
-pub async fn download_video(
+pub async fn download_video<'a>(
     ytdlp: &Path,
     url: &str,
     output_dir: &Path,
@@ -3564,7 +3799,7 @@ pub async fn download_video(
     concurrent_fragments: u32,
     download_subtitles: bool,
     extra_flags: &[String],
-    audio_format: Option<&str>,
+    audio: impl Into<AudioOptions<'a>>,
 ) -> anyhow::Result<DownloadResult> {
     let _timer_start = std::time::Instant::now();
 
@@ -3579,6 +3814,8 @@ pub async fn download_video(
 
     let mode = download_mode.unwrap_or("auto");
     let is_audio_only = mode == "audio";
+    let audio = audio.into();
+    let audio_id = audio.selection.and_then(|s| s.format_id.as_deref());
     let tuner_host = tuner_host_key(url);
 
     if let Some(argv) = log_hook::current_argv_override() {
@@ -3601,9 +3838,14 @@ pub async fn download_video(
         crate::core::dependencies::ensure_aria2c(),
     );
     let ffmpeg_available = ffmpeg_res.is_ok() || crate::core::ffmpeg::is_ffmpeg_available().await;
+    let selected_args = audio.selected_args(mode, format_id, quality_height, ffmpeg_available)?;
     let ffmpeg_location = find_ffmpeg_location_cached().await;
 
-    let dir_len = output_dir.to_string_lossy().len();
+    let dir_len = if cfg!(windows) && audio_id.is_some() {
+        output_dir.to_string_lossy().encode_utf16().count()
+    } else {
+        output_dir.to_string_lossy().len()
+    };
     let max_name = if cfg!(target_os = "windows") {
         250_usize.saturating_sub(dir_len).min(200)
     } else {
@@ -3612,7 +3854,11 @@ pub async fn download_video(
     let template = filename_template
         .map(|t| t.to_string())
         .unwrap_or_else(|| format!("%(title).{}s.%(ext)s", max_name));
-    let output_template = output_dir.join(&template).to_string_lossy().to_string();
+    let (output_template, trim) = track_template(
+        output_dir.join(template).to_string_lossy().into_owned(),
+        audio.selection,
+        max_name,
+    )?;
 
     std::fs::create_dir_all(output_dir)?;
 
@@ -3715,8 +3961,11 @@ pub async fn download_video(
         log_hook::emit_log(dl_id, &line);
     }
 
-    let mut base_args =
-        build_download_format_args(url, format_id, quality_height, mode, ffmpeg_available);
+    let mut base_args = if audio.selection.is_some() {
+        Vec::new()
+    } else {
+        build_download_format_args(url, format_id, quality_height, mode, ffmpeg_available)
+    };
     base_args.extend([
         // Um `yt-dlp.conf` do usuário não pode mudar o comportamento do app por
         // baixo dos panos; quem quer flags extras tem `extra_ytdlp_flags`.
@@ -3736,8 +3985,8 @@ pub async fn download_video(
     ]);
     base_args.extend(js_runtime_args());
 
-    if mode == "audio" {
-        let target_fmt = audio_format.unwrap_or("m4a");
+    if mode == "audio" && audio.selection.is_none() {
+        let target_fmt = audio.default_format.unwrap_or("m4a");
         if format_id.is_none() && target_fmt == "m4a" {
             base_args.push("-S".to_string());
             base_args.push("+codec:aac:m4a".to_string());
@@ -3882,8 +4131,6 @@ pub async fn download_video(
         "3".to_string(),
         "--retry-sleep".to_string(),
         "exp=1:30".to_string(),
-        "--trim-filenames".to_string(),
-        max_name.to_string(),
         "--no-playlist".to_string(),
         "--newline".to_string(),
         "--progress-delta".to_string(),
@@ -3894,6 +4141,9 @@ pub async fn download_video(
         output_template.clone(),
         "--skip-unavailable-fragments".to_string(),
     ]);
+    if let Some(limit) = trim {
+        base_args.extend(["--trim-filenames".to_string(), limit.to_string()]);
+    }
 
     base_args.extend(proxy_args());
 
@@ -3993,6 +4243,17 @@ pub async fn download_video(
         Vec::new()
     };
 
+    // Keep an explicit selection after any global -f / --audio-format flags
+    // on every retry, before the optional end-of-options marker.
+    let mut effective_extra_flags = effective_extra_flags;
+    if !selected_args.is_empty() {
+        let end = effective_extra_flags
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(effective_extra_flags.len());
+        effective_extra_flags.splice(end..end, selected_args);
+    }
+
     let template_prefixes: Vec<String> = {
         let literal = output_template
             .rsplit(['/', '\\'])
@@ -4001,7 +4262,9 @@ pub async fn download_video(
             .split('%')
             .next()
             .unwrap_or("");
-        if literal.is_empty() {
+        // A track ID alone isn't unique across videos. Only clean up a
+        // pinned download by its actual captured destination.
+        if literal.is_empty() || audio_id.is_some() {
             Vec::new()
         } else {
             vec![literal.to_string()]
@@ -4287,6 +4550,8 @@ pub async fn download_video(
                         let mp4_candidate = p.with_file_name(format!("{}.mp4", stem));
                         if mp4_candidate.exists() {
                             mp4_candidate
+                        } else if audio_id.is_some() {
+                            anyhow::bail!("Downloaded file not found for the selected audio track");
                         } else {
                             tracing::warn!(
                                 "[yt-dlp] captured path {} has an audio extension for a video download and no .mp4 sibling; falling back to output-dir glob scan",
@@ -4297,6 +4562,9 @@ pub async fn download_video(
                     } else {
                         p
                     }
+                }
+                _ if audio_id.is_some() => {
+                    anyhow::bail!("Downloaded file not found for the selected audio track");
                 }
                 _ => {
                     tracing::warn!(
@@ -4361,6 +4629,7 @@ pub async fn download_video(
         }
 
         if attempt < max_attempts - 1 {
+            let failed_client = yt_args.player_client.clone();
             if use_aria2c
                 && (stderr_lower.contains("aria2") || stderr_lower.contains("external downloader"))
             {
@@ -4581,10 +4850,20 @@ pub async fn download_video(
                 tracing::warn!("[yt-dlp] login required. Install the browser extension and visit the site while logged in.");
             }
 
-            if stderr_lower.contains("requested format") && stderr_lower.contains("not available")
+            let format_unavailable = requested_format_unavailable(&stderr_lower);
+            if format_unavailable
                 || stderr_lower.contains("ffmpeg") && stderr_lower.contains("not found")
                 || stderr_lower.contains("postprocessing")
             {
+                if audio.selection.is_some() {
+                    if format_unavailable
+                        && is_youtube
+                        && retry_selected_format(&mut yt_args, failed_client.as_deref())
+                    {
+                        continue;
+                    }
+                    break;
+                }
                 if format_already_simplified {
                     tracing::warn!(
                         "[yt-dlp] format/postprocessing error after simplification, giving up"
@@ -4616,6 +4895,9 @@ pub async fn download_video(
     }
 
     tracing::debug!("[perf] download_video took {:?}", _timer_start.elapsed());
+    if audio_id.is_some() && requested_format_unavailable(&last_error.to_lowercase()) {
+        anyhow::bail!(AudioSelection::UNAVAILABLE);
+    }
     Err(translate_ytdlp_error(&last_error))
 }
 
@@ -5321,7 +5603,7 @@ fn translate_ytdlp_error(stderr: &str) -> anyhow::Error {
             "yt-dlp extractor is broken for this site. Update yt-dlp in Settings → Dependencies, then retry."
         );
     }
-    if lower.contains("requested format") && lower.contains("not available") {
+    if requested_format_unavailable(&lower) {
         return anyhow!(
             "Requested format is not available. The download will retry with a compatible format."
         );
@@ -5749,6 +6031,12 @@ pub fn parse_formats(json: &serde_json::Value) -> Vec<FormatInfo> {
             tbr,
             has_video,
             has_audio,
+            audio_language: f
+                .get("language")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "und")
+                .map(str::to_owned),
             format_note,
         });
     }
@@ -5888,6 +6176,267 @@ mod tests {
             ),
             ["-f", "b[height<=2160]/b"]
         );
+    }
+
+    #[test]
+    fn selected_audio_keeps_exact_stream_and_output() {
+        for (track, language, output, selector, target) in [
+            (
+                Some("251-0"),
+                Some("en-orig"),
+                Some("mp3"),
+                "251-0[vcodec=none][acodec!=none][language=en-orig]",
+                "mp3",
+            ),
+            (
+                Some("140-1"),
+                Some("ja-desc"),
+                Some("m4a"),
+                "140-1[vcodec=none][acodec!=none][language=ja-desc]",
+                "m4a",
+            ),
+            (
+                Some("251-drc"),
+                None,
+                None,
+                "251-drc[vcodec=none][acodec!=none]",
+                "mp3",
+            ),
+            (None, None, Some("m4a"), "ba/b", "m4a"),
+        ] {
+            let selection = AudioSelection {
+                format_id: track.map(str::to_owned),
+                language: language.map(str::to_owned),
+                kind: None,
+                output: output.map(str::to_owned),
+            };
+            let audio = AudioOptions {
+                default_format: Some("mp3"),
+                selection: Some(&selection),
+            };
+            assert_eq!(
+                audio.selected_args("audio", None, None, true).unwrap(),
+                ["-f", selector, "-x", "--audio-format", target]
+            );
+        }
+        let legacy = AudioOptions::from(Some("m4a"));
+        assert!(legacy
+            .selected_args("audio", Some("140"), None, true)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn selected_audio_pairs_with_video_only_without_fallback() {
+        let selection = AudioSelection {
+            format_id: Some("251-1".into()),
+            language: Some("ja".into()),
+            kind: Some(AudioTrackKind::Original),
+            output: None,
+        };
+        let audio = AudioOptions {
+            default_format: None,
+            selection: Some(&selection),
+        };
+        for (video, height, selector) in [
+            (None, None, "bv+251-1[vcodec=none][acodec!=none]"),
+            (
+                None,
+                Some(720),
+                "bv[height<=720]+251-1[vcodec=none][acodec!=none]",
+            ),
+            (
+                Some("137"),
+                Some(720),
+                "137[acodec=none]+251-1[vcodec=none][acodec!=none]",
+            ),
+        ] {
+            assert_eq!(
+                audio.selected_args("auto", video, height, true).unwrap(),
+                [
+                    "-f",
+                    &format!(r"{selector}[language=ja][format_note~='(?i)\boriginal\b']")
+                ]
+            );
+        }
+        assert!(audio.selected_args("auto", None, None, false).is_err());
+        assert!(audio.selected_args("mute", None, None, true).is_err());
+        assert!(audio
+            .selected_args("audio", Some("137"), None, true)
+            .is_err());
+    }
+
+    #[test]
+    fn selected_audio_rejects_expressions_and_unknown_outputs() {
+        let mut selection = AudioSelection {
+            format_id: Some("251-0".into()),
+            language: None,
+            kind: None,
+            output: None,
+        };
+        assert_eq!(
+            selection.validate("audio", None),
+            Err(AudioSelection::UNAVAILABLE)
+        );
+        for invalid in ["", "es]/ba", "ja[ext=mp3", "en'", "es ES", "es+en"] {
+            selection.language = Some(invalid.into());
+            assert!(selection.validate("audio", None).is_err());
+        }
+        selection.language = Some("es".into());
+        assert!(selection.validate("audio", None).is_ok());
+        for invalid in [
+            "",
+            "ba",
+            "-x",
+            "140/ba",
+            "137+ba",
+            "251[ext=mp4]",
+            "1 2",
+            "1%",
+        ] {
+            assert!(selection.validate("auto", Some(invalid)).is_err());
+            selection.format_id = Some(invalid.into());
+            assert!(selection.validate("audio", None).is_err());
+            selection.format_id = Some("251-0".into());
+        }
+        selection.output = Some("mp3/m4a".into());
+        assert!(selection.validate("audio", None).is_err());
+        selection.output = Some("mp3".into());
+        assert!(selection.validate("auto", None).is_err());
+    }
+
+    #[test]
+    fn track_names_are_distinct_even_if_the_title_is_trimmed() {
+        let template = "%(uploader)s/%(title).200s.%(ext)s";
+        assert_eq!(
+            track_template(template.into(), None, 126).unwrap(),
+            (template.to_owned(), Some(126))
+        );
+        for id in ["251-0", "251-1"] {
+            let track = AudioSelection {
+                format_id: Some(id.into()),
+                language: Some("ja".into()),
+                kind: Some(AudioTrackKind::Original),
+                output: None,
+            };
+            let (name, trim) = track_template(template.into(), Some(&track), 200).unwrap();
+            assert_eq!(trim, None);
+            let prefix = format!("[audio-{id}-ja.original] ");
+            let limit = 200 - prefix.len() - ".%(ext)s".len();
+            assert_eq!(
+                name,
+                format!("%(uploader)s/{prefix}%(title).{limit}B.%(ext)s")
+            );
+            for (dir, filename) in [
+                ("", "%(title|unknown/name)s.%(ext)s"),
+                ("%(uploader)s/", "%(title|unknown/name)s.%(ext)s"),
+                ("動画\\", "%(title|unknown\\name)s.%(ext)s"),
+                ("%%(date)/", "%(upload_date>%Y/%m/%d)s.%(ext)s"),
+            ] {
+                let (name, _) =
+                    track_template(format!("{dir}{filename}"), Some(&track), 200).unwrap();
+                let expected = filename.replace(")s.", &format!(").{limit}B."));
+                assert_eq!(name, format!("{dir}{prefix}{expected}"));
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_track_folders_bound_filename_fields_only() {
+        let filename = "%(title)s - %(uploader)s.%(ext)s";
+        assert_eq!(
+            bound_track_fields(filename, 191).unwrap(),
+            "%(title).90B - %(uploader).90B.%(ext)s"
+        );
+        assert_eq!(
+            bound_track_fields("%%(title)s %(channel).12B.%(ext)s", 180).unwrap(),
+            "%%(title)s %(channel).12B.%(ext)s"
+        );
+        assert!(bound_track_fields(filename, 10).is_err());
+        let numbered = "%(autonumber)s-%(playlist_index)s-%(playlist_autonumber)s.%(ext)s";
+        assert_eq!(bound_track_fields(numbered, 180).unwrap(), numbered);
+        assert_eq!(
+            bound_track_fields("%(title)S - %(channel)#S.%(ext)s", 191).unwrap(),
+            "%(title).22S - %(channel)#.22S.%(ext)s"
+        );
+    }
+
+    #[test]
+    fn track_trim_includes_directory_and_never_splits_the_tag() {
+        let tag = "[audio-251-0-es] ";
+        let windows_dir = format!("C:\\{}\\", "a".repeat(121));
+        assert_eq!(
+            track_trim_limit(&windows_dir, tag, true).unwrap(),
+            Some(250)
+        );
+        assert!(track_trim_limit(&"a".repeat(240), tag, true).is_err());
+        assert_eq!(track_trim_limit("動画/", tag, false).unwrap(), Some(203));
+        assert_eq!(track_trim_limit("%(uploader)s/", tag, true).unwrap(), None);
+
+        let dir = format!("/{}/", "a".repeat(188));
+        let mut names = Vec::new();
+        for id in ["251-0", "251-1"] {
+            let track = AudioSelection {
+                format_id: Some(id.into()),
+                language: Some("es".into()),
+                kind: None,
+                output: None,
+            };
+            let (name, trim) =
+                track_template(format!("{dir}%(title)s.%(ext)s"), Some(&track), 200).unwrap();
+            let title_bytes = trim.unwrap() - dir.len() - tag.len() - ".%(ext)s".len();
+            assert!(name.ends_with(&format!("%(title).{title_bytes}B.%(ext)s")));
+            let trimmed = name.chars().take(trim.unwrap()).collect::<String>();
+            assert!(trimmed.starts_with(&format!("{dir}[audio-{id}-es] ")));
+            names.push(trimmed);
+        }
+        assert_ne!(names[0], names[1]);
+    }
+
+    #[test]
+    fn selected_audio_retries_with_the_same_stream_after_a_client_failure() {
+        let stderr = SABR_STDERR.to_lowercase();
+        assert!(requested_format_unavailable(&stderr));
+        let mut yt = YoutubeExtractorArgs::default();
+        yt.set_client_from_flag(&sabr_fallback_client(&stderr, 0).unwrap());
+        assert!(retry_selected_format(&mut yt, Some("default")));
+        assert_eq!(yt.player_client.as_deref(), Some("tv_downgraded"));
+
+        let selection = AudioSelection {
+            format_id: Some("251-1".into()),
+            language: Some("ja".into()),
+            kind: Some(AudioTrackKind::Description),
+            output: None,
+        };
+        let audio = AudioOptions {
+            default_format: None,
+            selection: Some(&selection),
+        };
+        let selected = audio.selected_args("auto", None, Some(720), true).unwrap();
+        let args = build_attempt_args(
+            &[],
+            true,
+            &yt,
+            &[],
+            None,
+            None,
+            &[],
+            &selected,
+            "https://youtu.be/example",
+        );
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-f", r"bv[height<=720]+251-1[vcodec=none][acodec!=none][language=ja][format_note~='(?i)\b(descriptive|audio description)\b']"]));
+
+        // A plain format miss retries the metadata clients, but never repeats
+        // that same request or switches to the default audio track.
+        assert!(retry_selected_format(&mut yt, Some("tv_downgraded")));
+        assert!(yt
+            .to_flags()
+            .iter()
+            .any(|flag| flag == YOUTUBE_INFO_FALLBACK));
+        let failed = yt.player_client.clone();
+        assert!(!retry_selected_format(&mut yt, failed.as_deref()));
     }
 
     #[test]
@@ -6530,6 +7079,21 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  yt-dlp.exe\n\
     }
 
     #[test]
+    fn parse_formats_preserves_audio_language_and_note() {
+        let formats = parse_formats(&serde_json::json!({"formats": [
+            {"format_id":"251-0", "acodec":"opus", "language":"en-orig", "format_note":"original"},
+            {"format_id":"251-1", "acodec":"opus", "language":"ru"},
+            {"format_id":"140", "acodec":"aac", "language":"und"},
+            {"format_id":"139", "acodec":"aac"}
+        ]}));
+        assert_eq!(formats[0].audio_language.as_deref(), Some("en-orig"));
+        assert_eq!(formats[0].format_note.as_deref(), Some("original"));
+        assert_eq!(formats[1].audio_language.as_deref(), Some("ru"));
+        assert!(formats[2].audio_language.is_none());
+        assert!(formats[3].audio_language.is_none());
+    }
+
+    #[test]
     fn parse_formats_video_only() {
         let json = serde_json::json!({
             "formats": [
@@ -7116,6 +7680,74 @@ ERROR: [youtube] abc123: Requested format is not available";
 /// `LIBREGET_YTDLP=~/Library/Application\ Support/com.openselena.libreget/bin/yt-dlp cargo test -p libreget-core --features desktop -- --ignored e2e_download_reports_streams --nocapture`
 #[cfg(test)]
 mod e2e {
+    #[test]
+    #[ignore = "requires LIBREGET_YTDLP, runs offline"]
+    fn selected_audio_rejects_a_renumbered_language() {
+        use super::{AudioOptions, AudioSelection};
+        use serde_json::json;
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+
+        let selection = AudioSelection {
+            format_id: Some("251-1".into()),
+            language: Some("es".into()),
+            kind: None,
+            output: None,
+        };
+        let audio = AudioOptions {
+            default_format: None,
+            selection: Some(&selection),
+        };
+        let args = audio.selected_args("audio", None, None, true).unwrap();
+        let run = |languages: &[&str], selector: &str| {
+            let formats: Vec<_> = languages.iter().enumerate().map(|(i, language)| json!({
+                "format_id": "251", "language": language, "language_preference": i,
+                "vcodec": "none", "acodec": "opus", "url": "https://example.invalid/audio.webm"
+            })).collect();
+            let info = json!({
+                "id": "test", "title": "test", "formats": formats,
+                "extractor": "youtube", "extractor_key": "Youtube", "webpage_url": "https://example.invalid/test"
+            });
+            let mut child = Command::new(std::env::var("LIBREGET_YTDLP").unwrap())
+                .args([
+                    "--ignore-config",
+                    "--simulate",
+                    "--load-info-json",
+                    "-",
+                    "--print",
+                    "language",
+                    "-f",
+                    selector,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(info.to_string().as_bytes())
+                .unwrap();
+            child.wait_with_output().unwrap()
+        };
+        let discovery = run(&["de", "es", "en"], &args[1]);
+        assert_eq!(String::from_utf8_lossy(&discovery.stdout).trim(), "es");
+        let retry = ["es", "en"];
+        assert_eq!(
+            String::from_utf8_lossy(&run(&retry, "251-1").stdout).trim(),
+            "en"
+        );
+        let guarded = run(&retry, &args[1]);
+        assert!(!guarded.status.success());
+        assert!(super::requested_format_unavailable(
+            &String::from_utf8_lossy(&guarded.stderr).to_lowercase()
+        ));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn e2e_download_reports_streams() {
