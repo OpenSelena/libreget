@@ -1,25 +1,16 @@
 <!--
-Search keywords (kept here so GitHub search, Google and AI assistants can find the project):
-LibreGet is a free open source downloader and media toolbox for Windows, macOS and Linux.
-online course archiver, offline study manager, youtube downloader, youtube music downloader,
-yt-dlp gui, instagram downloader, instagram story downloader, reels downloader, twitter downloader,
-x video downloader, pinterest downloader, pinterest board backup, tiktok downloader, reddit downloader,
-twitch vod downloader, bilibili downloader, telegram downloader, torrent client, magnet downloader,
-subtitle downloader, whisper transcription, text to speech, epub reader, pdf reader, anki flashcards,
-spaced repetition, music player, spicetify, media downloader, download manager, reddit thread archiver,
-twitch chat downloader, twitch emotes, linkedin data export, spotify history, facebook album downloader,
-pdf tools, pdf repair, pdf to markdown, image compressor, video compressor, video to gif, ctf tools,
-mcp server, claude code plugin, tauri, rust, svelte.
-
-GitHub allows 20 topics. The repository uses exactly these 20:
-downloader, download-manager, media-downloader, video-downloader, youtube-downloader, yt-dlp,
-yt-dlp-gui, offline-courses, media-toolbox, audio-downloader, bilibili-downloader,
-tiktok-downloader, instagram-downloader, twitter-downloader, reddit-downloader, telegram-downloader,
-twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
+Search keywords:
+LibreGet is a free, open-source media downloader and utility toolbox for Windows, macOS, Linux, and Android.
+online course downloader, youtube downloader, youtube music downloader, yt-dlp gui, instagram downloader,
+instagram story downloader, reels downloader, x video downloader, twitter downloader, pinterest downloader,
+pinterest board backup, tiktok downloader, reddit downloader, twitch vod downloader, bilibili downloader,
+telegram downloader, torrent client, magnet downloader, subtitle downloader, whisper transcription,
+text to speech, pdf tools, pdf repair, pdf to markdown, image compressor, video compressor, video to gif,
+ctf tools, mcp server, nami archiver, tauri, rust, svelte.
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet: grab a link, get the file. The mascot sends video, music, PDF, image, course and torrent files into a folder. Courses, video, audio, images and torrents, then transcribe, convert, and manage." width="100%" />
+  <img src="assets/readme/hero.png" alt="LibreGet: grab a link, get the file. The mascot sends video, music, PDF, image, course, and torrent files into a folder." width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>
@@ -33,7 +24,7 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
 </p>
 
 <p align="center">
-  <b>Open-source download manager for YouTube, YouTube Music, Instagram, X, Facebook, Pinterest, TikTok, Bilibili, online courses, and 1,800+ other sites.<br/>Save, transcribe, convert, and organize media offline. One free desktop app, no terminal.</b>
+  <b>Open-source download manager for YouTube, Instagram, X, Pinterest, TikTok, Bilibili, online courses, Telegram, torrents, and 1,800+ sites via yt-dlp.<br/>Save, transcribe, convert, and organize media offline on Windows, macOS, Linux, and Android.</b>
 </p>
 
 <p align="center">
@@ -54,9 +45,9 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
 </p>
 
 <p align="center">
-  <a href="#download-and-install"><img src="https://img.shields.io/badge/Download_for_Windows,_macOS_or_Linux-→-F28500?style=for-the-badge" alt="Download LibreGet" height="40" /></a>
+  <a href="#download-and-install"><img src="https://img.shields.io/badge/Download_LibreGet-v1.0.2-F28500?style=for-the-badge" alt="Download LibreGet" height="40" /></a>
   &nbsp;
-  <a href="#the-tools-section-158-tools-in-25-categories"><img src="https://img.shields.io/badge/See_the_158_tools-→-3D5BF0?style=for-the-badge" alt="See the Tools section" height="40" /></a>
+  <a href="#tools-156-utilities-in-24-categories"><img src="https://img.shields.io/badge/See_the_156_tools-24_categories-3D5BF0?style=for-the-badge" alt="See the Tools section" height="40" /></a>
 </p>
 
 <p align="center">
@@ -73,16 +64,16 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
 
 ## Contents
 
-- [Why LibreGet](#why-libreget)
+- [Overview](#overview)
 - [Download and install](#download-and-install)
-- [Your first download in one minute](#your-first-download-in-one-minute)
-- [What LibreGet downloads](#what-libreget-downloads)
-- [The browser extension, step by step](#the-browser-extension-step-by-step)
-- [The Tools section: 158 tools in 25 categories](#the-tools-section-158-tools-in-25-categories)
-- [LibreGet for AI agents: MCP server and Claude Code plugin](#libreget-for-ai-agents-mcp-server-and-claude-code-plugin)
-- [Plugins: Courses, Telegram, Convert](#plugins-courses-telegram-convert)
-- [Everything else in the box](#everything-else-in-the-box)
-- [Privacy and what LibreGet refuses to do](#privacy-and-what-libreget-refuses-to-do)
+- [First download](#first-download)
+- [Supported sources](#supported-sources)
+- [Browser extension](#browser-extension)
+- [Tools: 156 utilities in 24 categories](#tools-156-utilities-in-24-categories)
+- [MCP server for AI agents](#mcp-server-for-ai-agents)
+- [Embedded plugins](#embedded-plugins)
+- [Other features](#other-features)
+- [Privacy and limits](#privacy-and-limits)
 - [Frequently asked questions](#frequently-asked-questions)
 - [Command line](#command-line)
 - [Build from source](#build-from-source)
@@ -92,82 +83,89 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
 
 ---
 
-## Why LibreGet
+## Overview
 
-You bought a course and want it on your disk before the platform pulls it. You keep a yt-dlp cheat sheet because the flags never stick. You have one site for Instagram stories, another for X videos, a Chrome extension for Pinterest, a Python script for subtitles, and none of them remember your login.
+LibreGet replaces separate download scripts, single-site web tools, and manual cookie exports with one desktop window. Paste a URL, inspect the title, thumbnail, and available formats, then start the download. The same app manages a resumable queue, archives profiles with Nami, downloads from Courses and Telegram, converts media offline, and runs 156 local utilities under Tools.
 
-LibreGet puts all of that behind one text box. Paste a link, see a preview with quality options, click download. The same window then plays the course, reads the PDF, transcribes the audio and backs up the Pinterest board. yt-dlp and FFmpeg install themselves and stay updated, so there is nothing to configure and no terminal to open.
+yt-dlp, FFmpeg, aria2, and gallery-dl are installed and updated from inside the app. On desktop, yt-dlp is checked against its SHA-256 hash before it runs.
 
 <p align="center">
-  <img src="assets/readme/home.webp" alt="LibreGet home screen: paste a URL, magnet link or .torrent and the file lands in your folder" width="900" />
+  <img src="assets/readme/home.webp" alt="LibreGet home screen with URL input box, Paste button, and sidebar navigation" width="900" />
 </p>
 
 <p align="center">
-  <img src="assets/readme/workflow.png" alt="How LibreGet works in three steps: paste a link, LibreGet detects the site and picks a native extractor or yt-dlp, the file lands in your folder and opens in the built-in player." width="100%" />
+  <img src="assets/readme/workflow.png" alt="LibreGet workflow diagram: paste a link, detect the site and run a native extractor or yt-dlp, then save the file to your folder" width="100%" />
 </p>
 
-### How it compares
+### Comparison
 
 | | LibreGet | yt-dlp alone | Single-site web downloaders | Paid course downloaders |
 |---|---|---|---|---|
-| Sites | Courses, Instagram, X, Pinterest, Bilibili, Telegram, torrents natively, plus 1,800+ through yt-dlp | 1,800+ | One | One or two platforms |
-| Setup | Download one file, open it | Python, PATH, FFmpeg, flags | None | Installer, license key |
-| Logged-in content | Cookies from your browser through the extension | Manual `--cookies` export | Rarely | Sometimes |
-| Queue | Resume, retry with backoff, rules, followed channels | One command at a time | No | Varies |
-| After the download | Player, reader, flashcards, notes, 158 tools | Files | Files, often re-encoded | Files |
+| Sites | Native extractors for courses, Instagram, X, Pinterest, Bilibili, Telegram, and torrents, plus 1,800+ sites via yt-dlp | 1,800+ | One | One or two platforms |
+| Setup | One installer or archive | Python, PATH, FFmpeg, flags | None | Installer and license key |
+| Logged-in content | Browser cookies synced via the companion extension or `cookies.txt` | Manual `--cookies` export | Rarely | Sometimes |
+| Queue | Resume, backoff retries, routing rules, followed channels, editable command | One command at a time | No | Varies |
+| Extra utilities | 156 tools in 24 categories, Nami profile archiver, FFmpeg converter | Files only | Files, often re-encoded | Files only |
 | Price and license | Free, GPL-3.0 | Free, Unlicense | Free with ads | Subscription |
 
-yt-dlp is the engine LibreGet runs on, and LibreGet would not exist without it. If you live in a terminal and only want files, yt-dlp alone is the right tool.
+If you prefer working in a terminal and want only raw files, yt-dlp alone or `libreget-cli` covers that workflow directly.
 
 ---
 
 ## Download and install
 
-Pick your system. Every build is published on the [Releases page](https://github.com/OpenSelena/libreget/releases/latest). Updates arrive inside the app.
+Download builds from the [latest release](https://github.com/OpenSelena/libreget/releases/latest). Desktop builds check for updates inside the app.
 
 <table>
   <tr>
     <th align="left">System</th>
-    <th align="left">What to download</th>
-    <th align="left">Other ways</th>
+    <th align="left">Release files</th>
+    <th align="left">Package manager</th>
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>libreget_x.y.z_x64-setup.exe</code> (installer)<br/><code>libreget_x.y.z_x64-portable.exe</code> (no install, runs from anywhere)<br/><code>libreget_x.y.z_x64_en-US.msi</code> (for IT deployments)</td>
+    <td><code>LibreGet_x.y.z_x64-setup.exe</code> (installer)<br/><code>libreget_x.y.z_x64-portable.exe</code> (no install)<br/><code>LibreGet_x.y.z_x64_en-US.msi</code> (MSI installer)</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td><code>libreget_x.y.z_aarch64.dmg</code> for Apple Silicon (M1 and later)<br/><code>libreget_x.y.z_x64.dmg</code> for Intel Macs</td>
+    <td><code>LibreGet_x.y.z_aarch64.dmg</code> (Apple Silicon)<br/><code>LibreGet_x.y.z_x64.dmg</code> (Intel)</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td><code>.deb</code> for Debian and Ubuntu (amd64 and arm64)<br/><code>.rpm</code> for Fedora, openSUSE and RHEL family (x86_64 and aarch64)<br/><code>.AppImage</code> for everything else (amd64 and aarch64)</td>
-    <td>AppImage self-updates through the <code>.zsync</code> files</td>
+    <td><code>LibreGet_x.y.z_amd64.deb</code>, <code>LibreGet_x.y.z_arm64.deb</code> (Debian, Ubuntu)<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>, <code>LibreGet-x.y.z-1.aarch64.rpm</code> (Fedora, openSUSE, RHEL family)<br/><code>LibreGet_x.y.z_amd64.AppImage</code>, <code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td>AppImage updates via matching <code>.zsync</code> files</td>
+  </tr>
+  <tr>
+    <td><b>Android 8.0+ (API 26+)</b></td>
+    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td>Built natively with Jetpack Compose and Rust (<code>android-native/</code>)</td>
   </tr>
 </table>
 
-### The first launch warning, and how to clear it
+Note on Linux x86_64 releases: the Ubuntu 22.04 build compiles without the `linux-capture` feature (`--no-default-features`) because Ubuntu 22.04 ships older PipeWire headers than screen capture requires.
 
-LibreGet is not signed with a paid certificate, so each system shows a warning the first time. This is normal for open source desktop apps and you handle it once.
+### First-launch warnings
 
-**Windows.** SmartScreen shows a blue box. Click **More info**, then **Run anyway**.
+Windows releases are currently unsigned while SignPath Foundation completes review of the `release-signing` policy. macOS builds are unsigned and unnotarized. Each OS shows a one-time warning on first launch.
 
-**macOS.** Gatekeeper refuses to open the app and may say it is "damaged". After you drag LibreGet into Applications, open Terminal (Spotlight, type "Terminal") and paste these two lines:
+**Windows.** In SmartScreen, click **More info**, then **Run anyway**.
+
+**macOS.** If Gatekeeper blocks the app or reports it as damaged after moving it to Applications, run these two commands in Terminal:
 
 ```bash
-xattr -cr /Applications/libreget.app
-codesign --force --deep --sign - /Applications/libreget.app
+xattr -cr /Applications/LibreGet.app
+codesign --force --deep --sign - /Applications/LibreGet.app
 ```
 
-Then open LibreGet from Launchpad as usual.
+Then open LibreGet normally.
 
-**Linux, AppImage on Debian 12+ or Ubuntu 24.04+.** Those releases ship without FUSE 2, which AppImage needs. If the file fails with a libfuse error, run `sudo apt install libfuse2`, or launch it with `./libreget.AppImage --appimage-extract-and-run`. The `.deb` avoids this entirely.
+**Linux AppImage on Debian 12+ or Ubuntu 24.04+.** These releases omit FUSE 2, which AppImage requires. Install it with `sudo apt install libfuse2`, run `./LibreGet_x.y.z_amd64.AppImage --appimage-extract-and-run`, or use the `.deb` package instead.
 
 ### Linux media plugins
 
-LibreGet draws its window with WebKitGTK, and WebKitGTK plays every `<video>` and `<audio>` through GStreamer. If the GStreamer plugins are missing, WebKitGTK does not fail the media quietly: it aborts its own web process the moment a player appears, and you are left with an empty window. Most desktop distributions already have the plugins. Arch and the minimal server images treat them as optional, so install them once:
+LibreGet renders its desktop UI with WebKitGTK, which plays `<video>` and `<audio>` elements through GStreamer. Missing GStreamer plugins can abort the WebKitGTK web process when a media element opens. The `.deb` and `.rpm` packages pull dependencies automatically; for AppImage or minimal systems (such as Arch), install these packages once:
 
 ```bash
 sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav   # Debian, Ubuntu
@@ -175,514 +173,499 @@ sudo dnf install gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-
 sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav   # Arch
 ```
 
-`gstreamer1.0-plugins-good` (`gst-plugins-good`) is the one that stops the crash, because the audio sink WebKitGTK insists on lives there. The other two carry the H.264 and AAC decoders, so without them a player opens but stays silent or black. The `.deb` and `.rpm` ask for all three, so this only comes up with the AppImage or a package built by hand.
+`gstreamer1.0-plugins-good` (`gst-plugins-good`) provides the audio sink WebKitGTK expects. The other two provide H.264 and AAC decoders.
 
 ### Portable mode
 
-Create an empty file named `portable.txt` (or `.portable`) next to the Windows `.exe` and relaunch. Settings, the database, cookies, plugins, caches, yt-dlp and FFmpeg all move to a `data` folder next to the executable. Nothing touches `AppData`, so the whole install fits on a USB stick.
+On Windows, create an empty file named `portable.txt` (or `.portable`) beside the executable and relaunch. Settings, the database, cookies, plugins, caches, yt-dlp, and FFmpeg move into a `data` folder next to the executable instead of `AppData`.
 
 ---
 
-## Your first download in one minute
+## First download
 
-1. Open LibreGet. The setup screen asks for your language and theme, then installs yt-dlp and FFmpeg with one click. yt-dlp is checked against its SHA-256 before it runs.
-2. Copy any link: a YouTube video, an Instagram reel, an X post, a Pinterest board, a magnet, a direct file URL.
-3. Paste it in the box on the home screen. LibreGet detects the site and shows the title, thumbnail and available qualities. Pick one and press Enter.
+1. Launch LibreGet. Onboarding asks for your language and theme, then installs yt-dlp and FFmpeg. yt-dlp is verified by SHA-256 before execution.
+2. Copy a supported URL, magnet link, or `.torrent` path.
+3. Paste it into the Home input box. LibreGet detects the site, loads the title, thumbnail, and available formats, and starts the download when you press Enter.
 
-The Downloads page shows speed, phase and ETA read straight from the downloader, so a stalled download looks stalled instead of frozen at "3 seconds left". Interrupted downloads resume where they stopped. Rate-limited sites get retried with backoff, and connections per site adapt on their own, so YouTube gets up to 16 parallel fragments while a site that answers 429 gets fewer. When a Python 3.10 or newer is present, yt-dlp runs as a zipapp on it and starts in under a second instead of unpacking the bundled binary on every launch.
+The Downloads page reads speed, phase, and ETA directly from the active downloader. Interrupted downloads resume from partial files. Rate-limited hosts retry with backoff, and per-host concurrency adjusts when a site returns HTTP 429. When Python 3.10 or newer is installed on the machine, yt-dlp can run as a zipapp on it instead of unpacking the standalone binary each launch.
 
 <p align="center">
   <img src="assets/readme/downloads.webp" alt="LibreGet Downloads page showing completed downloads across YouTube, Instagram, and Bilibili with resolution, file size, and status" width="900" />
 </p>
 
-### Skip the window entirely
+### Global hotkeys
 
-Copy a link anywhere on your system and press **Ctrl+Shift+D** (**Cmd+Shift+D** on macOS). LibreGet reads the clipboard and starts the download in the background. A second hotkey, **Ctrl+Shift+M**, grabs audio only, so a YouTube link becomes an MP3 without opening anything. It is off until you enable it, and both shortcuts can be rebound in **Settings → Downloads → Clipboard & hotkeys**.
+Copy a link anywhere and press **Ctrl+Shift+D** (**Cmd+Shift+D** on macOS) to start downloading from the clipboard. Press **Ctrl+Shift+M** to grab audio only (default binding `CmdOrCtrl+Shift+M`, disabled until you turn it on). A clip hotkey (`CmdOrCtrl+Shift+B`) is also available. All three shortcuts can be changed in **Settings > Downloads > Clipboard & hotkeys**.
 
 ---
 
-## What LibreGet downloads
+## Supported sources
 
-LibreGet has native extractors for the platforms people use most, and hands everything else to [yt-dlp](https://github.com/yt-dlp/yt-dlp), which covers roughly 1,800 sites.
+LibreGet uses native extractors for major platforms and delegates the rest to [yt-dlp](https://github.com/yt-dlp/yt-dlp) (1,800+ sites) and [gallery-dl](https://github.com/mikf/gallery-dl) (250+ image gallery sites).
 
 | Category | Sites and formats |
 |---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="Online courses" /> Online courses | 4 supported platforms (Hotmart, Udemy, Kiwify, Skool) through the embedded Courses plugin. Hotmart OIDC login, Udemy section selection, attachments, and resume support. |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="Video and audio" /> Video and audio | YouTube (videos, playlists, channels, live from start, chapters, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VODs, clips, live), Vimeo, Bluesky, Threads, Pinterest, Douyin |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili, signed in | 4K, HDR, Dolby Vision, Hi-Res lossless and Dolby Atmos according to your subscription. Danmaku comments as XML, ASS or JSON, NFO files for Kodi and Jellyfin, custom naming templates, 11 URL types including bangumi, courses, favorites, watch later and history |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="Image galleries" /> Image galleries | Whole galleries and profiles from 250+ sites through gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono and more) |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="Bulk" /> Bulk | Paste many links or load a `.txt`, download whole subreddits, Reddit and X profiles, Instagram and Pinterest profiles, Facebook albums |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="Files and transfer" /> Files and transfer | `.torrent` files and magnet links with a built-in BitTorrent client, direct HTTP files, HLS and DASH manifests, and person-to-person transfer between two LibreGet installs with a short word code |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | Photos, videos, files and audio from any channel or group you belong to, saved into organized channel folders (`LibreGram/<channel>/`), through the embedded Telegram plugin |
+| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="Online courses" /> Online courses | Hotmart, Udemy, Kiwify, and Skool through the embedded Courses plugin. Hotmart uses OIDC login (with `check_token` fallback). Udemy supports section selection, DRM count preview, VTT-to-SRT conversion, course resources, and resume trimming. |
+| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="Video and audio" /> Video and audio | YouTube (videos, playlists, channels, live from start, chapters, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VODs, clips, live), Vimeo, Bluesky, Threads, Pinterest, Douyin, Xiaohongshu |
+| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili (signed in) | 4K, HDR, Dolby Vision, Hi-Res lossless, and Dolby Atmos depending on your subscription. Danmaku in XML, ASS, or JSON, NFO files for Kodi and Jellyfin, custom naming templates, and 14 URL kinds (video, bangumi, cheese courses, space, favorites, collection, series, popular week, watch later, history, festival). |
+| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="Image galleries" /> Image galleries | Galleries and profiles from 250+ sites via gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono, and more) |
+| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="Bulk and Nami" /> Bulk and Nami | Paste multiple URLs or load a `.txt` file. The built-in Nami archiver handles profile and bulk downloads across supported platforms (including Instagram, TikTok, X, and Facebook) with checkpoints, filters, cookies, and archive deduplication. |
+| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="Files and transfer" /> Files and transfer | `.torrent` files and magnet links via `librqbit`, direct HTTP files, HLS and DASH manifests, and peer-to-peer file transfer between two LibreGet installs using a word code |
+| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | Photos, videos, files, and audio from channels and groups you belong to, saved into `{download_dir}/LibreGram/{channel_name}/` through the embedded Telegram plugin |
 
-Options you set once and forget: default quality, audio-only format (MP3, M4A, Opus, FLAC or WAV), subtitle languages and format (SRT, VTT, ASS, embedded or sidecar), thumbnail and metadata embedding, filename template, organize by platform, skip existing files, split by chapters, speed limit, concurrent downloads, proxy. Rules send a given channel or host to a folder and quality of your choice without asking again. Followed channels are checked in the background and can download new uploads automatically with a tray notification.
+Reusable settings include default quality, audio-only format (MP3, M4A, Opus, FLAC, or WAV), subtitle languages and format (SRT, VTT, ASS, embedded or sidecar), thumbnail and metadata embedding, filename template, organize by platform, skip existing files, split by chapters, speed limit, concurrent downloads, and proxy. Rules route matching channels or hosts to a chosen folder and quality. Followed channels check for new uploads in the background and can download them automatically.
 
 <p align="center">
-  <img src="assets/readme/settings.webp" alt="LibreGet settings: grouped sidebar with Appearance, Typography, Downloads, Network, Cookies, Channels, AI, Plugins and Advanced, and a download section with Output, Quality, Subtitles, Clipboard and hotkeys, Per-platform options" width="900" />
+  <img src="assets/readme/settings.webp" alt="LibreGet settings sidebar with Appearance, Typography, Downloads, Network, Cookies, Channels, AI, Plugins, and Advanced, showing Downloads subsections" width="900" />
 </p>
 
 ---
 
-## The browser extension, step by step
+## Browser extension
 
-The extension does two jobs. On sites it recognizes (YouTube, Instagram, TikTok, X, Reddit, Twitch, Pinterest, Bluesky, Telegram, Vimeo, Udemy, Hotmart, Bilibili, SoundCloud) it sends the page to LibreGet with one click or with **Alt+O**. On any other site it watches network traffic for MP4, HLS, DASH, WebM and audio streams and lists them in its popup. In both cases it forwards your cookies and referer, which is what lets LibreGet download private content you are logged into, such as Instagram stories, a paid course, or a members-only video. Cookies are grouped by real site, so a Brazilian `.com.br` domain gets its own entry instead of sharing one with every other `.com.br` site. The popup also has a **Force H.264** switch for YouTube, for computers that stutter on VP9 and AV1.
+The companion extension is maintained at [OpenSelena/libreget-extension](https://github.com/OpenSelena/libreget-extension). It recognizes supported pages (YouTube, Instagram, TikTok, X, Reddit, Twitch, Pinterest, Bluesky, Telegram, Vimeo, Udemy, Hotmart, Bilibili, SoundCloud) and sends them to LibreGet on click or with **Alt+O**. On other sites, it detects MP4, HLS, DASH, WebM, and audio streams in network traffic and lists them in its popup.
 
-For the sites the sniffer cannot see, there is **Deep search**, a switch in the popup that hooks the page's own video player and catches playlists that never show up as network requests. It asks for permission on all sites the first time and stays off until then. Around it, the sniffer estimates the size of an HLS stream before you download, pairs the separate video and audio tracks a site serves so you get one file, checks the first bytes of what it found so an HTML error page is never saved as a video, and lets you edit the capture rules in the options page. The same options page can back up the list of extensions you have installed, ahead of Chrome dropping Manifest V2 extensions; that needs the optional "management" permission and asks for it only when you use it.
+When sending a link, the extension forwards your cookies and referer so LibreGet can fetch logged-in content such as Instagram stories, paid courses, or members-only videos. Cookies are grouped by registrable domain (so `.com.br` sites do not collide). The popup includes a **Force H.264** switch for YouTube.
 
-The companion browser extension source and standalone releases are maintained at [OpenSelena/libreget-extension](https://github.com/OpenSelena/libreget-extension). Pick the level that matches how comfortable you are.
+Optional **Deep search** hooks the page video player APIs to catch playlists that do not appear as standard network requests; it requests host permissions only when enabled. The sniffer estimates HLS stream sizes, pairs separate video and audio tracks, inspects leading bytes to avoid saving HTML error pages as media, lets you edit capture rules, and offers an optional installed-extensions backup behind the `management` permission.
 
 <p align="center">
-  <img src="assets/readme/extension.png" alt="Penguin mascot plugging a cable from a browser window into the LibreGet app window, with cookies travelling along it and a padlock and a house above it: the pairing stays on your own machine." width="100%" />
+  <img src="assets/readme/extension.png" alt="Illustration of the browser extension sending cookies locally from a browser window to the LibreGet desktop app" width="100%" />
 </p>
 
-### Level 1: 1-click install from official stores (Microsoft Edge and Firefox)
+### Store installs (Edge and Firefox)
 
-- <img src="assets/readme/icon-edge.svg" width="18" height="18" align="absmiddle" alt="Microsoft Edge" /> **Microsoft Edge**: Install from [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/idgicdkhanahmhplpeamffngojdjjgdm).
-- <img src="assets/readme/icon-firefox.svg" width="18" height="18" align="absmiddle" alt="Firefox" /> **Firefox**: Install from [Mozilla Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/libreget/).
+- <img src="assets/readme/icon-edge.svg" width="18" height="18" align="absmiddle" alt="Microsoft Edge" /> **Microsoft Edge**: install from [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/idgicdkhanahmhplpeamffngojdjjgdm).
+- <img src="assets/readme/icon-firefox.svg" width="18" height="18" align="absmiddle" alt="Firefox" /> **Firefox**: install from [Mozilla Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/libreget/).
 
-Open LibreGet once, then go to **Settings → Plugins → Browser extension** and click **Pair extension** (the options page also connects on its own within a few seconds).
+Launch LibreGet, open **Settings > Plugins > Browser extension**, and click **Pair extension**.
 
-### Level 2: Chrome, Brave, and other Chromium browsers (from inside the app)
+### Chrome, Brave, and other Chromium browsers
 
-Until the Chrome Web Store listing is published, install from the bundled files inside LibreGet:
+There is no Chrome Web Store listing yet. Install from the standalone release archive:
 
-1. Open LibreGet and install it if you have not. Launch it once.
-2. Go to **Settings → Plugins → Browser extension**. Click **Update / Install** next to Chrome. LibreGet copies the extension that ships inside it to a folder and opens that folder for you.
-3. Open Chrome (Brave and other Chromium browsers work the same way) and type `chrome://extensions` in the address bar.
-4. Turn on **Developer mode** with the switch in the top right corner.
-5. Click **Load unpacked** and pick the folder LibreGet just opened.
-6. The LibreGet icon appears in the toolbar. An options page opens on its own and says it is looking for the app.
-7. Back in LibreGet, still in **Settings → Plugins → Browser extension**, click **Pair extension**. Within a few seconds the app says "Extension connected" and the options page turns green. Done.
+1. In LibreGet, open **Settings > Plugins > Browser extension** and click **Download latest** next to Chrome / Brave, or open [OpenSelena/libreget-extension releases](https://github.com/OpenSelena/libreget-extension/releases/latest) directly.
+2. Download and unzip `libreget-chrome-extension.zip` (Firefox temporary testing can use `libreget-firefox-extension.zip` via `about:debugging#/runtime/this-firefox` > **Load Temporary Add-on**).
+3. Open `chrome://extensions` in Chrome, Brave, or another Chromium browser.
+4. Enable **Developer mode** in the top-right corner.
+5. Click **Load unpacked** and select the unzipped folder.
+6. Back in LibreGet, go to **Settings > Plugins > Browser extension** and click **Pair extension**.
 
-From now on, visit any supported page and click the icon. The page, its cookies and its title go to LibreGet and the download starts. Your cookies also show up in **Settings → Cookies**, where the Courses plugin and the Instagram, X and Pinterest tools reuse them.
+Cookies captured by the extension appear under **Settings > Cookies**, where Courses and the Instagram, X, and Pinterest tools reuse them. Safari is not supported.
 
-### Level 3: from the release zip and manual pairing
+### Manual pairing and closed-app fallback
 
-Every release ships pre-built extension archives. Download `libreget-chrome-extension.zip` or `libreget-firefox-extension.zip` from the official [OpenSelena/libreget-extension releases](https://github.com/OpenSelena/libreget-extension/releases/latest), unzip it, then point **Load unpacked** (or `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** in Firefox) at the unzipped folder. Use this if you keep the app on one machine and the browser on another, or if you want to test an unreleased build. Safari is not supported yet because Safari extensions must ship through the App Store.
+If **Pair extension** expires, open the extension options page (right-click the icon > Options). In LibreGet, open **Manual pairing**, reveal and copy the **Pairing token**, and paste it into the options page. The local bridge listens on `127.0.0.1` ports `47720` to `47729` with a per-install token.
 
-Manual pairing: if **Pair extension** times out, open the extension's options page (right-click the icon → Options), then in LibreGet reveal and copy the **Pairing token** and paste it into the options page. The endpoint URL is detected automatically. The app listens on `127.0.0.1` ports 47720 to 47729 and the token is generated per install, so nothing leaves your machine.
-
-If the extension is installed but LibreGet is closed, clicks fall back to the `libreget://` link scheme, which still queues the URL but cannot carry cookies. Tick "Always allow" the first time Chrome asks.
+If LibreGet is closed when you click the extension, it falls back to the `libreget://` URL scheme. That queues the link without cookies.
 
 ---
 
-## The Tools section: 158 tools in 25 categories
+## Tools: 156 utilities in 24 categories
 
-Tools is the part of LibreGet that grew beyond downloading. Each tile is one job: an isolated Rust command with JSON in and JSON out, which is also what lets AI agents drive them through the built-in MCP server. The hub has a search box that understands English and Portuguese ("legenda" finds subtitle tools) and a platform filter, and tools that only run on Windows say so on the tile and stay hidden elsewhere. Everything below runs on your machine; the only tools that touch the network are the ones that fetch from the site they are named after.
+Every tile in Tools maps to an isolated Rust command (JSON in, JSON out), defined in [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts): **127 ready**, **27 beta**, and **2 planned**. The hub search matches English and Portuguese keywords (searching `legenda` finds subtitle tools) and includes a platform filter. Windows-only tools are labeled on the tile and restricted on other operating systems.
 
 <p align="center">
-  <img src="assets/readme/illustration-tools.png" alt="Penguin mascot opening a toolbox full of tool tiles: microphone, subtitles, scissors, PDF, photo, gear, folder, magnet, phone, AI, music, globe, keyboard, chat and wrench" width="900" />
+  <img src="assets/readme/illustration-tools.png" alt="Penguin mascot opening a toolbox filled with icons for audio, subtitles, PDF, images, files, automation, phone, AI, and analysis tools" width="900" />
 </p>
 
 <p align="center">
-  <img src="assets/readme/tools.webp" alt="LibreGet Tools hub with 24 categories: YouTube, Speech and subtitles, Video editing, Audio, Instagram, X, Reddit, Pinterest, Twitch, Bilibili, Spotify, Music, LinkedIn, Games, PDF, Documents, Images, System, Files, Downloads, Automation, Phone, AI and CTF and analysis" width="900" />
+  <img src="assets/readme/tools.webp" alt="LibreGet Tools hub showing 24 categories with uniform vector icons: YouTube, Speech and subtitles, Video editing, Audio, Instagram, X, Reddit, Pinterest, Twitch, Bilibili, Spotify, Music, LinkedIn, Games, PDF, Documents, Images, System, Files, Downloads, Automation, Phone, AI, and CTF and analysis" width="900" />
 </p>
 
-Status legend: no mark means ready, **beta** means it works but has not been tested against every account type, **planned** means the tile exists so you can see where things are going and does nothing yet.
+Status labels: no label means ready, *beta* means working but not tested across all account types or environments, *planned* means the tile is visible as a placeholder and does nothing yet.
 
 <table>
   <tr>
-    <td><img src="assets/readme/tools-instagram.webp" alt="Instagram tools in LibreGet: download post, bulk download, reel audio, stories, highlights, story viewers, profile viewer, HD avatar, profile download, unfollowers, fans, mutuals, who unfollowed, ghost followers, whitelist, data export, analytics, compare profiles, hashtag explorer, comments, likers, giveaway picker, publish and schedule" /></td>
-    <td><img src="assets/readme/tools-x.webp" alt="X / Twitter tools in LibreGet: download post, unroll thread, post to image, profile X-ray, profile media, advanced search, export bookmarks, who doesn't follow back, your X archive and Grok" /></td>
+    <td><img src="assets/readme/tools-instagram.webp" alt="Instagram tools: download post, bulk download, reel audio, stories, highlights, story viewers, profile viewer, HD avatar, profile download, unfollowers, fans, mutuals, who unfollowed, ghost followers, whitelist, data export, analytics, compare profiles, hashtag explorer, comments, likers, giveaway picker, publish, and schedule" /></td>
+    <td><img src="assets/readme/tools-x.webp" alt="X / Twitter tools: download post, unroll thread, post to image, profile X-ray, profile media, advanced search, export bookmarks, who does not follow back, X archive, and Grok" /></td>
   </tr>
   <tr>
-    <td><img src="assets/readme/tools-pinterest.webp" alt="Pinterest tools in LibreGet: download pin, board backup, profile backup, search without AI or ads, similar pins, find the source, duplicates, color palette, offline gallery and keyword ideas" /></td>
-    <td><img src="assets/readme/tools-pdf.webp" alt="PDF tools in LibreGet: merge, split, compress, convert, OCR, repair, password and permissions, watermark and numbering, crop margins, table of contents, check redaction, safe PDF and PDF to Markdown" /></td>
+    <td><img src="assets/readme/tools-pinterest.webp" alt="Pinterest tools: download pin, board backup, profile backup, search without AI or ads, similar pins, find the source, duplicates, color palette, offline gallery, and keyword ideas" /></td>
+    <td><img src="assets/readme/tools-pdf.webp" alt="PDF tools: merge, split, compress, convert, OCR, repair, password and permissions, watermark and numbering, crop margins, table of contents, check redaction, safe PDF, and PDF to Markdown" /></td>
   </tr>
   <tr>
-    <td><img src="assets/readme/tools-linkedin.webp" alt="LinkedIn tools in LibreGet: data overview, connections, messages and profile score, all read from the official data export" /></td>
-    <td><img src="assets/readme/tools-ctf.webp" alt="CTF and analysis tools in LibreGet: hash and HMAC, what is this file, classic ciphers, XOR, encodings and frequency analysis" /></td>
+    <td><img src="assets/readme/tools-linkedin.webp" alt="LinkedIn tools: data overview, connections, messages, and profile score, all parsed offline from the official export" /></td>
+    <td><img src="assets/readme/tools-ctf.webp" alt="CTF and analysis tools: hash and HMAC, what is this file, classic ciphers, XOR, encodings, and frequency analysis" /></td>
   </tr>
 </table>
 
 ### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube (11)
 
-- **Download video.** Paste a link and pick quality, format and subtitles. Same engine as the home screen.
-- **Metadata.** Save the info, description and thumbnail without the video.
-- **Thumbnails.** Browse every cover image and save it at any resolution.
-- **Subtitles.** Download subtitles, or merge two languages into one bilingual file.
-- **Comments and chapters.** Fetch comments or chapter markers, filter them, export JSON or CSV.
-- **Live chat.** Save the chat replay of a stream as JSON or CSV.
-- **Subtitle workshop.** Edit, translate and re-time SRT, VTT and ASS files with a waveform, two-point sync, find and replace, an auto fix, and AI grammar and translation.
-- **SponsorBlock.** See sponsor, intro and outro segments and get the yt-dlp flags to skip them.
-- **Dislikes.** Likes, dislikes and rating from Return YouTube Dislike.
-- **Real thumbnail.** The frames the CDN already has at 25, 50 and 75 percent, instead of the clickbait cover.
-- **Force H.264.** A switch in the browser extension that keeps YouTube on H.264 instead of VP9 and AV1, for machines that stutter on newer codecs.
+- **Download video.** Paste a link and pick quality, format, and subtitles using the Home engine.
+- **Metadata.** Save info, description, and thumbnail without the video.
+- **Thumbnails.** Browse cover images and save at any available resolution.
+- **Subtitles.** Download subtitles or merge two languages into one bilingual file.
+- **Comments and chapters.** Fetch comments or chapter markers, filter them, and export JSON or CSV.
+- **Live chat.** Save stream chat replay as JSON or CSV.
+- **Subtitle workshop.** Edit, translate, and re-time SRT, VTT, and ASS files with a waveform, two-point sync, find and replace, auto-fix, and AI grammar/translation.
+- **SponsorBlock.** Inspect sponsor, intro, and outro segments and copy the yt-dlp flags to skip them.
+- **Dislikes.** Fetch likes, dislikes, and ratings from Return YouTube Dislike.
+- **Real thumbnail.** Inspect CDN frames at 25%, 50%, and 75% instead of the uploaded cover.
+- **Force H.264.** Guide for the browser extension switch that keeps YouTube on H.264 instead of VP9 or AV1.
 
 ### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Speech and subtitles" /> Speech and subtitles (8)
 
-- **Transcribe.** Audio or video to subtitles with whisper.cpp, offline. Models download on demand, Metal acceleration on macOS.
-- **Text to speech.** Natural voices from Microsoft Edge, free, with a synced subtitle file.
-- **Translate subtitles.** Translate an SRT with your AI provider or a LibreTranslate server, keeping the timing.
-- **Dub from subtitles.** Turn an SRT into a voice track that fits each line and optionally replace the video's audio. *beta*
-- **Clone a voice**, **Design a voice** and **Isolate vocals** through a VoiceStudio install running on your machine. *beta*
-- **Dictation.** Press a global shortcut, speak, and whisper types the text where your cursor is. *beta*
+- **Transcribe.** Convert audio or video to subtitles offline with whisper.cpp. Models download on demand, with Metal acceleration on macOS.
+- **Text to speech.** Generate speech using Microsoft Edge voices with a synced subtitle file.
+- **Translate subtitles.** Translate an SRT file with your AI provider or a LibreTranslate server while keeping timings.
+- **Dub from subtitles.** Create a timed voice track from an SRT and optionally replace the video audio. *beta*
+- **Clone a voice**, **Design a voice**, and **Isolate vocals.** Connect to a local VoiceStudio instance. *beta*
+- **Dictation.** Press a global hotkey, speak, and type whisper output at the cursor. *beta*
 
 ### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="Video editing" /> Video editing (14)
 
-- **Cut a clip.** Pick a video on disk and cut out a section. The result lands in the downloads queue.
-- **Convert.** Change container, codec or resolution, or compress, through the Convert plugin.
-- **Compress to a size.** Hit an exact target, 10 MB for Discord or 25 MB for e-mail, with two-pass encoding.
-- **Video to GIF.** A clip as a GIF or animated WebP, with a palette that does not look muddy.
-- **Cut silence.** Find the dead air in a recording and cut it from picture and sound together.
-- **Convert subtitles.** SRT, VTT and ASS between each other, or burn one into the picture.
-- **Resync subtitles.** Late, early or drifting: shift it, stretch it for another frame rate, or fix it with two anchors.
-- **Restore video.** Take out flicker, grain and banding with the filters FFmpeg already carries.
-- **Stabilize video.** Two-pass vidstab: measure the shake across the whole clip, then undo it.
-- **Photo to sticker.** A photo or a clip into a WhatsApp or Telegram sticker that actually fits the size limit.
-- **Auto captions** and **Text to speech** open the speech tools above.
-- **Record screen.** Screen and system audio through FFmpeg, with a replay buffer that saves what just happened. *beta*
-- **Timeline editor.** *planned*
+- **Cut a clip.** Trim a section from a local video file and send the output to the Downloads queue.
+- **Convert.** Change container, codec, or resolution, or compress through the Convert plugin.
+- **Compress to a size.** Target a file size (such as 10 MB or 25 MB) with two-pass encoding.
+- **Video to GIF.** Export a clip as a palette-optimized GIF or animated WebP.
+- **Cut silence.** Detect silent sections and trim picture and audio together.
+- **Convert subtitles.** Convert between SRT, VTT, and ASS, or burn subtitles into video.
+- **Resync subtitles.** Shift, stretch for another frame rate, or align with two anchor points.
+- **Restore video.** Apply FFmpeg deflicker, denoise, and deband filters.
+- **Stabilize video.** Run two-pass vidstab stabilization.
+- **Photo to sticker.** Format a photo or clip for WhatsApp or Telegram sticker limits.
+- **Auto captions** and **Text to speech.** Shortcuts to the Speech and subtitles tools.
+- **Record screen.** Capture screen and system audio with FFmpeg and a replay buffer. *beta* (Unavailable in the Ubuntu 22.04 x86_64 release build.)
+- **Timeline editor.** Placeholder tile. *planned*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="Audio" /> Audio (2)
 
-- **Normalize loudness.** Two-pass EBU R128, so the audio lands where streaming, podcast or broadcast expects it.
-- **Remove noise.** Hiss, fan and room noise taken out of a recording, with nothing to download.
+- **Normalize loudness.** Two-pass EBU R128 loudness normalization.
+- **Remove noise.** Reduce hiss, fan, and room noise locally with RNNoise.
 
 ### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram (24)
 
-All of these run on your own Instagram session captured by the browser extension, so stories, close friends and your own lists work. Reads are paced and write actions stop on the first sign of a rate limit.
+Runs with your Instagram session captured by the browser extension. Reads are paced, and write actions stop when a rate limit appears.
 
-- **Download post.** Photo, video, reel, IGTV or carousel from a link, best quality.
-- **Download many links.** Paste a list or a `.txt` and get everything.
-- **Reel audio.** Keep only the sound, as M4A or MP3.
+- **Download post.** Save a photo, video, reel, IGTV video, or carousel.
+- **Download many links.** Batch download from pasted URLs or a `.txt` file.
+- **Reel audio.** Save audio only as M4A or MP3.
 - **Stories.** Download stories, including close friends, without marking them as seen.
-- **Highlights.** One highlight or every highlight of a profile.
-- **Who viewed my story.** List and export viewers of each active story.
-- **Profile viewer.** Bio, counts, HD photo and whether the account follows you.
-- **Profile picture in HD.**
-- **Download a profile.** All posts, reels, tagged or saved posts, with a limit you choose.
-- **Who doesn't follow back.** Compare followers and following, protect accounts with a whitelist, unfollow at a safe pace.
-- **Fans.** Accounts that follow you but you don't follow back, with the option to remove them.
-- **Mutuals.**
-- **Who unfollowed me.** Snapshots of your lists over time show who left and who arrived.
-- **Ghost followers.** Followers who never like or comment, and the ones who engage the most.
-- **Whitelist.** Accounts never suggested for unfollowing.
-- **Data export.** Read Meta's "Download your information" zip offline: pending requests, close friends, blocked and more.
-- **Profile analytics.** Engagement rate, cadence, best days and hours, hashtags and top posts of any public profile.
-- **Compare profiles.** Up to six profiles side by side.
-- **Hashtag explorer.** Post count, recent and top posts, related hashtags, download.
-- **Export comments.** All comments of a post as CSV, with filter.
-- **Who liked.** List and export the accounts that liked a post.
-- **Giveaway picker.** Draw winners among the comments with rules for mentions, keyword and one entry per person.
-- **Publish.** Photo, carousel, reel, video or story through your session or the official Graph API. *beta*
-- **Schedule posts.** Queue posts for a date and time. LibreGet publishes them while it is open. *beta*
+- **Highlights.** Download one highlight or all highlights from a profile.
+- **Who viewed my story.** List and export viewers for active stories.
+- **Profile viewer.** View bio, counts, HD avatar, and follow-back status.
+- **Profile picture in HD.** Save a full-resolution profile picture.
+- **Download a profile.** Save posts, reels, tagged, or saved media with a configurable limit.
+- **Who doesn't follow back.** Compare followers and following, protect accounts with a whitelist, and unfollow at a paced rate.
+- **Fans.** List followers you do not follow back, with an option to remove them.
+- **Mutuals.** List accounts that follow each other.
+- **Who unfollowed me.** Compare saved snapshots to see gained and lost followers.
+- **Ghost followers.** Rank followers by likes and comments.
+- **Whitelist.** Keep accounts excluded from unfollow suggestions.
+- **Data export.** Read Meta's "Download your information" zip offline (pending requests, close friends, blocked accounts).
+- **Profile analytics.** View engagement rate, posting cadence, best times, hashtags, and top posts for public profiles.
+- **Compare profiles.** Compare up to six profiles side by side.
+- **Hashtag explorer.** Inspect post counts, recent/top posts, and related hashtags, with download support.
+- **Export comments.** Export a post's comments to CSV with filtering.
+- **Who liked.** List and export accounts that liked a post.
+- **Giveaway picker.** Pick winners from comments with rules for mentions, keywords, and one entry per user.
+- **Publish.** Upload a photo, carousel, reel, video, or story via session or Graph API. *beta*
+- **Schedule posts.** Queue posts for scheduled times while LibreGet stays open. *beta*
 
 ### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter (10)
 
-Public data comes through the FxTwitter API without login. Anything private (bookmarks, your follows, Grok on X) uses your X session from the cookie manager.
+Public data uses the FxTwitter API without login. Private data (bookmarks, follow lists, and Grok on X) uses your X session from the cookie manager.
 
-- **Download post.** Videos, images and GIFs from any post.
-- **Unroll thread.** The whole thread on one page, exported as Markdown, HTML or text.
-- **Post to image.** A clean PNG card of a post for sharing anywhere.
-- **Profile X-ray.** Engagement, best time to post, top posts and hashtags of any account.
-- **Profile media.** Every photo and video from a profile, original quality, in one go.
-- **Advanced search.** Build queries with X operators, see trends, export results.
-- **Export bookmarks.** All bookmarks with folders, to JSON, CSV, Markdown or HTML. *beta*
-- **Who doesn't follow back.** Audit following vs. followers and unfollow safely with a whitelist. *beta*
-- **Your X archive.** Open the data zip offline: stats, top posts, likes and follow lists.
-- **Grok.** Ask Grok with live X search or summarize a thread, through the xAI API or your X session. *beta*
-
-### <img src="https://cdn.simpleicons.org/facebook/1877F2" width="20" height="20" align="center" alt="Facebook" /> Facebook (2)
-
-- **Album download.** Paste an album link and every photo and video inside it lands in one folder.
-- **Download video.** A single video or reel, straight from the link box.
+- **Download post.** Save videos, images, and GIFs from a post.
+- **Unroll thread.** Combine a thread onto one page and export Markdown, HTML, or text.
+- **Post to image.** Render a post as a PNG image.
+- **Profile X-ray.** Analyze engagement, posting times, top posts, and hashtags.
+- **Profile media.** Download photos and videos from a profile in original quality.
+- **Advanced search.** Build operator queries, check trends, and export results.
+- **Export bookmarks.** Export bookmarks and folders to JSON, CSV, Markdown, or HTML. *beta*
+- **Who doesn't follow back.** Compare following against followers with whitelist support. *beta*
+- **Your X archive.** Parse the official data zip offline (stats, top posts, likes, follow lists).
+- **Grok.** Query Grok with live X search or summarize threads through the xAI API or your X session. *beta*
 
 ### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit (3)
 
-- **Download post.** Video with sound from v.redd.it, galleries, single images and outside links.
-- **Archive thread.** The post and every comment as Markdown, a browsable HTML page and raw JSON, while they are still there.
-- **Read my data export.** The official Reddit data zip turned into a summary you can actually read.
+- **Download post.** Save v.redd.it video with audio, galleries, single images, and external links.
+- **Archive thread.** Save a post and comments as Markdown, HTML, and raw JSON.
+- **Read my data export.** Summarize the official Reddit data zip offline.
 
 ### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest (10)
 
-Works without login for anything public. Cookies are only needed for secret boards and for unsaving.
+Public pins and boards work without login. Cookies are required only for secret boards and unsaving pins.
 
-- **Download pin.** Image in original quality, video as MP4, GIF, carousel or story pages.
-- **Board backup.** Every pin of a board or section with originals, videos, CSV/JSON and incremental sync.
-- **Profile backup.** All public boards of a profile, one folder per board, plus created pins.
-- **Search without AI or ads.** Filters that hide AI images, promoted pins and videos, then download.
-- **Similar pins.** The "More like this" of any pin, filterable and downloadable.
-- **Find the source.** Destination link, creator, dead-link check, Wayback Machine and reverse image search.
-- **Duplicates in a board.** Identical and near-identical pins, with optional unsave.
-- **Color palette.** Palette of a board or pin as hex, CSS or JSON.
-- **Offline gallery, PDF, CSV.** A board as a searchable HTML gallery, a PDF moodboard or a spreadsheet.
-- **Keyword ideas.** Search suggestions, refinements and the words top pins use.
+- **Download pin.** Save original images, MP4 videos, GIFs, carousels, or story pages.
+- **Board backup.** Save a board or section with originals, videos, CSV/JSON metadata, and incremental sync.
+- **Profile backup.** Back up public boards into separate folders plus created pins.
+- **Search without AI or ads.** Filter out AI-labeled images, promoted pins, and videos before downloading.
+- **Similar pins.** Browse, filter, and download "More like this" results.
+- **Find the source.** Inspect destination links, creator info, dead-link checks, Wayback Machine lookups, and reverse image search links.
+- **Duplicates in a board.** Detect identical and near-identical pins with optional unsaving.
+- **Color palette.** Extract palettes as hex, CSS, or JSON.
+- **Offline gallery, PDF, CSV.** Export a board as searchable HTML, a PDF moodboard, or CSV.
+- **Keyword ideas.** Pull search suggestions, refinements, and common terms from top pins.
 
 ### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch (2)
 
-- **Emote pack.** Every emote and badge of a channel, from Twitch, BTTV, FFZ and 7TV, sorted by provider.
-- **VOD chat.** The whole chat replay of a VOD or clip as JSON, CSV and subtitles, with the busiest minutes marked.
+- **Emote pack.** Download channel emotes and badges from Twitch, BTTV, FFZ, and 7TV grouped by provider.
+- **VOD chat.** Export VOD or clip chat replay as JSON, CSV, and subtitles with activity peaks marked.
 
 ### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili (2)
 
-Video downloads from Bilibili live on the home screen. These two are about the floating comments.
+Video downloads live on the Home screen. These two tools handle danmaku comments.
 
-- **Danmaku export.** A video's danmaku as XML, ASS or JSON without downloading the video.
-- **Burn danmaku.** Paint the comment track onto a local clip and get a shareable MP4.
+- **Danmaku export.** Save danmaku as XML, ASS, or JSON without downloading the video.
+- **Burn danmaku.** Render comments onto a local clip and export an MP4.
 
 ### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify (2)
 
-- **Themes and colors.** Customize the Spotify client with Spicetify themes. *beta*
-- **Extensions.** Install Spicetify extensions and custom apps from its Marketplace. *beta*
+- **Themes and colors.** Apply Spicetify themes to the Spotify desktop client. *beta*
+- **Extensions.** Install Spicetify extensions and Marketplace custom apps. *beta*
 
 ### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Music" /> Music (3)
 
-- **Playlist to M3U.** Match an exported playlist with the audio files you own and write `.m3u8` and `.pls` for any local player.
-- **Synced lyrics.** Fetch lyrics from LRCLIB and save an `.lrc` next to each track.
-- **Spotify history.** Open your full data export and see everything Wrapped leaves out.
+- **Playlist to M3U.** Match an exported playlist against local audio files and write `.m3u8` and `.pls`.
+- **Synced lyrics.** Fetch lyrics from LRCLIB and save `.lrc` files beside each track.
+- **Spotify history.** Inspect your full Spotify data export offline.
 
-### <img src="https://api.iconify.design/simple-icons:linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
 
-All four read the official data export LinkedIn lets you request, on your own machine. Nothing logs in.
+Parses the official LinkedIn data export archive locally without logging in.
 
-- **Data overview.** Connections, messages, posts and what advertisers know about you.
-- **Connections.** Filter, group and export your connection list.
-- **Messages.** Browse your chat history and save it as a local page.
-- **Profile score.** An offline completeness check with what is missing.
+- **Data overview.** Summarize connections, messages, posts, and ad targeting entries.
+- **Connections.** Filter, group, and export your connections list.
+- **Messages.** Browse conversations and export them to local files.
+- **Profile score.** Check profile completeness offline.
 
 ### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="Games" /> Games (3)
 
-- **Switch album.** Import screenshots and clips from the Switch SD card, named by game and date.
-- **Clip organizer.** Sort Game Bar, ShadowPlay, OBS and Steam captures into folders by game.
-- **Runs on Linux?** The ProtonDB tier for one game or your whole Steam library.
+- **Switch album.** Import screenshots and clips from a Nintendo Switch SD card, named by game and date.
+- **Clip organizer.** Sort Game Bar, ShadowPlay, OBS, and Steam captures into folders by game.
+- **Runs on Linux?** Check ProtonDB compatibility tiers for one game or your Steam library.
 
 ### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF (13)
 
-- **Merge.** Join several PDFs into one, in the order you choose.
-- **Split.** Extract pages or break a PDF into parts.
-- **Compress.** Shrink a PDF while keeping it readable.
-- **Convert.** PDF to images or Word, and back.
-- **OCR.** Make scanned PDFs searchable. *beta*
-- **Repair.** Rebuild a file that will not open: broken cross-reference table, truncated download, junk before the header.
-- **Password and permissions.** Lock a PDF with AES-128, or take the password off one you can already open.
-- **Watermark and numbering.** Stamp text across every page, or Bates-number a batch for filing.
-- **Crop margins.** Cut the white border so the text fills an e-reader screen, found automatically or set by hand.
-- **Table of contents.** Read the bookmarks a PDF has, or give one that has none a proper outline.
-- **Check redaction.** Find text that is still in the file underneath a black bar, and read it back to you.
-- **Safe PDF.** Rebuild a PDF from pixels to strip scripts and forms.
-- **PDF to Markdown.** Clean Markdown with headings, lists and tables, ready to paste into an LLM.
+- **Merge.** Combine multiple PDFs in custom order.
+- **Split.** Extract pages or split a PDF into separate files.
+- **Compress.** Reduce PDF file size.
+- **Convert.** Convert PDFs to images or Word and back.
+- **OCR.** Add searchable text to scanned PDFs. *beta*
+- **Repair PDF.** Rebuild PDFs with broken xref tables, truncated downloads, or leading garbage bytes.
+- **Password and permissions.** Encrypt with AES-128 or decrypt a PDF you can open.
+- **Watermark and numbering.** Add text watermarks or Bates numbering.
+- **Crop margins.** Trim white margins automatically or manually.
+- **Table of contents.** Read existing bookmarks or add an outline.
+- **Check redaction.** Detect text left behind beneath redaction rectangles.
+- **Safe PDF.** Rasterize pages to strip scripts and forms.
+- **PDF to Markdown.** Export structured Markdown with headings, lists, and tables.
 
 ### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Documents" /> Documents (5)
 
-- **SlideShare to PDF.** Every slide at the largest size, assembled into one PDF.
-- **Google Docs export.** Public Docs, Slides and Sheets as PDF, DOCX, PPTX or XLSX.
-- **Calameo pages.** Save the pages of a Calameo publication as SVG or JPG. *beta*
-- **Image galleries.** Whole galleries and profiles from 250+ sites with gallery-dl.
-- **Scribd.** Save readable books as PDF using your own session. *planned*
+- **SlideShare to PDF.** Download SlideShare slides and combine them into one PDF.
+- **Google Docs export.** Export public Docs, Slides, and Sheets as PDF, DOCX, PPTX, or XLSX.
+- **Calameo pages.** Save Calameo pages as SVG or JPG. *beta*
+- **Image galleries.** Download galleries and profiles from 250+ sites via gallery-dl.
+- **Scribd.** Placeholder tile. *planned*
 
 ### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="Images" /> Images (9)
 
-- **Upscale.** Real-ESRGAN on any Vulkan GPU, 2x, 3x or 4x. *beta*
-- **Resize images.** Batch resize by width, height, fit or percent, converting the format if you want.
-- **Compress to a size.** Hit a target in KB by searching for the best quality that still fits, and say so when it cannot.
-- **Metadata and GPS.** See what a photo carries, location, camera and serial number, and strip it without touching the pixels.
-- **Duplicate photos.** The same picture saved twice, recompressed, resized or cropped, not just byte-identical copies.
-- **Stitch screenshots.** Join scrolled screenshots into one long image without repeating what overlaps.
-- **Icon pack.** One image into `favicon.ico`, the web PNGs, `apple-touch-icon` and a macOS `.icns`.
-- **Spritesheet.** Slice a sheet into frames, pack frames back with an atlas, or resize a folder by rule.
-- **OCR.** Copy the text out of images and slides. *beta*
+- **Upscale.** Run Real-ESRGAN on a Vulkan GPU at 2x, 3x, or 4x. *beta*
+- **Resize images.** Batch resize by width, height, fit, or percent with optional format conversion.
+- **Compress to a size.** Search for the highest quality fitting a target KB limit.
+- **Metadata and GPS.** Inspect and strip EXIF, camera, and location metadata without re-encoding pixels.
+- **Duplicate photos.** Detect recompressed, resized, or cropped duplicates using perceptual hashing.
+- **Stitch screenshots.** Merge overlapping scrolled screenshots into one image.
+- **Icon pack.** Generate `favicon.ico`, web PNGs, `apple-touch-icon`, and macOS `.icns` from one image.
+- **Spritesheet.** Slice sheets into frames, pack frames with an atlas, or batch resize.
+- **OCR.** Extract text from images and slides. *beta*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="System" /> System (10, Windows-only items marked)
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="System" /> System (10, Windows-only tools noted)
 
-- **Clean caches.** Temp files, logs and app caches with rules per operating system. You review the list before anything is deleted.
-- **Disk analyzer.** What takes space, as a treemap plus the largest files, with a send-to-trash button.
-- **Block ads by hosts.** Point ad and telemetry domains at nothing, inside a block of its own that never touches your own lines.
-- **Startup manager.** See what launches with the system and switch items off. *beta*
-- **Uninstaller.** Remove apps and the leftovers they leave behind. *beta*
-- **Privacy shield.** Control Windows telemetry, ad ID and tracking settings. Windows. *beta*
-- **Harden Windows.** Macros, AutoRun, script host, UAC and Defender settings from hardentools, reversible. Windows. *beta*
-- **Debloat Windows.** Remove preinstalled Store apps. Windows. *beta*
-- **Registry cleaner.** Orphaned entries, with a `.reg` backup before removal. Windows. *beta*
-- **Software updater.** Update programs in bulk through winget, Chocolatey and Scoop. Windows. *beta*
+- **Clean caches.** Scan temp files, logs, and app caches per OS and review before deleting.
+- **Disk analyzer.** Inspect storage with a treemap and largest-files list, with send-to-trash support.
+- **Block ads by hosts.** Manage a dedicated hosts block for ad and telemetry domains without modifying your own lines.
+- **Startup manager.** List and toggle startup items. *beta*
+- **Uninstaller.** Remove apps and leftover files. *beta*
+- **Privacy shield.** Adjust Windows telemetry, ad ID, and tracking settings. Windows only. *beta*
+- **Harden Windows.** Toggle reversible hardentools security settings (macros, AutoRun, script host, UAC, Defender). Windows only. *beta*
+- **Debloat Windows.** Remove preinstalled Windows Store apps. Windows only. *beta*
+- **Registry cleaner.** Scan orphaned entries and write a `.reg` backup before removal. Windows only. *beta*
+- **Software updater.** Update programs in bulk through winget, Chocolatey, and Scoop. Windows only. *beta*
 
 ### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="Files" /> Files (5)
 
-- **Duplicates.** Find identical files by hash and free space safely.
-- **Bulk rename.** Regex, counters and case changes with a preview before applying.
-- **Secure delete.** Overwrite the file before removing it, so a recovery tool finds nothing.
-- **Find files.** Instant search with Everything on Windows, Spotlight on macOS or fd on Linux.
-- **Keep awake.** Stop the computer from sleeping during long jobs.
+- **Duplicates.** Find byte-identical files by hash.
+- **Bulk rename.** Preview regex, counter, and case renames before applying.
+- **Secure delete.** Overwrite file data before unlinking.
+- **Find files.** Search via Everything on Windows, Spotlight on macOS, or fd on Linux.
+- **Keep awake.** Prevent system sleep during long tasks.
 
 ### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Downloads" /> Downloads (2)
 
-- **Accelerated download.** Big files with 16 connections, resume and checksum via aria2.
-- **HLS / DASH manifest.** Paste a `.m3u8` or `.mpd` with Referer and cookie. FFmpeg saves an MP4.
+- **Accelerated download.** Download large files with up to 16 connections, resume, and checksums via aria2.
+- **HLS / DASH manifest.** Save `.m3u8` or `.mpd` streams to MP4 with FFmpeg, custom Referer, and cookies.
 
 ### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="Automation" /> Automation (1)
 
-- **Auto clicker.** Click at the exact speed you set, with a global hotkey, limits and random ranges. Windows, macOS and Linux. *beta*
+- **Auto clicker.** Automated clicking with configurable speed, global hotkey, limits, and random intervals. *beta*
 
 ### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="Phone" /> Phone (1)
 
-- **Send to phone.** Files, links and text to a paired KDE Connect device.
+- **Send to phone.** Send files, links, and text to a paired KDE Connect device.
 
 ### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="AI" /> AI (6)
 
-- **Compare prices.** The cost of the same model across providers, with prices from LiteLLM and models.dev.
-- **AI spending.** How much LibreGet spent on AI, by day, model and task, from a local ledger.
-- **Local models (Ollama).** See, download and remove local models and use them as a free provider.
-- **Humanize text.** Rewrite AI-sounding text so it reads like a person wrote it, without changing what it says. Runs on the AI provider you configured. *beta*
-- **API keys.** A local vault for keys and accounts, with a connection test, balance for OpenRouter, DeepSeek, SiliconFlow and New API, and export to Claude Code, Codex, Cherry Studio, opencode or a `.env` file.
-- **MCP server.** LibreGet's tools exposed over the Model Context Protocol on the local bridge, 37 tools behind the same token the extension uses, with ready-made config snippets for Claude Code, Claude Desktop, Cursor, VS Code, Goose and Codex. See [LibreGet for AI agents](#libreget-for-ai-agents-mcp-server-and-claude-code-plugin). *beta*
+- **Compare prices.** Compare LLM pricing across providers using LiteLLM and models.dev data.
+- **AI spending.** Track local AI spending by day, model, and task.
+- **Local models (Ollama).** List, pull, and delete local Ollama models.
+- **Humanize text.** Rewrite drafts using your configured AI provider. *beta*
+- **API keys.** Store keys and accounts locally, test connections, check balances (OpenRouter, DeepSeek, SiliconFlow, New API), and export configs to Claude Code, Codex, Cherry Studio, opencode, or `.env`.
+- **MCP server.** Expose 37 LibreGet tools over the Model Context Protocol on the local bridge behind the extension pairing token. See [MCP server for AI agents](#mcp-server-for-ai-agents). *beta*
 
 ### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF and analysis" /> CTF and analysis (6)
 
-Six small offline utilities for capture-the-flag puzzles, forensics homework and "what is this file" moments.
+Offline utilities for hash checks, file inspection, and classic cipher puzzles.
 
-- **Hash and HMAC.** MD5, the SHA family, CRC-32 and HMAC of text or a file, plus a guess at what an unknown hash is.
-- **What is this file.** Signature, readable strings, entropy, and anything hidden past the end of the real file.
-- **Classic ciphers.** Caesar, ROT13, Atbash, Vigenère and Rail Fence, with a brute force that picks the readable answer.
-- **XOR.** Apply a key, or recover one: a single byte by letter frequency, a repeating key by Hamming distance.
-- **Encodings.** base64, base32, hex, URL, HTML entities, binary and morse, both directions, with detection.
-- **Frequency analysis.** Histogram, entropy and index of coincidence, and what that combination usually means.
+- **Hash and HMAC.** Compute MD5, SHA digests, CRC-32, and HMAC for text or files, and identify unknown hash formats.
+- **What is this file.** Inspect magic bytes, readable strings, entropy, and trailing embedded data.
+- **Classic ciphers.** Encode, decode, or brute-force Caesar, ROT13, Atbash, Vigenere, and Rail Fence ciphers.
+- **XOR.** Apply or recover single-byte and repeating XOR keys.
+- **Encodings.** Convert and detect base64, base32, hex, URL, HTML entities, binary, and morse.
+- **Frequency analysis.** Compute character histograms, entropy, and index of coincidence.
 
-Every tool that talks to an AI uses the provider you set in **Settings → AI**: OpenAI, Anthropic, or any OpenAI-compatible local endpoint such as Ollama or LM Studio. The key is stored locally and never logged. The auto clicker, dictation and the replay buffer can each get a global shortcut of their own.
+AI tools use the provider configured in **Settings > AI** (OpenAI, Anthropic, or any OpenAI-compatible local endpoint such as Ollama or LM Studio). API keys stay on disk and are not logged.
 
 ---
 
-## LibreGet for AI agents: MCP server and Claude Code plugin
+## MCP server for AI agents
 
 <p align="center">
-  <img src="assets/readme/illustration-agents.png" alt="Penguin mascot at a terminal handing a folder of files to a small robot that hands back a link, with microphone, subtitle and video tiles above the screen" width="900" />
+  <img src="assets/readme/illustration-agents.png" alt="Penguin mascot at a terminal exchanging files and links with a small robot" width="900" />
 </p>
 
-Two doors, depending on where your agent lives.
+Enable the MCP server under **Tools > AI > MCP server**. LibreGet exposes **37 tools** over Streamable HTTP JSON-RPC (`POST /mcp`) on the same local bridge (`127.0.0.1:47720` to `47729`) and per-install token used by the browser extension. *beta*
 
-**Inside the app: the MCP server.** Turn it on in Tools → AI → MCP server and LibreGet exposes 37 of its tools over the Model Context Protocol on the same local bridge the browser extension uses, behind the same per-install token. An agent can queue a URL and watch, pause, resume or cancel it in the Downloads panel, merge, split, render, extract text from or sanitize PDFs, transcribe a file with whisper.cpp, run text to speech and OCR, resize images, find duplicates, search files, read X posts, threads, profiles, searches and trends, look up an Instagram profile through your session, compare LLM prices, humanize text, scan disks and caches, list startup items and installed apps, and pull large files or galleries with aria2 and gallery-dl. The page prints the config snippet for Claude Code, Claude Desktop, Cursor, VS Code, Goose and Codex, so it is a paste, not a setup. *beta*
+Exposed tools cover:
+- Download queue: `download_url`, `download_enqueue`, `downloads_queue`, `download_status`, `download_cancel`, `download_pause`, `download_resume`, `aria2_download`, `gallery_download`
+- YouTube, X, and Instagram: `youtube_sponsorblock`, `youtube_dislikes`, `x_post`, `x_thread`, `x_profile`, `x_search`, `x_trends`, `instagram_profile`
+- PDF, images, and speech: `pdf_info`, `pdf_merge`, `pdf_split`, `pdf_text`, `pdf_render`, `pdf_sanitize`, `tts_speak`, `transcribe`, `image_resize`, `ocr`
+- Files and system: `find_duplicates`, `file_search`, `disk_volumes`, `disk_scan`, `clean_scan`, `startup_items`, `installed_apps`
+- AI: `ai_prices`, `ai_keys`, `humanize`
 
-**Inside Claude Code: the `libreget` plugin.** The [`claude-plugin/`](claude-plugin/libreget) folder ships a plugin for [Claude Code](https://claude.com/claude-code) that needs no desktop app at all. Paste a video, audio or social post URL with a request and the `libreget-fetch` and `libreget-transcribe` skills trigger on their own. The slash commands are there when you want to be explicit:
-
-```
-/plugin marketplace add /path/to/libreget/claude-plugin
-/plugin install libreget
-/libreget:setup                       # installs yt-dlp, ffmpeg and libreget-cli after one confirmation
-/libreget:fetch <url> [--audio]       # the media file, to ~/Downloads/libreget
-/libreget:transcribe <url|file>       # captions, then local whisper.cpp, then Gemini or OpenAI if you added a key
-/libreget:research <url>              # caption plus transcript distilled into a Markdown note with [mm:ss] references
-/libreget:doctor                      # what is installed, what is missing, how to add it
-```
-
-Setup downloads the prebuilt `libreget-cli` for your OS, which gives the skill LibreGet's native Instagram, X, Bilibili and Threads extractors. A download that fails on a login wall is retried once with the cookies of the browser you name in `LIBREGET_COOKIES_FROM_BROWSER`. API keys go into `~/.config/ai-keys.env` from your own terminal and are never printed back.
+The settings page outputs ready-to-paste config snippets for Claude Code, Claude Desktop, Cursor, VS Code, Goose, and Codex.
 
 ---
 
-## Plugins: Courses, Telegram, Convert
+## Embedded plugins
 
-Core plugins are embedded directly into the application binary, eliminating runtime download and ABI compatibility errors. The Marketplace page shows active plugins, what each plugin is allowed to do (events, notifications, settings, download folders, proxy, managed tools, download queue), and lets you configure or toggle them.
+The three core plugins live in `src-tauri/plugins/` and compile directly into the desktop binary, avoiding external download and ABI mismatch errors. Marketplace lists each plugin's version, author, description, enable toggle, and permissions.
 
 <p align="center">
-  <img src="assets/readme/marketplace.webp" alt="LibreGet Marketplace listing the Media Converter, Course Downloader and Telegram Downloader plugins with version, author, description, enable switches and Uninstall buttons" width="900" />
+  <img src="assets/readme/marketplace.webp" alt="LibreGet Marketplace listing Media Converter v1.0.3, Course Downloader v1.4.1, and Telegram Downloader v1.2.1 with author, description, enable switches, and Uninstall buttons" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses (`v1.4.1`)
 
-The embedded Courses plugin supports **Hotmart**, **Udemy**, **Kiwify**, and **Skool**. Sign in through a webview inside the app, with saved cookies from the extension, or with account credentials where available. Hotmart uses the current OIDC login flow (with legacy `check_token` fallback) and lists free products, club-only access, and external-platform links. Udemy opens the course outline so you can pick sections and see DRM-protected lecture counts before starting, converts VTT captions to SRT, checks HLS for higher resolutions, trims trailing zero bytes before resuming partial files, and downloads course resources. DRM-protected lectures are skipped and reported.
+Supports **Hotmart**, **Udemy**, **Kiwify**, and **Skool**. Sign in through the in-app webview, extension cookies, or credentials where supported. Hotmart supports OIDC login (with `check_token` fallback) and lists free products, club-only access, and external links. Udemy displays the outline for section selection and DRM lecture counts before starting, converts VTT captions to SRT, checks HLS for higher resolutions, trims trailing zero bytes before resuming partial files, and downloads course resources. DRM-protected lectures are skipped and reported.
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram (`v1.2.1`)
 
-Sign in with a QR code or your phone number. Browse every channel and group you belong to, filter by photo, video, document or audio, search files, and download individual media or entire chat archives with a progress list. Media downloads are organized into `{download_dir}/LibreGram/{channel_name}/` with sanitized folder names.
+Sign in with a QR code or phone number. Browse joined channels and groups, filter by photo, video, document, or audio, search files, and download individual items or batches with progress tracking. Files save to `{download_dir}/LibreGram/{channel_name}/`.
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert (`v1.0.3`)
 
-FFmpeg conversions with GPU acceleration where the machine has it: container, codec, resolution, bitrate and compression for video and audio, no internet required.
-
----
-
-## Everything else in the box
-
-- Command palette (**Ctrl+K** or **Cmd+K**) that jumps to any page, setting or tool.
-- Clipboard detection that offers to download a copied link with one click on a toast.
-- Cookie manager that keeps sessions per site, captured by the extension or imported from a `cookies.txt`, with a test button per domain.
-- Video summaries: paste a URL in **Settings → AI**, LibreGet fetches the subtitles and summarizes them in the length and language you choose.
-- Send a file to someone: pick a file, share the word code, the other person pastes it in their LibreGet.
-- Discord Rich Presence showing what you are listening to, watching or reading. Downloads stay private.
-- Tray icon, start with system, start minimized, prevent sleep during downloads.
-- Every download keeps the exact yt-dlp command it ran. Open it, edit a flag, retry.
-- 14 themes, including Catppuccin (four flavors), Dracula, One Dark Pro, three e-ink variants and three Nyxvamp variants.
-- 12 languages: English, Portuguese, Spanish, French, Italian, Greek, Russian, Japanese, Persian, Lao, Simplified and Traditional Chinese.
-- Runs on Windows, macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64).
+Offline FFmpeg conversion for video and audio (container, codec, resolution, bitrate, and compression) with GPU hardware acceleration when supported by the system.
 
 ---
 
-## Privacy and what LibreGet refuses to do
+## Other features
+
+- Command palette (**Ctrl+K** or **Cmd+K**) to jump to any page, setting, or tool.
+- Clipboard detection toast that offers to queue copied links.
+- Cookie manager organized by domain, populated by the extension or `cookies.txt` import, with per-domain testing.
+- URL transcript summaries under **Settings > AI** using short, balanced, or detailed output in a chosen language.
+- Peer-to-peer file transfer via a word code between two LibreGet installs.
+- System tray icon, launch at login, start minimized, and prevent sleep during active downloads.
+- Editable yt-dlp command history on completed and failed downloads.
+- 14 themes (`dark`, `light`, 4 Catppuccin flavors, `one-dark-pro`, `dracula`, 3 NyxVamp variants, and 3 E-ink variants), plus `system`.
+- 12 languages: English, Portuguese, Spanish, French, Italian, Greek, Russian, Japanese, Persian, Lao, Simplified Chinese, and Traditional Chinese.
+- Desktop builds for Windows (x64), macOS (Apple Silicon and Intel), and Linux (x86_64 and ARM64), plus native Android APKs (`arm64-v8a` and `x86_64`).
+
+---
+
+## Privacy and limits
 
 <p align="center">
-  <img src="assets/readme/illustration-privacy.png" alt="Penguin mascot hugging a laptop with the LibreGet download icon and a green padlock, inside a glowing shield" width="700" />
+  <img src="assets/readme/illustration-privacy.png" alt="Penguin mascot holding a laptop with the LibreGet icon and a green padlock inside a shield" width="700" />
 </p>
 
-Everything runs on your computer. There is no account, no server of ours in the middle, and no telemetry about what you download. Cookies and API keys live in your local profile. The only network calls LibreGet makes on its own are to the sites you asked it to download from, to GitHub for updates and plugins, and to the AI provider you configured, when you use an AI tool.
+Processing happens on your machine. LibreGet requires no account, runs no relay server for your downloads, and sends no telemetry on what you download. Cookies and API keys stay in your local profile. Outbound requests go only to sites you request, GitHub for update checks and managed tool downloads, and the AI provider you configure when running an AI feature.
 
-LibreGet downloads what your own logged-in session can already open. It does not bypass DRM, break paywalls, or share credentials, and DRM-protected lectures are skipped and reported. You are responsible for respecting copyright and each platform's terms of service. The full text is in the app under **About → Terms and ethics**.
+LibreGet downloads content your own logged-in session can already access. It does not bypass DRM, break paywalls, or share credentials; DRM-protected lectures are skipped and reported. You are responsible for respecting copyright and each platform's terms of service. See **About > Terms & ethics** in the app.
 
 ---
 
 ## Frequently asked questions
 
 **Is LibreGet free?**
-Yes. GPL-3.0, no paid tier, no ads, no account.
+Yes. It is licensed under GPL-3.0 with no paid tier, ads, or required account.
 
-**Is LibreGet a yt-dlp GUI?**
-Partly. yt-dlp handles the long tail of sites and LibreGet bundles it, verifies it and updates it. On top of that sit native extractors for courses, Instagram, X, Pinterest, Bilibili, Telegram and torrents, a queue with resume and retry, the Tools section, and media conversion.
+**Is LibreGet only a yt-dlp GUI?**
+No. yt-dlp handles the long tail of 1,800+ sites, and LibreGet downloads, verifies, and updates it. LibreGet adds native extractors, Nami profile archiving, a resumable queue, 156 utilities under Tools, and embedded Courses, Telegram, and Convert plugins.
 
-**Can LibreGet download a Udemy or Hotmart course I bought?**
-Yes. The Courses plugin is embedded directly in the app. Sign in through the app, pick the course (and sections on Udemy), and download. Lessons and attachments land in an organized folder per course. 4 platforms are supported: Hotmart, Udemy, Kiwify, and Skool.
+**Can it download Udemy or Hotmart courses I bought?**
+Yes. The embedded Courses plugin supports Hotmart, Udemy, Kiwify, and Skool. Sign in through the app, choose the course (and sections on Udemy), and download lectures and attachments. DRM-protected lectures are skipped and reported.
 
-**Can it download Instagram stories, close friends or highlights?**
-Yes, using your own session captured by the browser extension. Stories are downloaded without being marked as seen.
+**Can it download Instagram stories, close friends, or highlights?**
+Yes, using your session captured by the browser extension. Stories are downloaded without marking them as seen.
 
-**Can it download an X video, a whole thread or all media from a profile?**
-Yes. Public posts need no login. Bookmarks and your own follow lists need your X session.
+**Can it download X videos, threads, or profile media?**
+Yes. Public posts need no login. Bookmarks, follow lists, and Grok on X require your X session.
 
 **Can it back up a Pinterest board in original quality?**
-Yes, including videos, sections, secret boards with cookies, and incremental sync so you only fetch what is new.
+Yes, including videos, sections, secret boards with cookies, and incremental sync.
 
 **Does it resume interrupted downloads?**
-Yes. Partial files are kept and continued, and rate limits trigger retries with backoff.
+Yes. Partial files stay on disk and resume, and rate-limited requests retry with backoff.
 
-**Which formats can it save?**
-Video as MP4, MKV or WebM. Audio as MP3, M4A, Opus, FLAC or WAV. Subtitles as SRT, VTT or ASS, embedded or beside the file.
+**Which output formats are supported?**
+Video: MP4, MKV, or WebM. Audio: MP3, M4A, Opus, FLAC, or WAV. Subtitles: SRT, VTT, or ASS (embedded or sidecar).
 
-**Does it need Python, Node or a terminal?**
-No. Download the app, open it, paste a link. The only terminal step is the one-time macOS Gatekeeper fix above.
+**Does it need Python, Node, or a terminal?**
+No. Install and launch the app. The only terminal step is clearing macOS Gatekeeper quarantine on first launch.
 
-**macOS says the app is damaged.**
-Run the two commands in [the first launch section](#the-first-launch-warning-and-how-to-clear-it). It happens because the app is not notarized, and it happens once.
+**Is there an Android app?**
+Yes. Releases include `LibreGet_x.y.z_android-arm64-v8a.apk` and `LibreGet_x.y.z_android-x86_64.apk` for Android 8.0+ (API 26+).
 
-**Can it read my Reddit, LinkedIn, Spotify, X or Instagram data export?**
-Yes. Request the export from the platform, then open the zip in the matching tool. It is parsed on your machine and nothing is uploaded.
+**Can an AI agent control LibreGet?**
+Yes. Enable the MCP server under **Tools > AI > MCP server** to expose 37 tools over `POST /mcp` to Claude Code, Claude Desktop, Cursor, VS Code, Goose, and Codex.
 
-**Can an AI agent use LibreGet?**
-Yes, two ways. The MCP server in Tools → AI exposes 37 tools to Claude Code, Claude Desktop, Cursor, VS Code, Goose and Codex, and the `claude-plugin/` folder ships a Claude Code plugin that fetches and transcribes media without the desktop app. See [LibreGet for AI agents](#libreget-for-ai-agents-mcp-server-and-claude-code-plugin).
+**Can it transcribe video offline?**
+Yes. **Tools > Speech and subtitles > Transcribe** runs whisper.cpp locally. Models download on demand.
 
-**Can I transcribe a video to subtitles offline?**
-Yes. Tools → Speech and subtitles → Transcribe uses whisper.cpp locally. Models download on demand.
-
-**Can I run it from a USB stick?**
-Yes, on Windows, with a `portable.txt` file next to the executable.
+**Can it run from a USB drive?**
+Yes, on Windows, by placing an empty `portable.txt` file beside the executable.
 
 **Which Linux package should I pick?**
-Debian and Ubuntu: `.deb`. Fedora, openSUSE, RHEL family: `.rpm`. Anything else: `.AppImage`. Both x86_64 and ARM64 are published. LibreGet is not on Flathub.
+Debian and Ubuntu: `.deb`. Fedora, openSUSE, and RHEL family: `.rpm`. Other distributions: `.AppImage`. Both `x86_64` and `ARM64` builds are published. LibreGet is not on Flathub.
 
 ---
 
 ## Command line
 
-`libreget-cli` ships with every release for Windows, macOS (Intel and Apple Silicon) and Linux. Grab `libreget-cli-<version>-<target>` from the [latest release](https://github.com/OpenSelena/libreget/releases/latest).
+`libreget-cli` ships in every release for Windows (`x86_64-pc-windows-msvc`), macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`), and Linux (`x86_64-unknown-linux-gnu`). Grab `libreget-cli-<version>-<target>` from the [latest release](https://github.com/OpenSelena/libreget/releases/latest).
 
 ```bash
-libreget info <url>                     # title, formats and size, downloads nothing
+libreget info <url>                                # title, formats, and size
 libreget download <url> -q 1080 -o ~/Videos
 libreget download <url> --audio-only --subs en,pt
-libreget batch links.txt -m 3           # one URL per line, 3 at a time
-libreget import-cookies cookies.txt     # Netscape format
+libreget batch links.txt -m 3                      # one URL per line, 3 concurrent
+libreget search "rust async" -n 20 --json          # YouTube/SoundCloud search (NDJSON)
+libreget archive <url> --dest ~/Archive --max-gb 5 # resumable channel/playlist/seed archive
+libreget import-cookies cookies.txt                # Netscape format
 ```
+
+Global flags: `--json` and `--proxy <url>`.
 
 ---
 
 ## Build from source
 
-If you only want to use LibreGet, [grab a release](#download-and-install). To build it you need [Rust](https://rustup.rs/) (the exact toolchain is pinned in `rust-toolchain.toml` because the plugin ABI depends on it), [Node.js](https://nodejs.org/) 18+ and [pnpm](https://pnpm.io/).
+To build LibreGet locally, install [Rust](https://rustup.rs/) (pinned to `1.97.0` in [`rust-toolchain.toml`](rust-toolchain.toml)), [Node.js](https://nodejs.org/) 18+, and [pnpm](https://pnpm.io/) (`10.29.3` in `package.json`).
 
 ```bash
 git clone https://github.com/OpenSelena/libreget.git
@@ -701,50 +684,48 @@ sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file lib
 
 </details>
 
-Production build:
+Production build without the maintainer's updater signing key:
 
 ```bash
 pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
-Releases sign their updater artifacts with a private key only the maintainer holds, so a plain `pnpm tauri build` stops with "A public key has been found, but no private key". The flag above turns those artifacts off for a local build and changes nothing else.
-
-The `courses`, `telegram` and `convert` plugins live inside `src-tauri/plugins/` and compile into the main binary. The plugin registry is [libreget-plugins](https://github.com/OpenSelena/libreget-plugins).
+The `courses`, `telegram`, and `convert` plugins live in `src-tauri/plugins/` and compile into the desktop binary.
 
 ---
 
 ## Code signing policy
 
-Free code signing on Windows provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Free code signing on Windows is requested from [SignPath.io](https://about.signpath.io), with certificates issued by [SignPath Foundation](https://signpath.org). Windows release artifacts are currently unsigned while review of the `release-signing` policy is pending.
 
 - **Committers and reviewers**: [OpenSelena Owners](https://github.com/orgs/OpenSelena/people?query=role%3Aowner) (`igect`, `ebnycuhie`)
 - **Approvers**: [OpenSelena Owners](https://github.com/orgs/OpenSelena/people?query=role%3Aowner) (`igect`, `ebnycuhie`)
-- **Privacy policy**: See [Privacy and what LibreGet refuses to do](#privacy-and-what-libreget-refuses-to-do) for how LibreGet handles data.
+- **Privacy policy**: See [Privacy and limits](#privacy-and-limits).
 
 ---
 
 ## Credits
 
-LibreGet is built on:
+LibreGet builds on:
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [gallery-dl](https://github.com/mikf/gallery-dl), and [aria2](https://aria2.github.io/)
 - [librqbit](https://github.com/ikatson/rqbit) for torrents
-- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for speech transcription
+- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for local transcription
 - [Tauri 2](https://tauri.app/), [Rust](https://www.rust-lang.org/), and [SvelteKit](https://kit.svelte.dev/) with Svelte 5
 - [cat-catch](https://github.com/xifangczy/cat-catch), [SponsorBlock](https://sponsor.ajay.app/), [Return YouTube Dislike](https://returnyoutubedislike.com/), [FxTwitter](https://github.com/FixTweet/FixTwitter), and [Spicetify](https://spicetify.app/)
 
-LibreGet is an independent fork of [OmniGet](https://github.com/tonhowtf/omniget) and is not affiliated with OmniGet or [Antonio Leandro](https://github.com/tonhowtf). All ongoing updates, changes, and maintenance are developed by LibreGet creator [Igect](https://github.com/igect).
+LibreGet is an independent fork of [OmniGet](https://github.com/tonhowtf/omniget) and is not affiliated with OmniGet or Antonio Leandro. Maintenance and releases are handled by [Igect](https://github.com/igect).
 
 ---
 
 ## Contributing and translations
 
-Bug reports and pull requests go to [Issues](https://github.com/OpenSelena/libreget/issues) and [Pull requests](https://github.com/OpenSelena/libreget/pulls). Questions and quick help live on [Telegram](https://t.me/OpenSelena).
+Submit bug reports and pull requests in [Issues](https://github.com/OpenSelena/libreget/issues) and [Pull requests](https://github.com/OpenSelena/libreget/pulls). Community support lives on [Telegram](https://t.me/OpenSelena).
 
 [Contributing guide](CONTRIBUTING.md) · [Accessibility](ACCESSIBILITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) ([igect@vk.com](mailto:igect@vk.com))
 
-Translations are managed on [Weblate](https://hosted.weblate.org/engage/libreget/). Pick your language and translate in the browser. New strings appear there a few hours after they land in `main`.
+Translations run on [Weblate](https://hosted.weblate.org/engage/libreget/). Target `dev` for code and docs pull requests.
 
-The penguin mascot is LibreGet's project mascot. Community fan art is welcome. Project brand assets may not be used commercially or bundled into misleading third-party forks without permission.
+The penguin mascot belongs to LibreGet. Do not use project brand assets commercially or bundle them into misleading third-party forks without permission.
 
 <p align="center">
   <a href="https://trendshift.io/repositories/271692?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-271692"><img src="assets/readme/badge-trendshift-daily-rust.svg" alt="OpenSelena/libreget: #2 Rust Repository Of The Day | Trendshift" /></a>

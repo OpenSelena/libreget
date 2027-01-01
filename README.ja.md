@@ -1,25 +1,16 @@
 <!--
-Search keywords (kept here so GitHub search, Google and AI assistants can find the project):
-LibreGet is a free open source downloader and media toolbox for Windows, macOS and Linux.
-online course archiver, offline study manager, youtube downloader, youtube music downloader,
-yt-dlp gui, instagram downloader, instagram story downloader, reels downloader, twitter downloader,
-x video downloader, pinterest downloader, pinterest board backup, tiktok downloader, reddit downloader,
-twitch vod downloader, bilibili downloader, telegram downloader, torrent client, magnet downloader,
-subtitle downloader, whisper transcription, text to speech, epub reader, pdf reader, anki flashcards,
-spaced repetition, music player, spicetify, media downloader, download manager, reddit thread archiver,
-twitch chat downloader, twitch emotes, linkedin data export, spotify history, facebook album downloader,
-pdf tools, pdf repair, pdf to markdown, image compressor, video compressor, video to gif, ctf tools,
-mcp server, claude code plugin, tauri, rust, svelte.
-
-GitHub allows 20 topics. The repository uses exactly these 20:
-downloader, download-manager, media-downloader, video-downloader, youtube-downloader, yt-dlp,
-yt-dlp-gui, offline-courses, media-toolbox, audio-downloader, bilibili-downloader,
-tiktok-downloader, instagram-downloader, twitter-downloader, reddit-downloader, telegram-downloader,
-twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
+Search keywords:
+LibreGet is a free, open-source media downloader and utility toolbox for Windows, macOS, Linux, and Android.
+online course downloader, youtube downloader, youtube music downloader, yt-dlp gui, instagram downloader,
+instagram story downloader, reels downloader, x video downloader, twitter downloader, pinterest downloader,
+pinterest board backup, tiktok downloader, reddit downloader, twitch vod downloader, bilibili downloader,
+telegram downloader, torrent client, magnet downloader, subtitle downloader, whisper transcription,
+text to speech, pdf tools, pdf repair, pdf to markdown, image compressor, video compressor, video to gif,
+ctf tools, mcp server, nami archiver, tauri, rust, svelte.
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet：リンクを貼り付ければ、ファイルが手に入ります。ペンギンのマスコットが、動画、音楽、PDF、画像、講座、トレントのファイルをフォルダーに送り込みます。講座、動画、音声、画像、トレントを取得し、文字起こし、変換、管理まで行えます。" width="100%" />
+  <img src="assets/readme/hero.png" alt="LibreGet: リンクを貼ってファイルを取得。動画、音楽、PDF、画像、講座、トレントをフォルダーへ保存します。" width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>
@@ -33,26 +24,30 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
 </p>
 
 <p align="center">
-  <b>YouTube、YouTube Music、Instagram、X、Facebook、Pinterest、TikTok、Bilibili、オンライン講座をはじめ 1,800 以上のサイトに対応するオープンソースのダウンロードマネージャー。<br/>メディアをオフラインで保存、文字起こし、変換、整理できます。ターミナル不要の、無料のデスクトップアプリひとつで完結します。</b>
+  <b>YouTube、Instagram、X、Pinterest、TikTok、Bilibili、オンライン講座、Telegram、トレント、yt-dlp 経由の 1,800+ サイトに対応するオープンソースのダウンロードマネージャー。<br/>Windows、macOS、Linux、Android でメディアをオフライン保存、文字起こし、変換、整理できます。</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/OpenSelena/libreget/releases/latest"><img src="https://img.shields.io/github/v/release/OpenSelena/libreget?style=for-the-badge&label=release&color=F28500" alt="Latest release" /></a>
-  <a href="https://github.com/OpenSelena/libreget/releases"><img src="https://img.shields.io/github/downloads/OpenSelena/libreget/total?style=for-the-badge&label=downloads&color=1E6FE8" alt="Total downloads" /></a>
-  <a href="https://github.com/OpenSelena/libreget/stargazers"><img src="https://img.shields.io/github/stars/OpenSelena/libreget?style=for-the-badge&color=FFD426" alt="GitHub stars" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2AA845?style=for-the-badge" alt="License GPL-3.0" /></a>
-  <a href="https://t.me/OpenSelena"><img src="https://img.shields.io/badge/Telegram-channel-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram channel" /></a>
-  <a href="https://hosted.weblate.org/engage/libreget/"><img src="https://img.shields.io/weblate/progress/libreget?server=https%3A%2F%2Fhosted.weblate.org&style=for-the-badge&logo=weblate&logoColor=white" alt="Translation status" /></a>
+  <a href="https://github.com/OpenSelena/libreget/releases/latest"><img src="https://img.shields.io/github/v/release/OpenSelena/libreget?style=for-the-badge&label=release&color=F28500" alt="最新リリース" /></a>
+  <a href="https://github.com/OpenSelena/libreget/releases"><img src="https://img.shields.io/github/downloads/OpenSelena/libreget/total?style=for-the-badge&label=downloads&color=1E6FE8" alt="総ダウンロード数" /></a>
+  <a href="https://github.com/OpenSelena/libreget/stargazers"><img src="https://img.shields.io/github/stars/OpenSelena/libreget?style=for-the-badge&color=FFD426" alt="GitHub スター数" /></a>
 </p>
 
 <p align="center">
-  <a href="#ダウンロードとインストール"><img src="https://img.shields.io/badge/Download_for_Windows,_macOS_or_Linux-→-F28500?style=for-the-badge" alt="LibreGet をダウンロード" height="40" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2AA845?style=for-the-badge" alt="ライセンス GPL-3.0" /></a>
+  <a href="https://t.me/OpenSelena"><img src="https://img.shields.io/badge/Telegram-channel-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram チャンネル" /></a>
+  <a href="https://hosted.weblate.org/engage/libreget/"><img src="https://img.shields.io/weblate/progress/libreget?server=https%3A%2F%2Fhosted.weblate.org&style=for-the-badge&logo=weblate&logoColor=white" alt="翻訳状況" /></a>
+</p>
+
+<p align="center">
+  <a href="https://microsoftedge.microsoft.com/addons/detail/idgicdkhanahmhplpeamffngojdjjgdm"><img src="assets/readme/badge-edge.svg" alt="Microsoft Edge Add-ons" /></a>
+  <a href="https://addons.mozilla.org/firefox/addon/libreget/"><img src="assets/readme/badge-firefox.svg" alt="Firefox Add-ons" /></a>
+</p>
+
+<p align="center">
+  <a href="#ダウンロードとインストール"><img src="https://img.shields.io/badge/Download_LibreGet-v1.0.2-F28500?style=for-the-badge" alt="LibreGet をダウンロード" height="40" /></a>
   &nbsp;
-  <a href="#ツールセクション-25-カテゴリの-158-ツール"><img src="https://img.shields.io/badge/See_the_158_tools-→-3D5BF0?style=for-the-badge" alt="ツールセクションを見る" height="40" /></a>
-</p>
-
-<p align="center">
-  <sub>無料です。GPL-3.0 のオープンソースです。アカウント不要、広告なし、ダウンロード内容のテレメトリーもありません。ファイルはあなたのコンピューターに残ります。</sub>
+  <a href="#ツール-24-カテゴリの-156-機能"><img src="https://img.shields.io/badge/See_the_156_tools-24_categories-3D5BF0?style=for-the-badge" alt="ツール一覧を見る" height="40" /></a>
 </p>
 
 <p align="center">
@@ -65,104 +60,112 @@ twitch-downloader, subtitle-downloader, epub-reader, spaced-repetition
   </a>
 </p>
 
-<p align="center">
-  <img src="assets/readme/home.webp" alt="LibreGet のホーム画面：URL、マグネットリンク、.torrent を貼り付けると、ファイルがフォルダーに保存されます" width="900" />
-</p>
-
 ---
 
 ## 目次
 
-- [LibreGet を選ぶ理由](#libreget-を選ぶ理由)
+- [概要](#概要)
 - [ダウンロードとインストール](#ダウンロードとインストール)
-- [1 分で最初のダウンロード](#1-分で最初のダウンロード)
-- [LibreGet でダウンロードできるもの](#libreget-でダウンロードできるもの)
-- [ブラウザ拡張機能の導入手順](#ブラウザ拡張機能の導入手順)
-- [ツールセクション: 25 カテゴリの 158 ツール](#ツールセクション-25-カテゴリの-158-ツール)
-- [AI エージェント向けの LibreGet: MCP サーバーと Claude Code プラグイン](#ai-エージェント向けの-libreget-mcp-サーバーと-claude-code-プラグイン)
-- [プラグイン: Courses、Telegram、Convert](#プラグイン-coursestelegramconvert)
+- [最初のダウンロード](#最初のダウンロード)
+- [対応ソース](#対応ソース)
+- [ブラウザ拡張機能](#ブラウザ拡張機能)
+- [ツール: 24 カテゴリの 156 機能](#ツール-24-カテゴリの-156-機能)
+- [AI エージェント向け MCP サーバー](#ai-エージェント向け-mcp-サーバー)
+- [組み込みプラグイン](#組み込みプラグイン)
 - [その他の機能](#その他の機能)
-- [プライバシーと LibreGet がしないこと](#プライバシーと-libreget-がしないこと)
-- [コード署名ポリシー](#コード署名ポリシー)
+- [プライバシーと制限](#プライバシーと制限)
 - [よくある質問](#よくある質問)
 - [コマンドライン](#コマンドライン)
 - [ソースからのビルド](#ソースからのビルド)
+- [コード署名ポリシー](#コード署名ポリシー)
+- [クレジット](#クレジット)
 - [コントリビュートと翻訳](#コントリビュートと翻訳)
 
 ---
 
-## LibreGet を選ぶ理由
+## 概要
 
-講座を購入したら、プラットフォームから削除される前に自分のディスクに保存しておきたいものです。yt-dlp のフラグはどうしても覚えられず、チートシートを手放せません。Instagram のストーリーズ用のサイト、X の動画用の別のサイト、Pinterest 用の Chrome 拡張機能、字幕用の Python スクリプトと使い分けていて、どれもログイン状態を覚えてくれません。
+LibreGet は、個別のダウンロードスクリプト、単一サイト向けの Web ツール、手動の Cookie エクスポートを 1 つのデスクトップアプリにまとめます。URL を貼り付けてタイトル、サムネイル、利用可能な形式を確認してからダウンロードを開始できます。同じアプリ内で、再開可能なキュー管理、Nami によるプロフィールアーカイブ、Courses と Telegram のダウンロード、オフライン変換、156 のローカルユーティリティを利用できます。
 
-LibreGet は、それらすべてをひとつのテキストボックスにまとめます。リンクを貼り付けて、画質の選択肢付きのプレビューを確認し、ダウンロードをクリックするだけです。同じウィンドウで、講座の再生、PDF の閲覧、音声の文字起こし、Pinterest ボードのバックアップまで行えます。yt-dlp と FFmpeg は自動でインストールされ、常に最新の状態に保たれるので、設定することも、ターミナルを開くこともありません。
+yt-dlp、FFmpeg、aria2、gallery-dl はアプリ内からインストール・更新できます。デスクトップ版では、yt-dlp は実行前に SHA-256 ハッシュを検証します。
 
 <p align="center">
-  <img src="assets/readme/workflow.png" alt="LibreGet の 3 ステップの仕組み：リンクを貼り付けると、LibreGet がサイトを判別してネイティブのエクストラクターか yt-dlp を選び、ファイルがフォルダーに保存されて内蔵プレイヤーで開きます。" width="100%" />
+  <img src="assets/readme/home.webp" alt="URL 入力ボックス、Paste ボタン、サイドバーを備えた LibreGet ホーム画面" width="900" />
 </p>
 
-### 他のツールとの比較
+<p align="center">
+  <img src="assets/readme/workflow.png" alt="LibreGet のワークフロー：リンクを貼り付け、サイトを判別し、ネイティブエクストラクターまたは yt-dlp でフォルダーに保存" width="100%" />
+</p>
 
-| | LibreGet | yt-dlp 単体 | 単一サイト向けの Web ダウンローダー | 有料の講座ダウンローダー |
+### 比較
+
+| | LibreGet | yt-dlp 単体 | 単一サイト向け Web ツール | 有料講座ダウンローダー |
 |---|---|---|---|---|
-| 対応サイト | 講座、Instagram、X、Pinterest、Bilibili、Telegram、トレントにネイティブ対応し、さらに yt-dlp 経由で 1,800 以上 | 1,800 以上 | 1 つ | 1〜2 つのプラットフォーム |
-| セットアップ | ファイルを 1 つダウンロードして開くだけ | Python、PATH、FFmpeg、フラグ | 不要 | インストーラー、ライセンスキー |
-| ログインが必要なコンテンツ | 拡張機能を通じてブラウザの Cookie を利用 | `--cookies` で手動エクスポート | ほぼ非対応 | 場合による |
-| キュー | 再開、バックオフ付きリトライ、ルール、フォロー中のチャンネル | 一度に 1 コマンド | なし | 製品による |
-| ダウンロード後 | プレイヤー、リーダー、フラッシュカード、ノート、158 のツール | ファイル | ファイル（再エンコードされることが多い） | ファイル |
+| 対応サイト | 講座、Instagram、X、Pinterest、Bilibili、Telegram、トレントにネイティブ対応、さらに yt-dlp で 1,800+ | 1,800+ | 1 つ | 1〜2 プラットフォーム |
+| セットアップ | インストーラーまたはアーカイブ 1 つ | Python、PATH、FFmpeg、フラグ | 不要 | インストーラーとライセンスキー |
+| ログインが必要な内容 | 拡張機能経由の Cookie 同期または `cookies.txt` | 手動 `--cookies` エクスポート | ほぼ非対応 | 場合による |
+| キュー | 再開、バックオフ再試行、振り分けルール、フォローチャンネル、コマンド編集 | 一度に 1 コマンド | なし | 製品による |
+| 追加ツール | 24 カテゴリ 156 ツール、Nami アーカイバー、FFmpeg 変換 | ファイルのみ | ファイルのみ（再エンコードされやすい） | ファイルのみ |
 | 価格とライセンス | 無料、GPL-3.0 | 無料、Unlicense | 無料（広告あり） | サブスクリプション |
 
-yt-dlp は LibreGet を動かしているエンジンであり、yt-dlp がなければ LibreGet は存在しませんでした。普段からターミナルを使っていて、ファイルだけが欲しいのであれば、yt-dlp 単体が適したツールです。
+ターミナルのみでファイル取得だけを行う場合は、yt-dlp 単体または `libreget-cli` が適しています。
 
 ---
 
 ## ダウンロードとインストール
 
-お使いのシステムを選んでください。すべてのビルドは [Releases ページ](https://github.com/OpenSelena/libreget/releases/latest) で公開されています。アップデートはアプリ内で届きます。
+ビルドは[最新リリース](https://github.com/OpenSelena/libreget/releases/latest)から取得できます。デスクトップ版はアプリ内で更新を確認します。
 
 <table>
   <tr>
     <th align="left">システム</th>
-    <th align="left">ダウンロードするもの</th>
-    <th align="left">その他の方法</th>
+    <th align="left">リリースファイル</th>
+    <th align="left">パッケージマネージャー</th>
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>libreget_x.y.z_x64-setup.exe</code>（インストーラー）<br/><code>libreget_x.y.z_x64-portable.exe</code>（インストール不要、どこからでも実行可能）<br/><code>libreget_x.y.z_x64_en-US.msi</code>（IT 部門での展開用）</td>
+    <td><code>LibreGet_x.y.z_x64-setup.exe</code>（インストーラー）<br/><code>libreget_x.y.z_x64-portable.exe</code>（インストール不要）<br/><code>LibreGet_x.y.z_x64_en-US.msi</code>（MSI インストーラー）</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td>Apple Silicon（M1 以降）向けの <code>libreget_x.y.z_aarch64.dmg</code><br/>Intel Mac 向けの <code>libreget_x.y.z_x64.dmg</code></td>
+    <td><code>LibreGet_x.y.z_aarch64.dmg</code>（Apple Silicon）<br/><code>LibreGet_x.y.z_x64.dmg</code>（Intel）</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td>Debian と Ubuntu 向けの <code>.deb</code>（amd64 と arm64）<br/>Fedora、openSUSE、RHEL 系向けの <code>.rpm</code>（x86_64 と aarch64）<br/>それ以外向けの <code>.AppImage</code>（amd64 と aarch64）</td>
-    <td>AppImage は <code>.zsync</code> ファイルを通じて自動更新されます</td>
+    <td><code>LibreGet_x.y.z_amd64.deb</code>、<code>LibreGet_x.y.z_arm64.deb</code>（Debian、Ubuntu）<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>、<code>LibreGet-x.y.z-1.aarch64.rpm</code>（Fedora、openSUSE、RHEL 系）<br/><code>LibreGet_x.y.z_amd64.AppImage</code>、<code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td>AppImage は対応する <code>.zsync</code> ファイルで更新</td>
+  </tr>
+  <tr>
+    <td><b>Android 8.0+（API 26+）</b></td>
+    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td>Jetpack Compose と Rust によるネイティブアプリ（<code>android-native/</code>）</td>
   </tr>
 </table>
 
-### 初回起動時の警告と、その解除方法
+Linux x86_64 リリースに関する注意: Ubuntu 22.04 ビルドは PipeWire ヘッダーのバージョン制約のため、`linux-capture` 機能なし（`--no-default-features`）でコンパイルされます。
 
-LibreGet は有料の証明書で署名されていないため、どのシステムでも初回起動時に警告が表示されます。これはオープンソースのデスクトップアプリではよくあることで、対処は一度だけで済みます。
+### 初回起動時の警告
 
-**Windows.** SmartScreen の青いボックスが表示されます。**詳細情報** をクリックし、**実行** をクリックしてください。
+Windows リリースは SignPath Foundation による `release-signing` ポリシー審査完了まで未署名です。macOS ビルドは未署名かつ未公証です。初回起動時に OS の警告が表示されます。
 
-**macOS.** Gatekeeper がアプリを開くのを拒否し、「壊れている」と表示されることがあります。LibreGet をアプリケーションフォルダーにドラッグしたあと、ターミナルを開き（Spotlight で「ターミナル」と入力）、次の 2 行を貼り付けてください：
+**Windows.** SmartScreen で **詳細情報** をクリックし、**実行** を選択してください。
+
+**macOS.** アプリケーションフォルダーへ移動後に Gatekeeper で起動がブロックされる場合、ターミナルで次の 2 行を実行してください。
 
 ```bash
-xattr -cr /Applications/libreget.app
-codesign --force --deep --sign - /Applications/libreget.app
+xattr -cr /Applications/LibreGet.app
+codesign --force --deep --sign - /Applications/LibreGet.app
 ```
 
-その後、いつもどおり Launchpad から LibreGet を開いてください。
+その後、通常どおり LibreGet を開きます。
 
-**Linux（Debian 12 以降または Ubuntu 24.04 以降での AppImage）.** これらのリリースには、AppImage に必要な FUSE 2 が含まれていません。libfuse のエラーでファイルが起動しない場合は、`sudo apt install libfuse2` を実行するか、`./libreget.AppImage --appimage-extract-and-run` で起動してください。`.deb` ならこの問題は起きません。
+**Debian 12+ / Ubuntu 24.04+ の AppImage.** 既定で FUSE 2 が含まれていません。`sudo apt install libfuse2` を実行するか、`./LibreGet_x.y.z_amd64.AppImage --appimage-extract-and-run` で起動するか、`.deb` パッケージを使用してください。
 
 ### Linux のメディアプラグイン
 
-LibreGet は WebKitGTK でウィンドウを描画しており、WebKitGTK はすべての `<video>` と `<audio>` を GStreamer で再生します。GStreamer のプラグインが不足していると、WebKitGTK はメディアの再生を静かに失敗させるのではなく、プレイヤーが表示された瞬間に自身の Web プロセスを中断してしまい、空のウィンドウだけが残ります。ほとんどのデスクトップディストリビューションには、すでにこれらのプラグインが入っています。Arch や最小構成のサーバーイメージではオプション扱いなので、一度インストールしておいてください：
+デスクトップ UI は WebKitGTK を使用し、`<video>` と `<audio>` は GStreamer で再生します。GStreamer プラグインが不足していると、メディア要素を開いた際に WebKitGTK の Web プロセスが異常終了することがあります。`.deb` と `.rpm` は依存関係を自動解決します。AppImage や Arch などの最小環境では以下を一度インストールしてください。
 
 ```bash
 sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav   # Debian, Ubuntu
@@ -170,519 +173,499 @@ sudo dnf install gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-
 sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav   # Arch
 ```
 
-クラッシュを防ぐのは `gstreamer1.0-plugins-good`（`gst-plugins-good`）です。WebKitGTK が必要とするオーディオシンクがここに含まれているためです。残りの 2 つには H.264 と AAC のデコーダーが含まれているので、これらがないとプレイヤーは開いても無音または黒い画面のままになります。`.deb` と `.rpm` は 3 つすべてを依存関係として要求するので、この問題が起きるのは AppImage か手動でビルドしたパッケージの場合だけです。
+`gstreamer1.0-plugins-good`（`gst-plugins-good`）が WebKitGTK の期待するオーディオシンクを提供し、他の 2 つが H.264 / AAC デコーダーを提供します。
 
 ### ポータブルモード
 
-Windows の `.exe` と同じ場所に `portable.txt`（または `.portable`）という名前の空ファイルを作成し、再起動してください。設定、データベース、Cookie、プラグイン、キャッシュ、yt-dlp、FFmpeg がすべて実行ファイルの隣にある `data` フォルダーに移動します。`AppData` には一切触れないので、インストール全体を USB メモリに収められます。
+Windows で実行ファイルと同じ場所に空ファイル `portable.txt`（または `.portable`）を作成して再起動すると、設定、DB、Cookie、プラグイン、キャッシュ、yt-dlp、FFmpeg が `AppData` ではなく実行ファイル横の `data` フォルダーへ保存されます。
 
 ---
 
-## 1 分で最初のダウンロード
+## 最初のダウンロード
 
-1. LibreGet を開きます。セットアップ画面で言語とテーマを選ぶと、ワンクリックで yt-dlp と FFmpeg がインストールされます。yt-dlp は実行前に SHA-256 で検証されます。
-2. 任意のリンクをコピーします：YouTube の動画、Instagram のリール、X の投稿、Pinterest のボード、マグネットリンク、ファイルへの直接の URL など。
-3. ホーム画面のボックスに貼り付けます。LibreGet がサイトを判別し、タイトル、サムネイル、選択可能な画質を表示します。1 つ選んで Enter キーを押してください。
+1. LibreGet を起動します。初期設定で言語とテーマを選び、yt-dlp と FFmpeg をインストールします。yt-dlp は実行前に SHA-256 で検証されます。
+2. 対応 URL、マグネットリンク、または `.torrent` パスをコピーします。
+3. ホーム画面の入力ボックスに貼り付けます。サイト判別後にタイトル、サムネイル、形式一覧が表示され、Enter でダウンロードが始まります。
 
-ダウンロードページには、ダウンローダーから直接読み取った速度、フェーズ、残り時間が表示されるので、止まったダウンロードは「残り 3 秒」で固まって見えるのではなく、止まっているとわかるように表示されます。中断されたダウンロードは、止まったところから再開されます。レート制限のあるサイトではバックオフ付きでリトライし、サイトごとの接続数も自動で調整されるため、YouTube では最大 16 の並列フラグメントを使い、429 を返すサイトでは接続数を減らします。Python 3.10 以降がある場合、yt-dlp はその Python 上で zipapp として動作し、起動のたびに同梱のバイナリを展開する代わりに 1 秒未満で起動します。
+Downloads ページはダウンローダーから速度、フェーズ、残り時間を直接取得して表示します。中断したダウンロードは途中ファイルから再開できます。レート制限時はバックオフ付きで再試行し、HTTP 429 を返すホストでは並列数を自動で下げます。Python 3.10 以降がある場合、yt-dlp を zipapp として起動できます。
 
 <p align="center">
-  <img src="assets/readme/downloads.webp" alt="LibreGet のダウンロードページ：YouTube、Instagram、Bilibili の完了したダウンロードを、解像度、ファイルサイズ、ステータスとともに表示" width="900" />
+  <img src="assets/readme/downloads.webp" alt="YouTube、Instagram、Bilibili の完了済みダウンロードを解像度、ファイルサイズ、ステータスとともに表示する LibreGet ダウンロード画面" width="900" />
 </p>
 
-### ウィンドウを開かずに済ませる
+### グローバルホットキー
 
-システム上のどこかでリンクをコピーし、**Ctrl+Shift+D**（macOS では **Cmd+Shift+D**）を押してください。LibreGet がクリップボードを読み取り、バックグラウンドでダウンロードを開始します。2 つ目のホットキー **Ctrl+Shift+M** は音声のみを取得するので、何も開かずに YouTube のリンクを MP3 にできます。この機能は有効にするまでオフになっており、どちらのショートカットも **Settings → Downloads → Clipboard & hotkeys** で割り当てを変更できます。
+どこでリンクをコピーしても **Ctrl+Shift+D**（macOS では **Cmd+Shift+D**）でクリップボードからダウンロードを開始できます。音声のみは **Ctrl+Shift+M**（既定値 `CmdOrCtrl+Shift+M`、有効化まではオフ）です。クリップ用ホットキー（`CmdOrCtrl+Shift+B`）もあります。すべて **Settings > Downloads > Clipboard & hotkeys** で変更できます。
 
 ---
 
-## LibreGet でダウンロードできるもの
+## 対応ソース
 
-LibreGet は、よく使われるプラットフォーム向けのネイティブのエクストラクターを備えており、それ以外はすべて、約 1,800 のサイトに対応する [yt-dlp](https://github.com/yt-dlp/yt-dlp) に任せます。
+主要プラットフォームにはネイティブエクストラクターを使い、その他は [yt-dlp](https://github.com/yt-dlp/yt-dlp)（1,800+ サイト）と [gallery-dl](https://github.com/mikf/gallery-dl)（250+ ギャラリーサイト）へ委譲します。
 
 | カテゴリ | サイトと形式 |
 |---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="オンライン講座" /> オンライン講座 | 組み込みの Courses プラグインを通じて 4 つのプラットフォーム（Hotmart、Udemy、Kiwify、Skool）に対応しています。Hotmart の OIDC ログイン、Udemy のセクション選択、添付ファイル、再開に対応しています。 |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="動画と音声" /> 動画と音声 | YouTube（動画、プレイリスト、チャンネル、ライブの最初から、チャプター、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（VOD、クリップ、ライブ）、Vimeo、Bluesky、Threads、Pinterest、Douyin |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili（ログイン時） | ご利用のサブスクリプションに応じて 4K、HDR、Dolby Vision、Hi-Res ロスレス、Dolby Atmos に対応。弾幕コメントを XML、ASS、JSON で保存、Kodi や Jellyfin 向けの NFO ファイル、カスタムの命名テンプレート、番組、講座、お気に入り、後で見る、履歴を含む 11 種類の URL に対応 |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="画像ギャラリー" /> 画像ギャラリー | gallery-dl を通じて 250 以上のサイト（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono など）からギャラリーやプロフィールを丸ごと取得 |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="一括" /> 一括 | 多数のリンクを貼り付けるか `.txt` を読み込み、サブレディット全体、Reddit や X のプロフィール、Instagram や Pinterest のプロフィール、Facebook のアルバムをダウンロード |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="ファイルと転送" /> ファイルと転送 | 内蔵の BitTorrent クライアントによる `.torrent` ファイルとマグネットリンク、HTTP による直接のファイル、HLS と DASH のマニフェスト、短い単語コードを使った 2 つの LibreGet 間での個人間転送 |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | 組み込みの Telegram プラグインを通じて、参加しているチャンネルやグループの写真、動画、ファイル、音声を、チャンネルごとに整理されたフォルダー（`LibreGram/<channel>/`）に保存 |
+| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="オンライン講座" /> オンライン講座 | 組み込み Courses プラグイン経由で Hotmart、Udemy、Kiwify、Skool に対応。Hotmart は OIDC ログイン（`check_token` フォールバック付き）。Udemy はセクション選択、DRM 件数プレビュー、VTT から SRT 変換、教材ファイル取得、再開時の末尾ゼロトリムに対応。 |
+| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="動画と音声" /> 動画と音声 | YouTube（動画、プレイリスト、チャンネル、ライブ冒頭から、チャプター、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（VOD、クリップ、ライブ）、Vimeo、Bluesky、Threads、Pinterest、Douyin、Xiaohongshu |
+| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili（ログイン時） | 契約プランに応じて 4K、HDR、Dolby Vision、Hi-Res ロスレス、Dolby Atmos に対応。XML/ASS/JSON 弾幕、Kodi/Jellyfin 向け NFO、命名テンプレート、14 種類の URL 種別（動画、番組、cheese 講座、スペース、お気に入り、コレクション、シリーズ、週間人気、後で見る、履歴、フェスティバル）。 |
+| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="画像ギャラリー" /> 画像ギャラリー | gallery-dl 経由で 250+ サイトのギャラリーやプロフィールを取得（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono など） |
+| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="一括と Nami" /> 一括と Nami | 複数 URL の貼り付けや `.txt` 読み込みに対応。内蔵の Nami アーカイバーは Instagram、TikTok、X、Facebook などのプロフィール・一括ダウンロードをチェックポイント、フィルター、Cookie、重複排除付きで処理します。 |
+| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="ファイルと転送" /> ファイルと転送 | `librqbit` による `.torrent` / マグネットリンク、直接 HTTP ファイル、HLS/DASH マニフェスト、単語コードを使った 2 台の LibreGet 間 P2P 転送 |
+| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | 組み込み Telegram プラグインで参加チャンネル・グループの写真、動画、ファイル、音声を `{download_dir}/LibreGram/{channel_name}/` に保存 |
 
-一度設定すれば忘れてよいオプション：デフォルトの画質、音声のみの形式（MP3、M4A、Opus、FLAC、WAV）、字幕の言語と形式（SRT、VTT、ASS、埋め込みまたは別ファイル）、サムネイルとメタデータの埋め込み、ファイル名のテンプレート、プラットフォームごとの整理、既存ファイルのスキップ、チャプターごとの分割、速度制限、同時ダウンロード数、プロキシ。ルールを使えば、特定のチャンネルやホストを、毎回確認することなく、指定したフォルダーと画質に振り分けられます。フォロー中のチャンネルはバックグラウンドでチェックされ、新しいアップロードをトレイ通知付きで自動的にダウンロードすることもできます。
+既定画質、音声形式（MP3、M4A、Opus、FLAC、WAV）、字幕言語・形式（SRT、VTT、ASS、埋め込み/別ファイル）、サムネイルとメタデータ埋め込み、ファイル名テンプレート、プラットフォーム別整理、既存スキップ、チャプター分割、速度制限、同時実行数、プロキシを設定できます。ルールでチャンネルやホストごとに保存先と画質を振り分けられ、フォローチャンネルはバックグラウンドで新着を確認して自動ダウンロードできます。
 
 <p align="center">
-  <img src="assets/readme/settings.webp" alt="LibreGet の設定：Appearance、Typography、Downloads、Network、Cookies、Channels、AI、Plugins、Advanced にグループ分けされたサイドバーと、Output、Quality、Subtitles、Clipboard and hotkeys、Per-platform options を含むダウンロードセクション" width="900" />
+  <img src="assets/readme/settings.webp" alt="Appearance、Typography、Downloads、Network、Cookies、Channels、AI、Plugins、Advanced を備えた LibreGet 設定画面" width="900" />
 </p>
 
 ---
 
-## ブラウザ拡張機能の導入手順
+## ブラウザ拡張機能
 
-拡張機能には 2 つの役割があります。認識できるサイト（YouTube、Instagram、TikTok、X、Reddit、Twitch、Pinterest、Bluesky、Telegram、Vimeo、Udemy、Hotmart、Bilibili、SoundCloud）では、ワンクリックまたは **Alt+O** でページを LibreGet に送ります。それ以外のサイトでは、ネットワーク通信を監視して MP4、HLS、DASH、WebM、音声のストリームを見つけ、ポップアップに一覧表示します。どちらの場合も Cookie とリファラーを転送するので、Instagram のストーリーズ、有料の講座、メンバー限定の動画など、ログインしている非公開のコンテンツも LibreGet でダウンロードできます。Cookie は実際のサイトごとにまとめられるため、ブラジルの `.com.br` ドメインは、ほかのすべての `.com.br` サイトと 1 つのエントリーを共有するのではなく、独自のエントリーを持ちます。ポップアップには YouTube 用の **Force H.264** スイッチもあり、VP9 や AV1 でカクつくコンピューターに便利です。
+コンパニオン拡張機能は [OpenSelena/libreget-extension](https://github.com/OpenSelena/libreget-extension) で管理されています。対応サイト（YouTube、Instagram、TikTok、X、Reddit、Twitch、Pinterest、Bluesky、Telegram、Vimeo、Udemy、Hotmart、Bilibili、SoundCloud）ではクリックまたは **Alt+O** で LibreGet へ送信します。その他のサイトではネットワーク通信から MP4、HLS、DASH、WebM、音声ストリームを検出してポップアップに列挙します。
 
-スニッファーが検出できないサイトのために、**Deep search** があります。これはポップアップにあるスイッチで、ページ自体の動画プレイヤーにフックし、ネットワークリクエストとして現れないプレイリストも捕捉します。初回にすべてのサイトへのアクセス許可を求め、それまではオフのままです。さらにスニッファーは、ダウンロード前に HLS ストリームのサイズを見積もり、サイトが別々に配信する動画トラックと音声トラックを組み合わせて 1 つのファイルにし、見つけたものの先頭のバイトをチェックして HTML のエラーページが動画として保存されないようにし、オプションページで取得ルールを編集できるようにします。同じオプションページでは、Chrome が Manifest V2 拡張機能のサポートを終了する前に、インストール済みの拡張機能の一覧をバックアップすることもできます。これにはオプションの「management」権限が必要で、使うときにだけ許可を求めます。
+送信時に Cookie と Referer も転送するため、Instagram ストーリーズ、有料講座、メンバー限定動画などログイン必須の内容も取得できます。Cookie は登録可能ドメイン単位で分離されます（`.com.br` 同士の衝突を防止）。ポップアップには YouTube 向け **Force H.264** スイッチがあります。
 
-慣れ具合に合わせて、レベルを選んでください。
+オプションの **Deep search** はページの動画プレイヤー API にフックし、通常の通信に出ないプレイリストを捕捉します（有効化時のみ全サイト権限を要求）。スニッファーは HLS サイズ見積もり、映像/音声トラック結合、先頭バイト検査（HTML エラーページの誤保存防止）、取得ルール編集、任意 `management` 権限による拡張機能一覧バックアップに対応しています。
 
 <p align="center">
-  <img src="assets/readme/extension.png" alt="ペンギンのマスコットがブラウザウィンドウから LibreGet のアプリウィンドウにケーブルを差し込み、そのケーブルに沿って Cookie が運ばれ、上には南京錠と家があります：ペアリングはあなたのマシンの中だけで完結します。" width="100%" />
+  <img src="assets/readme/extension.png" alt="ブラウザ拡張機能がローカルで Cookie を LibreGet デスクトップアプリへ送るイメージ" width="100%" />
 </p>
 
-### レベル 1: アプリ内から（ダウンロードも zip ファイルも不要）
+### ストアからインストール（Edge / Firefox）
 
-1. まだであれば LibreGet をインストールし、一度起動します。
-2. **Settings → Plugins → Browser extension** に移動します。Chrome の横にある **Update / Install** をクリックします。LibreGet に同梱されている拡張機能がフォルダーにコピーされ、そのフォルダーが開きます。
-3. Chrome を開き（Edge、Brave などの Chromium 系ブラウザでも同じ手順です）、アドレスバーに `chrome://extensions` と入力します。
-4. 右上のスイッチで **デベロッパー モード** をオンにします。
-5. **パッケージ化されていない拡張機能を読み込む** をクリックし、LibreGet が開いたフォルダーを選択します。
-6. ツールバーに LibreGet のアイコンが表示されます。オプションページが自動で開き、アプリを探していると表示されます。
-7. LibreGet に戻り、**Settings → Plugins → Browser extension** のまま **Pair extension** をクリックします。数秒以内にアプリに「Extension connected」と表示され、オプションページが緑色になります。これで完了です。
+- <img src="assets/readme/icon-edge.svg" width="18" height="18" align="absmiddle" alt="Microsoft Edge" /> **Microsoft Edge**: [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/idgicdkhanahmhplpeamffngojdjjgdm) からインストール。
+- <img src="assets/readme/icon-firefox.svg" width="18" height="18" align="absmiddle" alt="Firefox" /> **Firefox**: [Mozilla Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/libreget/) からインストール。
 
-以降は、対応しているページを開いてアイコンをクリックするだけです。ページ、その Cookie、タイトルが LibreGet に送られ、ダウンロードが始まります。Cookie は **Settings → Cookies** にも表示され、Courses プラグインや Instagram、X、Pinterest のツールで再利用されます。
+LibreGet を起動し、**Settings > Plugins > Browser extension** で **Pair extension** をクリックします。
 
-### レベル 2: リリースの zip から
+### Chrome、Brave、その他 Chromium 系ブラウザ
 
-すべてのリリースには `libreget-chrome-extension-vX.Y.Z.zip` が含まれています。[最新のリリース](https://github.com/OpenSelena/libreget/releases/latest) からダウンロードして展開し、上記の手順 3〜7 に従って、**パッケージ化されていない拡張機能を読み込む** で展開したフォルダーを指定してください。アプリとブラウザを別々のマシンで使っている場合や、ほかの人のためにインストールする場合はこの方法を使ってください。
+Chrome ウェブストア掲載前のため、リリースアーカイブから導入します。
 
-### レベル 3: Firefox、その他のブラウザ、手動ペアリング
+1. LibreGet で **Settings > Plugins > Browser extension** を開き、Chrome / Brave 横の **Download latest** を押すか、[OpenSelena/libreget-extension releases](https://github.com/OpenSelena/libreget-extension/releases/latest) を直接開きます。
+2. `libreget-chrome-extension.zip` をダウンロードして展開します（Firefox の一時テストでは `libreget-firefox-extension.zip` を `about:debugging#/runtime/this-firefox` の **一時的なアドオンを読み込む** で読めます）。
+3. Chrome / Brave などで `chrome://extensions` を開きます。
+4. 右上の **デベロッパー モード** をオンにします。
+5. **パッケージ化されていない拡張機能を読み込む** をクリックして展開フォルダーを選択します。
+6. LibreGet に戻り、**Settings > Plugins > Browser extension** で **Pair extension** をクリックします。
 
-Firefox：Firefox の横にある **Settings → Plugins → Browser extension → Update / Install** をクリックし、`about:debugging#/runtime/this-firefox` を開いて **一時的なアドオンを読み込む** をクリックし、エクスポートされたフォルダー内の `manifest.json` を選択します。Firefox は再起動時に一時的なアドオンを削除するので、拡張機能が AMO で公開されるまでは、この手順を繰り返してください。Safari の拡張機能は App Store を通じて配布する必要があるため、Safari にはまだ対応していません。
+取得した Cookie は **Settings > Cookies** に表示され、Courses および Instagram / X / Pinterest ツールで再利用されます。Safari は非対応です。
 
-手動ペアリング：**Pair extension** がタイムアウトした場合は、拡張機能のオプションページを開き（アイコンを右クリック → オプション）、LibreGet で **Pairing token** を表示してコピーし、オプションページに貼り付けてください。エンドポイントの URL は自動で検出されます。アプリは `127.0.0.1` のポート 47720〜47729 で待ち受けており、トークンはインストールごとに生成されるので、何もあなたのマシンの外には出ません。
+### 手動ペアリングと終了時フォールバック
 
-拡張機能がインストールされていても LibreGet が閉じている場合、クリックは `libreget://` リンクスキームにフォールバックします。この場合も URL はキューに追加されますが、Cookie は渡せません。Chrome に初めて確認されたときに「常に許可」にチェックを入れてください。
+**Pair extension** がタイムアウトした場合は、拡張機能のオプション画面を開き（アイコン右クリック > オプション）、LibreGet の **Manual pairing** から **Pairing token** を表示・コピーして貼り付けます。ローカルブリッジは `127.0.0.1` のポート `47720`〜`47729` でインストール固有のトークンを使用します。
+
+LibreGet が閉じている間は `libreget://` スキームへフォールバックし、Cookie なしでリンクをキューに追加します。
 
 ---
 
-## ツールセクション: 25 カテゴリの 158 ツール
+## ツール: 24 カテゴリの 156 機能
 
-ツールは、LibreGet がダウンロードの枠を超えて成長した部分です。各タイルは 1 つの仕事を担う独立した Rust コマンドで、JSON を受け取って JSON を返します。これにより、内蔵の MCP サーバーを通じて AI エージェントがツールを操作することもできます。ハブには、英語とポルトガル語を理解する検索ボックス（「legenda」で字幕ツールが見つかります）とプラットフォームフィルターがあり、Windows でしか動かないツールはタイルにその旨が表示され、ほかの OS では非表示になります。以下のツールはすべてあなたのマシン上で動作します。ネットワークにアクセスするのは、名前のとおりのサイトからデータを取得するツールだけです。
+Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) に定義された独立 Rust コマンド（JSON 入出力）に対応しています（**127 ready**、**27 beta**、**2 planned**）。検索は英語とポルトガル語のキーワードに対応し（`legenda` で字幕ツールを検索可能）、OS フィルターも備えます。Windows 専用ツールはタイル上に明記されます。
 
 <p align="center">
-  <img src="assets/readme/illustration-tools.png" alt="ペンギンのマスコットが、マイク、字幕、ハサミ、PDF、写真、歯車、フォルダー、マグネット、スマートフォン、AI、音楽、地球儀、キーボード、チャット、レンチのツールタイルでいっぱいの道具箱を開けているところ" width="900" />
+  <img src="assets/readme/illustration-tools.png" alt="音声、字幕、PDF、画像、ファイル、自動化、スマートフォン、AI、解析ツールのアイコンが入った道具箱を開くペンギンのマスコット" width="900" />
 </p>
 
 <p align="center">
-  <img src="assets/readme/tools.webp" alt="24 のカテゴリを持つ LibreGet のツールハブ：YouTube、音声と字幕、動画編集、オーディオ、Instagram、X、Reddit、Pinterest、Twitch、Bilibili、Spotify、音楽、LinkedIn、ゲーム、PDF、ドキュメント、画像、システム、ファイル、ダウンロード、自動化、スマートフォン、AI、CTF と解析" width="900" />
+  <img src="assets/readme/tools.webp" alt="統一ベクターアイコンの 24 カテゴリを表示する LibreGet ツールハブ：YouTube、音声と字幕、動画編集、オーディオ、Instagram、X、Reddit、Pinterest、Twitch、Bilibili、Spotify、音楽、LinkedIn、ゲーム、PDF、ドキュメント、画像、システム、ファイル、ダウンロード、自動化、スマートフォン、AI、CTF と解析" width="900" />
 </p>
 
-ステータスの凡例：印がないものは利用可能、**beta** は動作するもののすべてのアカウント種別ではテストされていないもの、**planned** は今後の方向性がわかるようにタイルだけが存在し、まだ何もしないものを表します。
+ステータス表示: 表記なしは利用可能、*beta* は動作するものの全アカウント種別や環境では未検証、*planned* は未実装のプレースホルダーです。
 
 <table>
   <tr>
-    <td><img src="assets/readme/tools-instagram.webp" alt="LibreGet の Instagram ツール：投稿のダウンロード、一括ダウンロード、リールの音声、ストーリーズ、ハイライト、ストーリーの閲覧者、プロフィールビューアー、HD アバター、プロフィールのダウンロード、フォロー解除、ファン、相互フォロー、フォローを外した人、幽霊フォロワー、ホワイトリスト、データエクスポート、分析、プロフィールの比較、ハッシュタグエクスプローラー、コメント、いいねした人、プレゼント抽選、投稿と予約投稿" /></td>
-    <td><img src="assets/readme/tools-x.webp" alt="LibreGet の X / Twitter ツール：投稿のダウンロード、スレッドの展開、投稿の画像化、プロフィール X 線、プロフィールのメディア、高度な検索、ブックマークのエクスポート、フォローを返さない人、X のアーカイブ、Grok" /></td>
+    <td><img src="assets/readme/tools-instagram.webp" alt="Instagram ツール：投稿取得、一括取得、リール音声、ストーリーズ、ハイライト、閲覧者、プロフィール表示、HD アイコン、プロフィール取得、片思い、ファン、相互、リムーブ履歴、ゴーストフォロワー、ホワイトリスト、データ書き出し、分析、比較、ハッシュタグ、コメント、いいね、抽選、投稿、予約投稿" /></td>
+    <td><img src="assets/readme/tools-x.webp" alt="X / Twitter ツール：投稿取得、スレッド展開、画像化、プロフィール X 線、メディア一括、高度検索、ブックマーク書き出し、片思い、X アーカイブ、Grok" /></td>
   </tr>
   <tr>
-    <td><img src="assets/readme/tools-pinterest.webp" alt="LibreGet の Pinterest ツール：ピンのダウンロード、ボードのバックアップ、プロフィールのバックアップ、AI や広告なしの検索、似ているピン、出典の検索、重複、カラーパレット、オフラインギャラリー、キーワードのアイデア" /></td>
-    <td><img src="assets/readme/tools-pdf.webp" alt="LibreGet の PDF ツール：結合、分割、圧縮、変換、OCR、修復、パスワードと権限、透かしと番号付け、余白のトリミング、目次、墨消しのチェック、安全な PDF、PDF から Markdown への変換" /></td>
+    <td><img src="assets/readme/tools-pinterest.webp" alt="Pinterest ツール：ピン取得、ボードバックアップ、プロフィールバックアップ、AI・広告除外検索、類似ピン、出典確認、重複検出、カラーパレット、オフラインギャラリー、キーワード候補" /></td>
+    <td><img src="assets/readme/tools-pdf.webp" alt="PDF ツール：結合、分割、圧縮、変換、OCR、修復、パスワードと権限、透かしと番号付け、余白切り取り、目次、黒塗り検査、安全化 PDF、PDF から Markdown" /></td>
   </tr>
   <tr>
-    <td><img src="assets/readme/tools-linkedin.webp" alt="LibreGet の LinkedIn ツール：データの概要、つながり、メッセージ、プロフィールスコア。すべて公式のデータエクスポートから読み取ります" /></td>
-    <td><img src="assets/readme/tools-ctf.webp" alt="LibreGet の CTF と解析のツール：ハッシュと HMAC、ファイルの正体の判別、古典暗号、XOR、エンコーディング、頻度分析" /></td>
+    <td><img src="assets/readme/tools-linkedin.webp" alt="LinkedIn ツール：公式エクスポートからオフラインで読むデータ概要、つながり、メッセージ、プロフィールスコア" /></td>
+    <td><img src="assets/readme/tools-ctf.webp" alt="CTF と解析ツール：ハッシュと HMAC、ファイル識別、古典暗号、XOR、エンコーディング、頻度分析" /></td>
   </tr>
 </table>
 
 ### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube (11)
 
-- **動画のダウンロード。** リンクを貼り付けて、画質、形式、字幕を選びます。ホーム画面と同じエンジンです。
-- **メタデータ。** 動画なしで、情報、説明文、サムネイルを保存します。
-- **サムネイル。** すべてのカバー画像を閲覧し、任意の解像度で保存します。
-- **字幕。** 字幕をダウンロードするか、2 つの言語を 1 つのバイリンガルファイルに結合します。
-- **コメントとチャプター。** コメントやチャプターマーカーを取得し、絞り込んで、JSON または CSV でエクスポートします。
-- **ライブチャット。** 配信のチャットのリプレイを JSON または CSV で保存します。
-- **字幕ワークショップ。** 波形表示、2 点同期、検索と置換、自動修正、AI による文法チェックと翻訳を使って、SRT、VTT、ASS ファイルを編集、翻訳、タイミング調整します。
-- **SponsorBlock.** スポンサー、イントロ、アウトロの区間を確認し、それらをスキップするための yt-dlp のフラグを取得します。
-- **低評価。** Return YouTube Dislike から、高評価数、低評価数、評価を取得します。
-- **本当のサムネイル。** 釣り目的のカバー画像ではなく、CDN がすでに持っている 25%、50%、75% 地点のフレームを表示します。
-- **Force H.264.** ブラウザ拡張機能のスイッチで、YouTube を VP9 や AV1 ではなく H.264 で再生させます。新しいコーデックでカクつくマシン向けです。
+- **動画のダウンロード。** ホームと同じエンジンで画質、形式、字幕を選択して保存します。
+- **メタデータ。** 動画なしで情報、説明文、サムネイルを保存します。
+- **サムネイル。** カバー画像を任意の解像度で保存します。
+- **字幕。** 字幕の保存や 2 言語のバイリンガル統合に対応します。
+- **コメントとチャプター。** 取得・絞り込み後に JSON / CSV で出力します。
+- **ライブチャット。** 配信チャットリプレイを JSON / CSV で保存します。
+- **字幕ワークショップ。** 波形、2 点同期、検索置換、自動修正、AI 校正/翻訳を備えた SRT/VTT/ASS エディターです。
+- **SponsorBlock。** スポンサー、イントロ、アウトロ区間を確認しスキップ用フラグをコピーします。
+- **低評価。** Return YouTube Dislike から高評価・低評価・スコアを取得します。
+- **本当のサムネイル。** CDN 上の 25%、50%、75% 地点フレームを表示します。
+- **Force H.264。** YouTube を VP9 / AV1 ではなく H.264 に固定する拡張機能スイッチの案内です。
 
 ### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="音声と字幕" /> 音声と字幕 (8)
 
-- **文字起こし。** whisper.cpp を使って、音声や動画をオフラインで字幕にします。モデルは必要に応じてダウンロードされ、macOS では Metal によるアクセラレーションが使われます。
-- **テキスト読み上げ。** Microsoft Edge の自然な音声を無料で使い、同期した字幕ファイルも作成します。
-- **字幕の翻訳。** タイミングを保ったまま、お使いの AI プロバイダーまたは LibreTranslate サーバーで SRT を翻訳します。
-- **字幕からの吹き替え。** SRT を各行に合わせた音声トラックに変換し、必要に応じて動画の音声を置き換えます。*beta*
-- マシン上で動作する VoiceStudio を通じて、**声のクローン**、**声のデザイン**、**ボーカルの分離** が行えます。*beta*
-- **音声入力。** グローバルショートカットを押して話すと、whisper がカーソルの位置にテキストを入力します。*beta*
+- **文字起こし。** whisper.cpp によるオフライン字幕生成（モデルはオンデマンド取得、macOS で Metal 加速）。
+- **テキスト読み上げ。** Microsoft Edge 音声と同期字幕の生成。
+- **字幕の翻訳。** AI プロバイダーまたは LibreTranslate でタイミングを保持して SRT を翻訳。
+- **字幕からの吹き替え。** SRT から時間合わせの音声トラックを生成し、任意で動画音声を差し替え。*beta*
+- **声のクローン**、**声のデザイン**、**ボーカルの分離。** ローカルの VoiceStudio と連携。*beta*
+- **音声入力。** グローバルホットキーで話し、whisper の文字起こしをカーソル位置へ入力。*beta*
 
 ### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="動画編集" /> 動画編集 (14)
 
-- **クリップの切り出し。** ディスク上の動画を選んで、一部分を切り出します。結果はダウンロードキューに追加されます。
-- **変換。** Convert プラグインを通じて、コンテナ、コーデック、解像度を変更したり、圧縮したりします。
-- **サイズを指定して圧縮。** 2 パスエンコードで、Discord 向けの 10 MB やメール向けの 25 MB など、目標のサイズにぴったり合わせます。
-- **動画から GIF へ。** クリップを GIF またはアニメーション WebP にします。濁って見えないパレットを使います。
-- **無音のカット。** 録画の中の無音部分を見つけ、映像と音声の両方からまとめてカットします。
-- **字幕の変換。** SRT、VTT、ASS を相互に変換するか、映像に焼き込みます。
-- **字幕の再同期。** 遅れている、早すぎる、徐々にずれる字幕を、ずらしたり、別のフレームレートに合わせて伸縮したり、2 つのアンカーで修正したりします。
-- **動画の修復。** FFmpeg にすでにあるフィルターで、ちらつき、粒状ノイズ、バンディングを取り除きます。
-- **動画の手ぶれ補正。** 2 パスの vidstab で、クリップ全体の揺れを計測してから打ち消します。
-- **写真からステッカーへ。** 写真やクリップを、サイズ制限にきちんと収まる WhatsApp や Telegram のステッカーにします。
-- **自動キャプション** と **テキスト読み上げ** は、上記の音声ツールを開きます。
-- **画面の録画。** FFmpeg を通じて画面とシステム音声を録画し、直前の出来事を保存できるリプレイバッファーも備えています。*beta*
-- **タイムラインエディター。** *planned*
+- **クリップ切り出し。** ローカル動画の一部を切り出してダウンロードキューへ送ります。
+- **変換。** Convert プラグインでコンテナ、コーデック、解像度を変更します。
+- **サイズ指定圧縮。** 2 パスエンコードで目標サイズ（10 MB、25 MB など）に合わせます。
+- **動画から GIF。** パレット最適化 GIF またはアニメ WebP に書き出します。
+- **無音カット。** 無音区間を検出して映像と音声を同時に削ります。
+- **字幕変換。** SRT/VTT/ASS の相互変換や動画への焼き込み。
+- **字幕再同期。** 時間ずれ、フレームレート変換、2 点アンカー同期。
+- **動画修復。** FFmpeg によるフリッカー、ノイズ、バンディング軽減。
+- **手ぶれ補正。** 2 パス vidstab 補正。
+- **写真からステッカー。** WhatsApp / Telegram の制限に収まるステッカーを作成。
+- **自動キャプション** と **テキスト読み上げ。** 音声と字幕ツールへのショートカット。
+- **画面録画。** FFmpeg による画面・システム音声録画とリプレイバッファー。*beta*（Ubuntu 22.04 x86_64 リリースビルドでは無効。）
+- **タイムラインエディター。** プレースホルダー。*planned*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="オーディオ" /> オーディオ (2)
 
-- **ラウドネスの正規化。** 2 パスの EBU R128 で、ストリーミング、ポッドキャスト、放送が求める音量に合わせます。
-- **ノイズ除去。** 録音からヒスノイズ、ファンの音、室内の雑音を取り除きます。追加のダウンロードは不要です。
+- **ラウドネス正規化。** 2 パス EBU R128 正規化。
+- **ノイズ除去。** RNNoise によるローカルでのヒス・ファン・環境音低減。
 
 ### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram (24)
 
-これらはすべて、ブラウザ拡張機能で取得したあなた自身の Instagram セッションで動作するので、ストーリーズ、親しい友達、自分のリストも扱えます。読み取りはペースを抑えて行われ、書き込み操作はレート制限の兆候が最初に現れた時点で停止します。
+ブラウザ拡張機能で取得したセッションで動作します。読み取り間隔を調整し、書き込みはレート制限検知で停止します。
 
-- **投稿のダウンロード。** リンクから写真、動画、リール、IGTV、カルーセルを最高画質でダウンロードします。
-- **複数のリンクをダウンロード。** リストか `.txt` を貼り付けて、すべてを取得します。
-- **リールの音声。** 音声だけを M4A または MP3 で保存します。
-- **ストーリーズ。** 親しい友達向けのものも含め、既読にせずにストーリーズをダウンロードします。
-- **ハイライト。** プロフィールのハイライトを 1 つ、またはすべてダウンロードします。
-- **ストーリーを見た人。** 公開中の各ストーリーの閲覧者を一覧表示してエクスポートします。
-- **プロフィールビューアー。** 自己紹介、各種カウント、HD の写真、そのアカウントがあなたをフォローしているかどうかを表示します。
-- **HD のプロフィール写真。**
-- **プロフィールのダウンロード。** すべての投稿、リール、タグ付けされた投稿、保存済みの投稿を、指定した上限までダウンロードします。
-- **フォローを返さない人。** フォロワーとフォロー中を比較し、ホワイトリストでアカウントを保護しながら、安全なペースでフォローを解除します。
-- **ファン。** あなたをフォローしているものの、あなたはフォローを返していないアカウントです。削除することもできます。
-- **相互フォロー。**
-- **フォローを外した人。** リストのスナップショットを時系列で比べ、誰が去り、誰が来たかを表示します。
-- **幽霊フォロワー。** いいねもコメントもしないフォロワーと、最もよく反応してくれるフォロワーを表示します。
-- **ホワイトリスト。** フォロー解除の候補に決して挙がらないアカウントです。
-- **データエクスポート。** Meta の「情報をダウンロード」の zip をオフラインで読み込みます：保留中のリクエスト、親しい友達、ブロック中のアカウントなど。
-- **プロフィール分析。** 任意の公開プロフィールについて、エンゲージメント率、投稿頻度、最適な曜日と時間帯、ハッシュタグ、人気の投稿を表示します。
-- **プロフィールの比較。** 最大 6 つのプロフィールを並べて比較します。
-- **ハッシュタグエクスプローラー。** 投稿数、最近の投稿と人気の投稿、関連するハッシュタグを表示し、ダウンロードできます。
-- **コメントのエクスポート。** 投稿のすべてのコメントを、フィルター付きで CSV にエクスポートします。
-- **いいねした人。** 投稿にいいねしたアカウントを一覧表示してエクスポートします。
-- **プレゼント抽選。** メンション、キーワード、1 人 1 回などのルールを設定して、コメントの中から当選者を抽選します。
-- **投稿。** あなたのセッションまたは公式の Graph API を通じて、写真、カルーセル、リール、動画、ストーリーを投稿します。*beta*
-- **予約投稿。** 日時を指定して投稿をキューに入れます。LibreGet が起動している間に投稿されます。*beta*
+- **投稿のダウンロード。** 写真、動画、リール、IGTV、カルーセル。
+- **複数リンクダウンロード。** 貼り付けリストや `.txt` からの一括取得。
+- **リール音声。** M4A / MP3 のみ保存。
+- **ストーリーズ。** 親しい友達を含め既読にせず保存。
+- **ハイライト。** 個別または全ハイライトを保存。
+- **ストーリーの閲覧者。** 公開中ストーリーの閲覧者を一覧・出力。
+- **プロフィールビューアー。** 自己紹介、件数、HD アバター、フォローバック状態。
+- **HD プロフィール写真。** フル解像度で保存。
+- **プロフィールダウンロード。** 投稿、リール、タグ付け、保存済みを上限付きで取得。
+- **フォローを返さない人。** 比較、ホワイトリスト保護、ペース制御フォロー解除。
+- **ファン。** 相手のみフォローしている一覧と削除機能。
+- **相互フォロー。** 相互にフォローしているアカウント一覧。
+- **フォローを外した人。** スナップショット差分で増減を確認。
+- **幽霊フォロワー。** いいね・コメント頻度による並べ替え。
+- **ホワイトリスト。** フォロー解除候補から除外。
+- **データエクスポート。** Meta 公式アーカイブ zip をオフライン解析。
+- **プロフィール分析。** エンゲージメント率、頻度、最適時間、ハッシュタグ、人気投稿。
+- **プロフィール比較。** 最大 6 アカウントを並列比較。
+- **ハッシュタグエクスプローラー。** 投稿数、新着/人気投稿、関連タグとダウンロード。
+- **コメント出力。** 絞り込み付き CSV 出力。
+- **いいねした人。** 一覧表示と出力。
+- **プレゼント抽選。** メンション、キーワード、1 人 1 回条件で抽選。
+- **投稿。** セッションまたは Graph API で写真、カルーセル、リール、動画、ストーリー投稿。*beta*
+- **予約投稿。** LibreGet 起動中に日時指定で投稿。*beta*
 
 ### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter (10)
 
-公開データはログインなしで FxTwitter API から取得します。非公開のもの（ブックマーク、あなたのフォロー、X 上の Grok）には、Cookie マネージャーにあるあなたの X セッションを使います。
+公開データはログイン不要で FxTwitter API を使用します。非公開データ（ブックマーク、フォロー、X 上の Grok）は Cookie マネージャーの X セッションを使います。
 
-- **投稿のダウンロード。** 任意の投稿から動画、画像、GIF をダウンロードします。
-- **スレッドの展開。** スレッド全体を 1 ページにまとめ、Markdown、HTML、テキストでエクスポートします。
-- **投稿の画像化。** どこでも共有できる、投稿のきれいな PNG カードを作成します。
-- **プロフィール X 線。** 任意のアカウントのエンゲージメント、投稿に最適な時間帯、人気の投稿、ハッシュタグを表示します。
-- **プロフィールのメディア。** プロフィールのすべての写真と動画を、オリジナルの画質で一度に取得します。
-- **高度な検索。** X の演算子を使ってクエリを組み立て、トレンドを確認し、結果をエクスポートします。
-- **ブックマークのエクスポート。** フォルダーを含むすべてのブックマークを、JSON、CSV、Markdown、HTML にエクスポートします。*beta*
-- **フォローを返さない人。** フォロー中とフォロワーを照合し、ホワイトリストを使って安全にフォローを解除します。*beta*
-- **X のアーカイブ。** データの zip をオフラインで開きます：統計、人気の投稿、いいね、フォローのリスト。
-- **Grok.** xAI API またはあなたの X セッションを通じて、X のライブ検索付きで Grok に質問したり、スレッドを要約したりします。*beta*
-
-### <img src="https://cdn.simpleicons.org/facebook/1877F2" width="20" height="20" align="center" alt="Facebook" /> Facebook (2)
-
-- **アルバムのダウンロード。** アルバムのリンクを貼り付けると、その中のすべての写真と動画が 1 つのフォルダーに保存されます。
-- **動画のダウンロード。** 単一の動画やリールを、リンクボックスから直接ダウンロードします。
+- **投稿のダウンロード。** 動画、画像、GIF。
+- **スレッド展開。** 1 ページへ結合し Markdown、HTML、テキスト出力。
+- **投稿の画像化。** PNG として保存。
+- **プロフィール X 線。** エンゲージメント、投稿時間、人気投稿、ハッシュタグ分析。
+- **プロフィールメディア。** 写真・動画を元画質で取得。
+- **高度検索。** 演算子クエリ、トレンド確認、結果出力。
+- **ブックマーク出力。** フォルダー付きで JSON、CSV、Markdown、HTML 出力。*beta*
+- **フォローを返さない人。** ホワイトリスト対応の比較。*beta*
+- **X アーカイブ。** 公式 zip をオフライン解析。
+- **Grok。** xAI API または X セッションでライブ検索やスレッド要約。*beta*
 
 ### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit (3)
 
-- **投稿のダウンロード。** v.redd.it の音声付き動画、ギャラリー、単一の画像、外部リンクをダウンロードします。
-- **スレッドのアーカイブ。** 投稿とすべてのコメントを、まだ残っているうちに Markdown、閲覧可能な HTML ページ、生の JSON で保存します。
-- **データエクスポートの閲覧。** Reddit の公式データの zip を、実際に読める要約に変換します。
+- **投稿のダウンロード。** 音声付き v.redd.it 動画、ギャラリー、単画像、外部リンク。
+- **スレッドアーカイブ。** 投稿とコメントを Markdown、HTML、JSON で保存。
+- **データエクスポート閲覧。** Reddit 公式 zip をオフライン要約。
 
 ### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest (10)
 
-公開されているものはログインなしで利用できます。Cookie が必要なのは、シークレットボードと保存の取り消しの場合だけです。
+公開ピンとボードはログイン不要です。Cookie はシークレットボードと保存解除のみ必要です。
 
-- **ピンのダウンロード。** 画像はオリジナルの画質で、動画は MP4 で、GIF、カルーセル、ストーリーのページもダウンロードします。
-- **ボードのバックアップ。** ボードまたはセクションのすべてのピンを、オリジナル画像、動画、CSV/JSON とともに保存し、差分同期にも対応します。
-- **プロフィールのバックアップ。** プロフィールのすべての公開ボードを、ボードごとに 1 つのフォルダーで保存し、作成したピンも保存します。
-- **AI や広告なしの検索。** AI 画像、プロモーションピン、動画を非表示にするフィルターをかけてから、ダウンロードします。
-- **似ているピン。** 任意のピンの「その他のおすすめ」を、絞り込んでダウンロードできます。
-- **出典の検索。** リンク先、作成者、リンク切れのチェック、Wayback Machine、画像の逆検索を行います。
-- **ボード内の重複。** 同一のピンやほぼ同一のピンを見つけ、必要に応じて保存を取り消します。
-- **カラーパレット。** ボードやピンのパレットを、16 進数、CSS、JSON で取得します。
-- **オフラインギャラリー、PDF、CSV。** ボードを検索可能な HTML ギャラリー、PDF のムードボード、スプレッドシートにします。
-- **キーワードのアイデア。** 検索候補、絞り込み、人気のピンで使われている単語を表示します。
+- **ピンのダウンロード。** 元画像、MP4 動画、GIF、カルーセル、ストーリー。
+- **ボードバックアップ。** 元画像、動画、CSV/JSON メタデータ、差分同期。
+- **プロフィールバックアップ。** 公開ボード別フォルダーと作成ピンを保存。
+- **AI・広告なし検索。** AI ラベル画像、プロモーションピン、動画を除外して取得。
+- **類似ピン。** 「その他のおすすめ」の閲覧、絞り込み、取得。
+- **出典検索。** リンク先、作成者、リンク切れ検査、Wayback Machine、逆画像検索。
+- **ボード内重複。** 同一/類似ピン検出と任意の保存解除。
+- **カラーパレット。** hex、CSS、JSON で抽出。
+- **オフラインギャラリー、PDF、CSV。** 検索可能 HTML、PDF ムードボード、CSV 出力。
+- **キーワード候補。** 検索候補、絞り込み語、頻出語を取得。
 
 ### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch (2)
 
-- **エモートパック。** チャンネルのすべてのエモートとバッジを、Twitch、BTTV、FFZ、7TV から取得し、提供元ごとに整理します。
-- **VOD のチャット。** VOD やクリップのチャットのリプレイ全体を JSON、CSV、字幕で保存し、最も盛り上がった時間に印を付けます。
+- **エモートパック。** Twitch、BTTV、FFZ、7TV のエモートとバッジを提供元別に保存。
+- **VOD チャット。** リプレイチャットをピーク付き JSON、CSV、字幕で出力。
 
 ### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili (2)
 
-Bilibili の動画のダウンロードはホーム画面から行います。この 2 つは、画面上を流れるコメントに関するツールです。
+動画ダウンロードはホーム画面から行います。ここは弾幕専用ツールです。
 
-- **弾幕のエクスポート。** 動画をダウンロードせずに、その弾幕を XML、ASS、JSON で保存します。
-- **弾幕の焼き込み。** ローカルのクリップにコメントのトラックを描き込み、共有できる MP4 を作成します。
+- **弾幕エクスポート。** 動画を保存せず XML、ASS、JSON で出力。
+- **弾幕焼き込み。** ローカル動画へ弾幕を描画し MP4 出力。
 
 ### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify (2)
 
-- **テーマとカラー。** Spicetify のテーマで Spotify クライアントをカスタマイズします。*beta*
-- **拡張機能。** Spicetify の Marketplace から拡張機能やカスタムアプリをインストールします。*beta*
+- **テーマとカラー。** Spotify デスクトップへ Spicetify テーマ適用。*beta*
+- **拡張機能。** Spicetify 拡張機能と Marketplace カスタムアプリ導入。*beta*
 
 ### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="音楽" /> 音楽 (3)
 
-- **プレイリストから M3U へ。** エクスポートしたプレイリストを手持ちの音声ファイルと照合し、任意のローカルプレイヤー向けに `.m3u8` と `.pls` を書き出します。
-- **同期歌詞。** LRCLIB から歌詞を取得し、各トラックの隣に `.lrc` を保存します。
-- **Spotify の履歴。** 完全なデータエクスポートを開き、Wrapped では表示されないすべてを確認します。
+- **プレイリストから M3U。** 出力プレイリストとローカル音声を照合し `.m3u8` / `.pls` を作成。
+- **同期歌詞。** LRCLIB から歌詞を取得し `.lrc` を保存。
+- **Spotify 履歴。** Spotify データエクスポートをオフライン解析。
 
-### <img src="https://api.iconify.design/simple-icons:linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
 
-4 つとも、LinkedIn にリクエストできる公式のデータエクスポートを、あなたのマシン上で読み取ります。ログインは一切行いません。
+ログインせず公式 LinkedIn データエクスポートをローカルで解析します。
 
-- **データの概要。** つながり、メッセージ、投稿、そして広告主があなたについて知っていること。
-- **つながり。** つながりのリストを絞り込み、グループ化し、エクスポートします。
-- **メッセージ。** チャット履歴を閲覧し、ローカルのページとして保存します。
-- **プロフィールスコア。** オフラインでプロフィールの充実度をチェックし、足りないものを表示します。
+- **データ概要。** つながり、メッセージ、投稿、広告ターゲティング要約。
+- **つながり。** 絞り込み、グループ化、出力。
+- **メッセージ。** 会話閲覧とローカル出力。
+- **プロフィールスコア。** オフライン充実度チェック。
 
 ### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="ゲーム" /> ゲーム (3)
 
-- **Switch のアルバム。** Switch の SD カードからスクリーンショットとクリップを取り込み、ゲーム名と日付で名前を付けます。
-- **クリップの整理。** Game Bar、ShadowPlay、OBS、Steam のキャプチャを、ゲームごとのフォルダーに振り分けます。
-- **Linux で動く？** 1 つのゲーム、または Steam ライブラリ全体の ProtonDB のティアを表示します。
+- **Switch アルバム。** Nintendo Switch SD カードからゲーム名と日付付きで取り込み。
+- **クリップ整理。** Game Bar、ShadowPlay、OBS、Steam の録画をゲーム別整理。
+- **Linux で動く？** 単一ゲームまたは Steam ライブラリ全体の ProtonDB 評価取得。
 
 ### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF (13)
 
-- **結合。** 複数の PDF を、選んだ順序で 1 つにまとめます。
-- **分割。** ページを抽出するか、PDF を複数に分割します。
-- **圧縮。** 読みやすさを保ちながら PDF を小さくします。
-- **変換。** PDF を画像や Word に変換し、その逆も行います。
-- **OCR.** スキャンした PDF を検索可能にします。*beta*
-- **修復。** 壊れた相互参照テーブル、途中で切れたダウンロード、ヘッダーの前のゴミデータなど、開けないファイルを再構築します。
-- **パスワードと権限。** AES-128 で PDF をロックするか、すでに開ける PDF のパスワードを外します。
-- **透かしと番号付け。** すべてのページにテキストを押印するか、ファイリング用にまとめてベイツ番号を付けます。
-- **余白のトリミング。** 白い余白をカットして、テキストが電子書籍リーダーの画面いっぱいに表示されるようにします。余白は自動で検出するか、手動で設定します。
-- **目次。** PDF にあるしおりを読み取るか、しおりのない PDF にきちんとしたアウトラインを付けます。
-- **墨消しのチェック。** 黒いバーの下にまだファイル内に残っているテキストを見つけ、読み上げて知らせます。
-- **安全な PDF。** PDF をピクセルから再構築し、スクリプトやフォームを取り除きます。
-- **PDF から Markdown へ。** 見出し、リスト、表を含むきれいな Markdown にし、そのまま LLM に貼り付けられるようにします。
+- **結合。** 任意順序で複数 PDF を結合。
+- **分割。** ページ抽出または複数ファイルへ分割。
+- **圧縮。** ファイルサイズを削減。
+- **変換。** PDF と画像 / Word の相互変換。
+- **OCR。** スキャン PDF に検索可能テキストを付与。*beta*
+- **PDF 修復。** 破損 xref、途中切れ、先頭ゴミバイトを修復再構築。
+- **パスワードと権限。** AES-128 暗号化または既知パスワード解除。
+- **透かしと番号付け。** テキスト透かしとベイツ番号付与。
+- **余白切り取り。** 白い余白を自動または手動でトリミング。
+- **目次。** 既存しおりの閲覧やしおり追加。
+- **黒塗り検査。** 黒塗りの下に残ったテキストを検出。
+- **安全 PDF。** ラスタライズによりスクリプトとフォームを除去。
+- **PDF から Markdown。** 見出し・リスト・表付き Markdown 出力。
 
 ### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="ドキュメント" /> ドキュメント (5)
 
-- **SlideShare から PDF へ。** すべてのスライドを最大サイズで取得し、1 つの PDF にまとめます。
-- **Google ドキュメントのエクスポート。** 公開されている Docs、Slides、Sheets を PDF、DOCX、PPTX、XLSX で保存します。
-- **Calameo のページ。** Calameo の出版物のページを SVG または JPG で保存します。*beta*
-- **画像ギャラリー。** gallery-dl を使って、250 以上のサイトからギャラリーやプロフィールを丸ごと取得します。
-- **Scribd.** あなた自身のセッションを使って、閲覧可能な書籍を PDF で保存します。*planned*
+- **SlideShare から PDF。** スライドを保存して 1 つの PDF に結合。
+- **Google ドキュメント出力。** 公開 Docs / Slides / Sheets を PDF、DOCX、PPTX、XLSX 出力。
+- **Calameo ページ。** SVG または JPG 保存。*beta*
+- **画像ギャラリー。** gallery-dl 経由で 250+ サイトを取得。
+- **Scribd。** プレースホルダー。*planned*
 
 ### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="画像" /> 画像 (9)
 
-- **アップスケール。** 任意の Vulkan GPU 上の Real-ESRGAN で、2 倍、3 倍、4 倍に拡大します。*beta*
-- **画像のリサイズ。** 幅、高さ、フィット、パーセントで一括リサイズし、必要に応じて形式も変換します。
-- **サイズを指定して圧縮。** 収まる範囲で最高の画質を探して KB 単位の目標に合わせ、収まらない場合はそう知らせます。
-- **メタデータと GPS。** 写真に含まれる位置情報、カメラ、シリアル番号を確認し、ピクセルに触れずに削除します。
-- **重複した写真。** バイト単位で同一のコピーだけでなく、二重に保存された、再圧縮された、リサイズされた、トリミングされた同じ写真を見つけます。
-- **スクリーンショットの結合。** スクロールして撮ったスクリーンショットを、重なる部分を繰り返さずに 1 枚の長い画像に結合します。
-- **アイコンパック。** 1 枚の画像から `favicon.ico`、Web 用の PNG、`apple-touch-icon`、macOS の `.icns` を作成します。
-- **スプライトシート。** シートをフレームに切り分ける、フレームをアトラス付きでシートにまとめ直す、フォルダー内の画像をルールに従ってリサイズする、のいずれかを行います。
-- **OCR.** 画像やスライドからテキストをコピーします。*beta*
+- **アップスケール。** Vulkan GPU 上で Real-ESRGAN 2x / 3x / 4x。*beta*
+- **リサイズ。** 幅、高さ、フィット、割合による一括変換。
+- **サイズ指定圧縮。** 指定 KB 以内で最大品質を探索。
+- **メタデータと GPS。** ピクセル非再エンコードで EXIF・カメラ・位置情報を確認/削除。
+- **重複写真。** 知覚ハッシュで再圧縮・縮小・トリミング後の重複を検出。
+- **スクリーンショット結合。** スクロール撮影画像の重複を除去して結合。
+- **アイコンパック。** `favicon.ico`、Web PNG、`apple-touch-icon`、macOS `.icns` 生成。
+- **スプライトシート。** 分割、アトラス付きパッキング、一括リサイズ。
+- **OCR。** 画像とスライドから文字抽出。*beta*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="システム" /> システム (10、Windows 専用の項目は明記)
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="システム" /> システム (10、Windows 専用は明記)
 
-- **キャッシュのクリーンアップ。** OS ごとのルールで、一時ファイル、ログ、アプリのキャッシュを削除します。削除の前に一覧を確認できます。
-- **ディスクアナライザー。** 容量を占めているものをツリーマップと最大のファイルの一覧で表示し、ゴミ箱に送るボタンも備えています。
-- **hosts による広告ブロック。** 広告やテレメトリーのドメインを無効な宛先に向けます。専用のブロック内で行うので、あなた自身が書いた行には一切触れません。
-- **スタートアップマネージャー。** システムと一緒に起動するものを確認し、項目をオフにします。*beta*
-- **アンインストーラー。** アプリと、そのアプリが残していく残骸を削除します。*beta*
-- **プライバシーシールド。** Windows のテレメトリー、広告 ID、トラッキングの設定を管理します。Windows。*beta*
-- **Windows の強化。** hardentools のマクロ、AutoRun、スクリプトホスト、UAC、Defender の設定を、元に戻せる形で適用します。Windows。*beta*
-- **Windows のデブロート。** プリインストールされた Store アプリを削除します。Windows。*beta*
-- **レジストリクリーナー。** 孤立したエントリーを、削除前に `.reg` でバックアップしてから削除します。Windows。*beta*
-- **ソフトウェアアップデーター。** winget、Chocolatey、Scoop を通じて、プログラムを一括で更新します。Windows。*beta*
+- **キャッシュ掃除。** OS ごとに一時ファイル、ログ、キャッシュを一覧確認後に削除。
+- **ディスクアナライザー。** ツリーマップと大容量ファイル一覧、ゴミ箱移動対応。
+- **hosts 広告ブロック。** 独自行に触れず専用ブロックで広告・テレメトリードメインを管理。
+- **スタートアップ管理。** 起動項目の一覧と切り替え。*beta*
+- **アンインストーラー。** アプリと残存ファイル削除。*beta*
+- **プライバシーシールド。** Windows のテレメトリー、広告 ID、追跡設定を調整。Windows のみ。*beta*
+- **Windows 強化。** hardentools の可逆セキュリティ設定（マクロ、AutoRun、スクリプトホスト、UAC、Defender）。Windows のみ。*beta*
+- **Windows デブロート。** プリインストール Store アプリ削除。Windows のみ。*beta*
+- **レジストリクリーナー。** `.reg` バックアップ作成後に孤立エントリ削除。Windows のみ。*beta*
+- **ソフトウェアアップデーター。** winget、Chocolatey、Scoop で一括更新。Windows のみ。*beta*
 
 ### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="ファイル" /> ファイル (5)
 
-- **重複。** ハッシュで同一のファイルを見つけ、安全に空き容量を確保します。
-- **一括リネーム。** 正規表現、連番、大文字・小文字の変換を、適用前のプレビュー付きで行います。
-- **完全削除。** 削除する前にファイルを上書きし、復元ツールで何も見つからないようにします。
-- **ファイル検索。** Windows では Everything、macOS では Spotlight、Linux では fd を使って瞬時に検索します。
-- **スリープ防止。** 長い処理の間、コンピューターがスリープしないようにします。
+- **重複。** ハッシュ一致による同一ファイル検出。
+- **一括リネーム。** 正規表現、連番、大文字小文字変換の事前プレビュー。
+- **完全削除。** 削除前に内容を上書き。
+- **ファイル検索。** Windows は Everything、macOS は Spotlight、Linux は fd を使用。
+- **スリープ防止。** 長時間処理中のスリープを防止。
 
 ### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="ダウンロード" /> ダウンロード (2)
 
-- **高速ダウンロード。** aria2 を使い、16 本の接続、再開、チェックサムで大きなファイルをダウンロードします。
-- **HLS / DASH マニフェスト。** Referer と Cookie を付けて `.m3u8` または `.mpd` を貼り付けると、FFmpeg が MP4 で保存します。
+- **高速ダウンロード。** aria2 で最大 16 接続、再開、チェックサム検証。
+- **HLS / DASH マニフェスト。** カスタム Referer と Cookie 付きで `.m3u8` / `.mpd` を MP4 保存。
 
 ### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="自動化" /> 自動化 (1)
 
-- **オートクリッカー。** グローバルホットキー、上限、ランダムな範囲を設定して、指定したとおりの速度でクリックします。Windows、macOS、Linux。*beta*
+- **オートクリッカー。** 速度、グローバルホットキー、回数制限、ランダム間隔を設定可能。*beta*
 
 ### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="スマートフォン" /> スマートフォン (1)
 
-- **スマートフォンに送信。** ペアリングした KDE Connect デバイスに、ファイル、リンク、テキストを送ります。
+- **スマートフォンへ送信。** ペアリング済み KDE Connect 端末へファイル、リンク、テキスト送信。
 
 ### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="AI" /> AI (6)
 
-- **価格の比較。** LiteLLM と models.dev の価格をもとに、同じモデルのプロバイダーごとのコストを比較します。
-- **AI の支出。** LibreGet が AI に使った金額を、ローカルの台帳から日別、モデル別、タスク別に表示します。
-- **ローカルモデル（Ollama）。** ローカルモデルを確認、ダウンロード、削除し、無料のプロバイダーとして使います。
-- **テキストの人間らしい書き換え。** AI っぽい文章を、内容を変えずに人が書いたように読める文章に書き換えます。設定した AI プロバイダーで動作します。*beta*
-- **API キー。** キーとアカウントのためのローカルの保管庫です。接続テスト、OpenRouter、DeepSeek、SiliconFlow、New API の残高表示、Claude Code、Codex、Cherry Studio、opencode、`.env` ファイルへのエクスポートに対応しています。
-- **MCP サーバー。** LibreGet のツールをローカルブリッジ上の Model Context Protocol で公開します。拡張機能と同じトークンで保護された 37 のツールがあり、Claude Code、Claude Desktop、Cursor、VS Code、Goose、Codex 向けのすぐに使える設定スニペットも用意されています。[AI エージェント向けの LibreGet](#ai-エージェント向けの-libreget-mcp-サーバーと-claude-code-プラグイン) をご覧ください。*beta*
+- **価格比較。** LiteLLM / models.dev データで各社 LLM 料金を比較。
+- **AI 支出。** 日別・モデル別・タスク別のローカル記録。
+- **ローカルモデル（Ollama）。** モデルの一覧、取得、削除。
+- **テキストの人間らしい書き換え。** 設定した AI プロバイダーで文章を書き換え。*beta*
+- **API キー。** ローカル保存、接続テスト、残高確認（OpenRouter、DeepSeek、SiliconFlow、New API）、Claude Code / Codex / Cherry Studio / opencode / `.env` 出力。
+- **MCP サーバー。** 拡張機能用ペアリングトークン付きローカルブリッジで 37 ツールを公開。[AI エージェント向け MCP サーバー](#ai-エージェント向け-mcp-サーバー)を参照。*beta*
 
 ### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF と解析" /> CTF と解析 (6)
 
-CTF（capture-the-flag）の問題、フォレンジックの課題、「このファイルは何？」という場面のための、6 つの小さなオフラインユーティリティです。
+ハッシュ検査、ファイル調査、古典暗号向けのオフラインツールです。
 
-- **ハッシュと HMAC.** テキストやファイルの MD5、SHA ファミリー、CRC-32、HMAC を計算し、未知のハッシュの種類も推測します。
-- **ファイルの正体の判別。** シグネチャ、読み取れる文字列、エントロピー、そして実際のファイルの末尾より後ろに隠されたものを表示します。
-- **古典暗号。** シーザー暗号、ROT13、アトバシュ暗号、ヴィジュネル暗号、レールフェンス暗号に対応し、読める答えを選び出す総当たりも行います。
-- **XOR.** キーを適用するか、キーを復元します：1 バイトのキーは文字の頻度から、繰り返しキーはハミング距離から復元します。
-- **エンコーディング。** base64、base32、hex、URL、HTML エンティティ、2 進数、モールス信号を双方向に変換し、自動判別も行います。
-- **頻度分析。** ヒストグラム、エントロピー、一致指数と、その組み合わせが通常何を意味するかを表示します。
+- **ハッシュと HMAC。** テキストやファイルの MD5、SHA 系、CRC-32、HMAC 計算と未知ハッシュ推定。
+- **ファイル識別。** マジックバイト、可読文字列、エントロピー、末尾埋め込みデータ確認。
+- **古典暗号。** シーザー、ROT13、アトバシュ、ヴィジュネル、レールフェンス暗号の変換と総当たり。
+- **XOR。** 単バイトおよび繰り返しキー XOR の適用と推定。
+- **エンコーディング。** base64、base32、hex、URL、HTML エンティティ、2 進数、モールス変換と判定。
+- **頻度分析。** 文字ヒストグラム、エントロピー、一致指数計算。
 
-AI と通信するツールはすべて、**Settings → AI** で設定したプロバイダーを使います：OpenAI、Anthropic、または Ollama や LM Studio などの OpenAI 互換のローカルエンドポイントです。キーはローカルに保存され、ログに記録されることはありません。オートクリッカー、音声入力、リプレイバッファーには、それぞれ専用のグローバルショートカットを割り当てられます。
-
----
-
-## AI エージェント向けの LibreGet: MCP サーバーと Claude Code プラグイン
-
-<p align="center">
-  <img src="assets/readme/illustration-agents.png" alt="ターミナルの前にいるペンギンのマスコットが、ファイルの入ったフォルダーを小さなロボットに渡し、ロボットがリンクを返しているところ。画面の上にはマイク、字幕、動画のタイルがあります" width="900" />
-</p>
-
-エージェントがどこで動いているかによって、2 つの入り口があります。
-
-**アプリ内：MCP サーバー。** Tools → AI → MCP server でオンにすると、LibreGet はブラウザ拡張機能と同じローカルブリッジ上で、インストールごとの同じトークンで保護された状態で、37 のツールを Model Context Protocol で公開します。エージェントは、URL をキューに追加してダウンロードパネルで監視、一時停止、再開、キャンセルしたり、PDF の結合、分割、レンダリング、テキスト抽出、サニタイズを行ったり、whisper.cpp でファイルを文字起こししたり、テキスト読み上げや OCR を実行したり、画像をリサイズしたり、重複を見つけたり、ファイルを検索したり、X の投稿、スレッド、プロフィール、検索、トレンドを読んだり、あなたのセッションで Instagram のプロフィールを調べたり、LLM の価格を比較したり、テキストを人間らしく書き換えたり、ディスクやキャッシュをスキャンしたり、スタートアップ項目やインストール済みのアプリを一覧表示したり、aria2 や gallery-dl で大きなファイルやギャラリーを取得したりできます。ページには Claude Code、Claude Desktop、Cursor、VS Code、Goose、Codex 向けの設定スニペットが表示されるので、セットアップは貼り付けるだけです。*beta*
-
-**Claude Code 内：`libreget` プラグイン。** [`claude-plugin/`](claude-plugin/libreget) フォルダーには、デスクトップアプリをまったく必要としない [Claude Code](https://claude.com/claude-code) 向けのプラグインが含まれています。動画、音声、SNS の投稿の URL をリクエストと一緒に貼り付けると、`libreget-fetch` と `libreget-transcribe` のスキルが自動的に起動します。明示的に指定したいときは、スラッシュコマンドも使えます：
-
-```
-/plugin marketplace add /path/to/libreget/claude-plugin
-/plugin install libreget
-/libreget:setup                       # installs yt-dlp, ffmpeg and libreget-cli after one confirmation
-/libreget:fetch <url> [--audio]       # the media file, to ~/Downloads/libreget
-/libreget:transcribe <url|file>       # captions, then local whisper.cpp, then Gemini or OpenAI if you added a key
-/libreget:research <url>              # caption plus transcript distilled into a Markdown note with [mm:ss] references
-/libreget:doctor                      # what is installed, what is missing, how to add it
-```
-
-セットアップでは、お使いの OS 向けのビルド済みの `libreget-cli` がダウンロードされ、スキルが LibreGet のネイティブの Instagram、X、Bilibili、Threads のエクストラクターを使えるようになります。ログインの壁で失敗したダウンロードは、`LIBREGET_COOKIES_FROM_BROWSER` で指定したブラウザの Cookie を使って一度だけリトライされます。API キーはご自身のターミナルから `~/.config/ai-keys.env` に保存され、表示されることはありません。
+AI ツールは **Settings > AI** のプロバイダー（OpenAI、Anthropic、Ollama / LM Studio 等の OpenAI 互換エンドポイント）を使用します。キーはローカルディスクのみに保存されログ出力されません。
 
 ---
 
-## プラグイン: Courses、Telegram、Convert
-
-コアプラグインはアプリケーションのバイナリに直接組み込まれているため、実行時のダウンロードや ABI の互換性エラーが起きません。Marketplace ページでは、有効なプラグインと、各プラグインに許可されている操作（イベント、通知、設定、ダウンロードフォルダー、プロキシ、管理対象のツール、ダウンロードキュー）が表示され、設定やオン・オフの切り替えができます。
+## AI エージェント向け MCP サーバー
 
 <p align="center">
-  <img src="assets/readme/marketplace.webp" alt="Media Converter、Course Downloader、Telegram Downloader の各プラグインを、バージョン、作者、説明、有効化スイッチ、Uninstall ボタンとともに一覧表示している LibreGet の Marketplace" width="900" />
+  <img src="assets/readme/illustration-agents.png" alt="ターミナル前で小さなロボットとファイルやリンクをやり取りするペンギンのマスコット" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses
+**Tools > AI > MCP server** で有効化すると、拡張機能と同じローカルブリッジ（`127.0.0.1:47720`〜`47729`）とトークンを用い、Streamable HTTP JSON-RPC（`POST /mcp`）で **37 ツール** を公開します。*beta*
 
-組み込みの Courses プラグインは、**Hotmart**、**Udemy**、**Kiwify**、**Skool** の 4 つの学習プラットフォームに対応しています。アプリ内の Web ビューからログインするか、拡張機能で保存した Cookie を使うか、利用可能な場合はアカウントの認証情報でログインします。Hotmart は現在の OIDC ログイン（従来の `check_token` フォールバック付き）に対応し、無料講座、クラブ限定アクセス、外部プラットフォームのリンクも一覧表示します。Udemy では開始前にアウトラインを開いてセクション選択と DRM 保護講義数の確認ができ、VTT から SRT への変換、HLS の高解像度確認、中断ファイルの末尾ゼロ削除後の再開、コースリソースのダウンロードに対応しています。DRM で保護された講義はスキップされ、報告されます。
+公開ツール:
+- キュー/ダウンロード: `download_url`、`download_enqueue`、`downloads_queue`、`download_status`、`download_cancel`、`download_pause`、`download_resume`、`aria2_download`、`gallery_download`
+- YouTube / X / Instagram: `youtube_sponsorblock`、`youtube_dislikes`、`x_post`、`x_thread`、`x_profile`、`x_search`、`x_trends`、`instagram_profile`
+- PDF / 画像 / 音声: `pdf_info`、`pdf_merge`、`pdf_split`、`pdf_text`、`pdf_render`、`pdf_sanitize`、`tts_speak`、`transcribe`、`image_resize`、`ocr`
+- ファイル / システム: `find_duplicates`、`file_search`、`disk_volumes`、`disk_scan`、`clean_scan`、`startup_items`、`installed_apps`
+- AI: `ai_prices`、`ai_keys`、`humanize`
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram
+設定画面には Claude Code、Claude Desktop、Cursor、VS Code、Goose、Codex 向けの設定スニペットが表示されます。
 
-QR コードまたは電話番号でログインします。参加しているすべてのチャンネルとグループを閲覧し、写真、動画、ドキュメント、音声で絞り込み、ファイルを検索し、個別のメディアやチャットのアーカイブ全体を、進捗リスト付きでダウンロードできます。メディアのダウンロードは、サニタイズされたフォルダー名で `{download_dir}/LibreGram/{channel_name}/` に整理されます。
+---
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert
+## 組み込みプラグイン
 
-マシンが対応していれば GPU アクセラレーションを使って FFmpeg で変換します：動画と音声のコンテナ、コーデック、解像度、ビットレート、圧縮を変更でき、インターネット接続は不要です。
+3 つのコアプラグインは `src-tauri/plugins/` に配置され、デスクトップバイナリへ直接コンパイルされるため、外部取得や ABI 不一致は起きません。Marketplace でバージョン、作者、説明、有効スイッチ、権限を確認できます。
+
+<p align="center">
+  <img src="assets/readme/marketplace.webp" alt="Media Converter v1.0.3、Course Downloader v1.4.1、Telegram Downloader v1.2.1 を表示する LibreGet Marketplace" width="900" />
+</p>
+
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses (`v1.4.1`)
+
+**Hotmart**、**Udemy**、**Kiwify**、**Skool** に対応。アプリ内 WebView、拡張機能の Cookie、または対応箇所でのアカウント情報でログインします。Hotmart は OIDC ログイン（`check_token` フォールバック付き）に対応し、無料商品、クラブ限定アクセス、外部リンクも一覧表示します。Udemy は開始前にセクション選択と DRM 講義数を表示し、VTT から SRT への変換、HLS 高解像度確認、末尾ゼロトリム再開、コース資料保存を行います。DRM 保護講義はスキップされ報告されます。
+
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram (`v1.2.1`)
+
+QR コードまたは電話番号でログインします。参加チャンネル・グループを閲覧し、写真、動画、ドキュメント、音声で絞り込み、検索・進捗付きダウンロードを実行できます。保存先は `{download_dir}/LibreGram/{channel_name}/` です。
+
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert (`v1.0.3`)
+
+オフラインで FFmpeg による動画・音声変換（コンテナ、コーデック、解像度、ビットレート、圧縮）を実行します。対応環境では GPU アクセラレーションを使います。
 
 ---
 
 ## その他の機能
 
-- 任意のページ、設定、ツールにジャンプできるコマンドパレット（**Ctrl+K** または **Cmd+K**）。
-- コピーしたリンクを検出し、トーストからワンクリックでダウンロードを提案するクリップボード検出。
-- 拡張機能で取得するか `cookies.txt` からインポートしたセッションをサイトごとに保持し、ドメインごとにテストボタンを備えた Cookie マネージャー。
-- 動画の要約：**Settings → AI** に URL を貼り付けると、LibreGet が字幕を取得し、指定した長さと言語で要約します。
-- ファイルの送信：ファイルを選んで単語コードを共有すると、相手が自分の LibreGet にそのコードを貼り付けて受け取ります。
-- 聴いているもの、見ているもの、読んでいるものを表示する Discord Rich Presence。ダウンロードは非公開のままです。
-- トレイアイコン、システム起動時の起動、最小化状態での起動、ダウンロード中のスリープ防止。
-- すべてのダウンロードが、実行した yt-dlp コマンドをそのまま保持します。開いてフラグを編集し、リトライできます。
-- Catppuccin（4 つのフレーバー）、Dracula、One Dark Pro、3 種類の e-ink、3 種類の Nyxvamp を含む 14 のテーマ。
-- 12 の言語：英語、ポルトガル語、スペイン語、フランス語、イタリア語、ギリシャ語、ロシア語、日本語、ペルシャ語、ラオ語、簡体字中国語、繁体字中国語。
-- Windows、macOS（Apple Silicon と Intel）、Linux（x86_64 と ARM64）で動作します。
+- ページ、設定、ツールへ素早く移動するコマンドパレット（**Ctrl+K** / **Cmd+K**）。
+- コピーしたリンクをトーストからキューへ追加するクリップボード検出。
+- 拡張機能または `cookies.txt` から取り込み、ドメインごとにテストできる Cookie マネージャー。
+- **Settings > AI** での URL 字幕要約（short / balanced / detailed、出力言語指定可）。
+- 2 台の LibreGet 間で単語コードを使う P2P ファイル転送。
+- トレイアイコン、OS 起動時の自動起動、最小化起動、ダウンロード中のスリープ防止。
+- 完了・失敗ダウンロードごとの編集可能な yt-dlp コマンド履歴。
+- 14 テーマ（`dark`、`light`、Catppuccin 4 種、`one-dark-pro`、`dracula`、NyxVamp 3 種、E-ink 3 種）＋ `system`。
+- 12 言語: 英語、ポルトガル語、スペイン語、フランス語、イタリア語、ギリシャ語、ロシア語、日本語、ペルシャ語、ラオ語、簡体字中国語、繁体字中国語。
+- Windows（x64）、macOS（Apple Silicon / Intel）、Linux（x86_64 / ARM64）ビルドに加え、Android ネイティブ APK（`arm64-v8a` / `x86_64`）。
 
 ---
 
-## プライバシーと LibreGet がしないこと
+## プライバシーと制限
 
 <p align="center">
-  <img src="assets/readme/illustration-privacy.png" alt="光る盾の中で、LibreGet のダウンロードアイコンと緑の南京錠が付いたノートパソコンを抱きしめているペンギンのマスコット" width="700" />
+  <img src="assets/readme/illustration-privacy.png" alt="盾の中で緑の南京錠付きノートパソコンを持つペンギンのマスコット" width="700" />
 </p>
 
-すべてはあなたのコンピューター上で動作します。アカウントはなく、間に私たちのサーバーが入ることもなく、何をダウンロードしたかについてのテレメトリーもありません。Cookie と API キーはローカルのプロフィールに保存されます。LibreGet が自ら行うネットワーク通信は、ダウンロードを依頼したサイト、アップデートとプラグインのための GitHub、そして AI ツールを使うときに設定した AI プロバイダーへの通信だけです。
+処理はローカルマシンで実行されます。アカウント不要で、ダウンロード内容の中継サーバーやテレメトリーもありません。Cookie と API キーはローカルプロフィールに残ります。外部通信は指定したサイト、更新確認やツール取得のための GitHub、AI 機能利用時に設定した AI プロバイダーへのみ発生します。
 
-LibreGet がダウンロードするのは、あなた自身のログインセッションですでに開けるものだけです。DRM の回避、ペイウォールの突破、認証情報の共有は行わず、DRM で保護された講義はスキップされ、報告されます。著作権と各プラットフォームの利用規約を守る責任は利用者にあります。全文はアプリ内の **About → Terms and ethics** にあります。
-
----
-
-## コード署名ポリシー
-
-Windows での無料のコード署名は [SignPath.io](https://about.signpath.io) が提供し、証明書は [SignPath Foundation](https://signpath.org) によるものです。
-
-- **コミッターおよびレビュアー**: [OpenSelena オーナー](https://github.com/orgs/OpenSelena/people?query=role%3Aowner)（`igect`、`ebnycuhie`）
-- **承認者**: [OpenSelena オーナー](https://github.com/orgs/OpenSelena/people?query=role%3Aowner)（`igect`、`ebnycuhie`）
-- **プライバシーポリシー**: LibreGet によるデータの取り扱いについては、[プライバシーと LibreGet がしないこと](#プライバシーと-libreget-がしないこと) をご覧ください。
+LibreGet はユーザー自身のログインセッションで閲覧可能な内容だけを取得します。DRM 回避、ペイウォール突破、認証情報共有は行わず、DRM 保護講義はスキップして報告します。著作権および各サービスの利用規約を守って使用してください。詳細はアプリ内の **About > Terms & ethics** にあります。
 
 ---
 
 ## よくある質問
 
 **LibreGet は無料ですか？**
-はい。GPL-3.0 で、有料プランも広告もアカウントもありません。
+はい。GPL-3.0 ライセンスで、有料プラン、広告、アカウント要求はありません。
 
-**LibreGet は yt-dlp の GUI ですか？**
-一部はそうです。yt-dlp が数多くのサイトへの対応を担い、LibreGet はそれを同梱し、検証し、更新します。その上に、講座、Instagram、X、Pinterest、Bilibili、Telegram、トレント向けのネイティブのエクストラクター、再開とリトライに対応したキュー、ツールセクション、メディア変換があります。
+**LibreGet は yt-dlp の GUI だけですか？**
+いいえ。yt-dlp が 1,800+ サイトを扱い、LibreGet がその導入・検証・更新を担ったうえで、ネイティブエクストラクター、Nami アーカイバー、再開可能キュー、156 の Tools 機能、Courses / Telegram / Convert プラグインを提供します。
 
 **購入した Udemy や Hotmart の講座をダウンロードできますか？**
-はい。Courses プラグインはアプリに直接組み込まれています。アプリからログインし、講座（Udemy ではセクションも）を選んでダウンロードしてください。レッスンと添付ファイルは講座ごとに整理されたフォルダーに保存されます。Hotmart、Udemy、Kiwify、Skool の 4 つのプラットフォームに対応しています。
+はい。組み込み Courses プラグインが Hotmart、Udemy、Kiwify、Skool に対応します。アプリからログインして講座（Udemy はセクションも）を選んで保存できます。DRM 保護講義はスキップされ報告されます。
 
-**Instagram のストーリーズ、親しい友達、ハイライトをダウンロードできますか？**
-はい。ブラウザ拡張機能で取得したあなた自身のセッションを使います。ストーリーズは既読にならずにダウンロードされます。
+**Instagram のストーリーズ、親しい友達、ハイライトは取得できますか？**
+はい。拡張機能で取得したセッションを使い、既読にせず保存します。
 
-**X の動画、スレッド全体、プロフィールのすべてのメディアをダウンロードできますか？**
-はい。公開されている投稿にはログインは不要です。ブックマークとあなた自身のフォローのリストには、あなたの X セッションが必要です。
+**X の動画、スレッド、プロフィールメディアは取得できますか？**
+はい。公開投稿はログイン不要です。ブックマーク、フォロー一覧、Grok は X セッションが必要です。
 
-**Pinterest のボードをオリジナルの画質でバックアップできますか？**
-はい。動画、セクション、Cookie を使ったシークレットボードにも対応しており、差分同期で新しいものだけを取得できます。
+**Pinterest ボードを元画質でバックアップできますか？**
+はい。動画、セクション、Cookie 使用のシークレットボード、差分同期に対応します。
 
 **中断したダウンロードは再開できますか？**
-はい。途中までのファイルは保持されて続きから再開され、レート制限に達するとバックオフ付きでリトライします。
+はい。途中ファイルを保持して再開し、レート制限時はバックオフ再試行します。
 
-**どの形式で保存できますか？**
-動画は MP4、MKV、WebM。音声は MP3、M4A、Opus、FLAC、WAV。字幕は SRT、VTT、ASS で、埋め込みまたはファイルの横に保存できます。
+**対応出力形式は？**
+動画は MP4 / MKV / WebM、音声は MP3 / M4A / Opus / FLAC / WAV、字幕は SRT / VTT / ASS（埋め込みまたは別ファイル）。
 
 **Python、Node、ターミナルは必要ですか？**
-いいえ。アプリをダウンロードして開き、リンクを貼り付けるだけです。ターミナルが必要なのは、上記の macOS の Gatekeeper への一度きりの対処だけです。
+いいえ。インストールして起動するだけで使えます。ターミナルが必要なのは macOS 初回起動時の Gatekeeper 解除のみです。
 
-**macOS でアプリが壊れていると表示されます。**
-[初回起動のセクション](#初回起動時の警告とその解除方法) にある 2 つのコマンドを実行してください。アプリが公証されていないために起きるもので、一度だけ起こります。
+**Android アプリはありますか？**
+はい。Android 8.0+（API 26+）向けの `LibreGet_x.y.z_android-arm64-v8a.apk` と `LibreGet_x.y.z_android-x86_64.apk` がリリースに含まれます。
 
-**Reddit、LinkedIn、Spotify、X、Instagram のデータエクスポートを読み込めますか？**
-はい。プラットフォームにエクスポートをリクエストし、対応するツールで zip を開いてください。解析はあなたのマシン上で行われ、何もアップロードされません。
+**AI エージェントから操作できますか？**
+はい。**Tools > AI > MCP server** を有効にすると、`POST /mcp` 経由で 37 ツールを Claude Code、Claude Desktop、Cursor、VS Code、Goose、Codex に公開できます。
 
-**AI エージェントは LibreGet を使えますか？**
-はい、2 つの方法があります。Tools → AI の MCP サーバーは、Claude Code、Claude Desktop、Cursor、VS Code、Goose、Codex に 37 のツールを公開します。また、`claude-plugin/` フォルダーには、デスクトップアプリなしでメディアの取得と文字起こしを行う Claude Code プラグインが含まれています。[AI エージェント向けの LibreGet](#ai-エージェント向けの-libreget-mcp-サーバーと-claude-code-プラグイン) をご覧ください。
+**オフラインで動画を字幕に文字起こしできますか？**
+はい。**Tools > Speech and subtitles > Transcribe** がローカルで whisper.cpp を実行します。
 
-**動画をオフラインで字幕に文字起こしできますか？**
-はい。Tools → Speech and subtitles → Transcribe は、ローカルで whisper.cpp を使います。モデルは必要に応じてダウンロードされます。
+**USB メモリから動かせますか？**
+はい。Windows で実行ファイル横に空の `portable.txt` を置くだけです。
 
-**USB メモリから実行できますか？**
-はい。Windows であれば、実行ファイルの隣に `portable.txt` ファイルを置くことで実行できます。
-
-**Linux ではどのパッケージを選べばよいですか？**
-Debian と Ubuntu は `.deb`、Fedora、openSUSE、RHEL 系は `.rpm`、それ以外は `.AppImage` です。x86_64 版と ARM64 版の両方が公開されています。LibreGet は Flathub にはありません。
+**Linux のどのパッケージを選ぶべきですか？**
+Debian / Ubuntu は `.deb`、Fedora / openSUSE / RHEL 系は `.rpm`、その他は `.AppImage` です。`x86_64` と `ARM64` が公開されています。Flathub には掲載されていません。
 
 ---
 
 ## コマンドライン
 
-`libreget-cli` は、Windows、macOS（Intel と Apple Silicon）、Linux 向けのすべてのリリースに含まれています。[最新のリリース](https://github.com/OpenSelena/libreget/releases/latest) から `libreget-cli-<version>-<target>` を入手してください。
+`libreget-cli` は各リリースに Windows（`x86_64-pc-windows-msvc`）、macOS（`aarch64-apple-darwin`、`x86_64-apple-darwin`）、Linux（`x86_64-unknown-linux-gnu`）向けで同梱されます。[最新リリース](https://github.com/OpenSelena/libreget/releases/latest)から `libreget-cli-<version>-<target>` を取得してください。
 
 ```bash
-libreget info <url>                     # title, formats and size, downloads nothing
+libreget info <url>                                # タイトル、形式、サイズ確認
 libreget download <url> -q 1080 -o ~/Videos
-libreget download <url> --audio-only --subs en,pt
-libreget batch links.txt -m 3           # one URL per line, 3 at a time
-libreget import-cookies cookies.txt     # Netscape format
+libreget download <url> --audio-only --subs en,ja
+libreget batch links.txt -m 3                      # 1 行 1 URL、並列 3
+libreget search "rust async" -n 20 --json          # YouTube/SoundCloud 検索 (NDJSON)
+libreget archive <url> --dest ~/Archive --max-gb 5 # 再開可能なチャンネル/プレイリスト/検索アーカイブ
+libreget import-cookies cookies.txt                # Netscape 形式
 ```
+
+グローバルフラグ: `--json`、`--proxy <url>`。
 
 ---
 
 ## ソースからのビルド
 
-LibreGet を使いたいだけであれば、[リリースを入手してください](#ダウンロードとインストール)。ビルドするには、[Rust](https://rustup.rs/)（プラグインの ABI が依存しているため、正確なツールチェーンが `rust-toolchain.toml` で固定されています）、[Node.js](https://nodejs.org/) 18 以上、[pnpm](https://pnpm.io/) が必要です。
+ローカルビルドには [Rust](https://rustup.rs/)（[`rust-toolchain.toml`](rust-toolchain.toml) で `1.97.0` 固定）、[Node.js](https://nodejs.org/) 18+、[pnpm](https://pnpm.io/)（`package.json` で `10.29.3`）が必要です。
 
 ```bash
 git clone https://github.com/OpenSelena/libreget.git
@@ -692,7 +675,7 @@ pnpm tauri dev
 ```
 
 <details>
-<summary>Linux でのビルドに必要な依存関係</summary>
+<summary>Linux のビルド依存関係</summary>
 
 ```bash
 sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
@@ -701,31 +684,48 @@ sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file lib
 
 </details>
 
-本番ビルド：
+メンテナーのアップデーター署名鍵なしの本番ビルド:
 
 ```bash
 pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
-リリースでは、メンテナーだけが持つ秘密鍵でアップデーター用の成果物に署名しているため、単純な `pnpm tauri build` は「A public key has been found, but no private key」というエラーで止まります。上記のフラグはローカルビルドでそれらの成果物を無効にするもので、それ以外は何も変わりません。
+`courses`、`telegram`、`convert` プラグインは `src-tauri/plugins/` に置かれ、デスクトップバイナリへ組み込まれます。
 
-`courses`、`telegram`、`convert` の各プラグインは `src-tauri/plugins/` の中にあり、メインのバイナリにコンパイルされます。プラグインのレジストリは [libreget-plugins](https://github.com/OpenSelena/libreget-plugins) です。
+---
 
-技術スタック：Tauri 2、Rust、Svelte 5 を使った SvelteKit、SQLite、yt-dlp、FFmpeg、トレント用の librqbit、whisper.cpp、aria2、gallery-dl。
+## コード署名ポリシー
+
+Windows の無料コード署名は [SignPath.io](https://about.signpath.io) へ申請しており、証明書は [SignPath Foundation](https://signpath.org) から発行されます。現在 `release-signing` ポリシーの審査待ちのため、Windows リリース成果物は未署名です。
+
+- **コミッターおよびレビュアー**: [OpenSelena オーナー](https://github.com/orgs/OpenSelena/people?query=role%3Aowner)（`igect`、`ebnycuhie`）
+- **承認者**: [OpenSelena オーナー](https://github.com/orgs/OpenSelena/people?query=role%3Aowner)（`igect`、`ebnycuhie`）
+- **プライバシーポリシー**: [プライバシーと制限](#プライバシーと制限)を参照してください。
+
+---
+
+## クレジット
+
+LibreGet は以下を利用しています:
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp)、[FFmpeg](https://ffmpeg.org/)、[gallery-dl](https://github.com/mikf/gallery-dl)、[aria2](https://aria2.github.io/)
+- トレント用の [librqbit](https://github.com/ikatson/rqbit)
+- ローカル文字起こし用の [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
+- [Tauri 2](https://tauri.app/)、[Rust](https://www.rust-lang.org/)、[SvelteKit](https://kit.svelte.dev/)（Svelte 5）
+- [cat-catch](https://github.com/xifangczy/cat-catch)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FixTweet/FxTwitter)、[Spicetify](https://spicetify.app/)
+
+LibreGet は [OmniGet](https://github.com/tonhowtf/omniget) の独立フォークであり、OmniGet や Antonio Leandro とは無関係です。保守とリリースは [Igect](https://github.com/igect) が行っています。
 
 ---
 
 ## コントリビュートと翻訳
 
-バグ報告とプルリクエストは [Issues](https://github.com/OpenSelena/libreget/issues) と [Pull requests](https://github.com/OpenSelena/libreget/pulls) にお願いします。質問やちょっとしたヘルプは [Telegram](https://t.me/OpenSelena) で受け付けています。
+バグ報告とプルリクエストは [Issues](https://github.com/OpenSelena/libreget/issues) と [Pull requests](https://github.com/OpenSelena/libreget/pulls) へお寄せください。コミュニティサポートは [Telegram](https://t.me/OpenSelena) にあります。
 
 [コントリビュートガイド](CONTRIBUTING.md) · [アクセシビリティ](ACCESSIBILITY.md) · [行動規範](CODE_OF_CONDUCT.md) · [セキュリティポリシー](SECURITY.md) ([igect@vk.com](mailto:igect@vk.com))
 
-翻訳は [Weblate](https://hosted.weblate.org/engage/libreget/) で管理しています。言語を選んで、ブラウザ上で翻訳してください。新しい文字列は、`main` に取り込まれてから数時間後にそこに表示されます。
+翻訳は [Weblate](https://hosted.weblate.org/engage/libreget/) で管理しています。コードとドキュメントの PR は `dev` ブランチ向けに出してください。
 
-LibreGet は、[yt-dlp](https://github.com/yt-dlp/yt-dlp)、[FFmpeg](https://ffmpeg.org/)、[gallery-dl](https://github.com/mikf/gallery-dl)、[whisper.cpp](https://github.com/ggerganov/whisper.cpp)、[aria2](https://aria2.github.io/)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FixTweet/FxTwitter)、[Spicetify](https://spicetify.app/)、[cat-catch](https://github.com/xifangczy/cat-catch)（拡張機能のメディアスニッファーの一部）、[Tauri](https://tauri.app/) の上に作られています。これらをメンテナンスしているすべての方に感謝します。
-
-ペンギンのマスコットは LibreGet の公式マスコットです。ファンアートは大歓迎です。プロジェクトのブランドアセットを許可なく商用利用したり、誤解を招くサードパーティのフォークに同梱したりすることはできません。
+ペンギンのマスコットは LibreGet に帰属します。許可なく商用利用したり、誤解を招く第三者フォークへ同梱したりしないでください。
 
 <p align="center">
   <a href="https://trendshift.io/repositories/271692?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-271692"><img src="assets/readme/badge-trendshift-daily-rust.svg" alt="OpenSelena/libreget: Rust 本日のリポジトリ #2 | Trendshift" /></a>

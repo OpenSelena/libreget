@@ -1,35 +1,37 @@
 # LibreGet
 
-> LibreGet is a free, open source desktop application for Windows, macOS and Linux that downloads online courses, video, audio, images, torrents and Telegram media, then transcribes, converts, reads and studies them. It is released under the GPL-3.0 license and built on yt-dlp.
+> LibreGet is a free, open-source media downloader and utility app for Windows, macOS, Linux, and Android. It is licensed under GPL-3.0 and built with Tauri 2, Rust, SvelteKit (Svelte 5), Jetpack Compose (Android), and yt-dlp.
 
-LibreGet downloads paid online courses the user already owns (Hotmart, Udemy, Kiwify, Skool), video and audio from YouTube, Instagram, TikTok, X/Twitter, Reddit, Twitch, Vimeo, Bilibili, Pinterest, Bluesky, Threads and Douyin, image galleries from 250+ sites through gallery-dl, torrents and magnet links, Telegram channels and groups, and roughly 1,800 further sites through yt-dlp. A browser extension for Chrome and Firefox sends pages and cookies to the app so logged-in content (Instagram stories, paid courses, members-only videos) downloads too.
+LibreGet downloads online courses the user owns (Hotmart, Udemy, Kiwify, Skool), video and audio from YouTube, Instagram, TikTok, X/Twitter, Reddit, Twitch, Vimeo, Bilibili, Pinterest, Bluesky, Threads, Douyin, and Xiaohongshu, image galleries from 250+ sites via gallery-dl, torrents and magnet links via librqbit, Telegram channels and groups, and 1,800+ additional sites via yt-dlp. The built-in Nami archiver runs profile and bulk downloads (including Instagram, TikTok, X, and Facebook) with checkpoints, filters, cookies, and archive deduplication. A companion browser extension (OpenSelena/libreget-extension) sends pages, detected media streams, cookies, and referers to the desktop app over a local token-authenticated bridge (127.0.0.1 ports 47720 to 47729).
 
-Beyond downloading, the Tools section holds 158 single-purpose tools in 25 categories: YouTube (metadata, thumbnails, subtitles, comments, live chat, subtitle workshop, SponsorBlock, dislikes), Speech and subtitles (offline transcription with whisper.cpp, text to speech, subtitle translation, dubbing), Video editing (cut, convert, compress to a size, video to GIF, cut silence, subtitle convert and resync, restore, stabilize, sticker maker, screen recording), Audio (loudness normalization, noise removal), Instagram (24 tools: stories, highlights, unfollowers, ghost followers, analytics, giveaway picker, publish), X/Twitter (thread unroll, post to image, profile analytics, bookmarks export, archive reader, Grok), Facebook (album and video download), Reddit (post download, thread archive, data export reader), Pinterest (original-quality downloads, board and profile backup, AI-free search, duplicates, palettes), Twitch (emote packs, VOD chat export), Bilibili (danmaku export and burn-in), Spotify (Spicetify), Music (playlist to M3U, synced lyrics, Spotify history), LinkedIn (data export overview, connections, messages, profile score), Games (Switch album import, clip organizer, ProtonDB lookup), PDF (merge, split, compress, convert, OCR, repair, password, watermark and Bates numbering, crop margins, table of contents, redaction check, safe PDF, PDF to Markdown), Documents (SlideShare, Google Docs, Calameo, galleries), Images (upscale, resize, compress to a size, EXIF and GPS strip, duplicate photos, screenshot stitch, icon pack, spritesheet, OCR), System (cleanup, disk analyzer, hosts ad blocking, Windows privacy and hardening), Files (duplicates, bulk rename, secure delete, instant search, keep awake), Downloads (aria2, HLS/DASH manifests), Automation (auto clicker), Phone (KDE Connect), AI (price comparison, spending ledger, Ollama, humanize text, API key vault, MCP server with 37 tools) and CTF and analysis (hashes, file identification, classic ciphers, XOR, encodings, frequency analysis). A Claude Code plugin in claude-plugin/ fetches and transcribes media without the desktop app.
+The Tools section contains 156 utilities in 24 categories (127 ready, 27 beta, 2 planned): YouTube (11), Speech and subtitles (8), Video editing (14), Audio (2), Instagram (24), X / Twitter (10), Reddit (3), Pinterest (10), Twitch (2), Bilibili (2), Spotify (2), Music (3), LinkedIn (4), Games (3), PDF (13), Documents (5), Images (9), System (10, including 5 Windows-only tools), Files (5), Downloads (2), Automation (1), Phone (1), AI (6, including an MCP server exposing 37 tools), and CTF and analysis (6).
 
-Plugins: Courses, Study (course player with timestamped notes, PDF/EPUB/CBZ reader, Markdown notes with a knowledge graph, Anki-compatible flashcards, focus timer, progress, local music library with synced lyrics), Telegram and Convert (FFmpeg with GPU acceleration).
+Embedded desktop plugins (`src-tauri/plugins/`): Courses (`v1.4.1`: Hotmart, Udemy, Kiwify, Skool), Telegram (`v1.2.1`: QR/phone login, channel/group browser saved to `LibreGram/<channel>/`), and Convert (`v1.0.3`: offline FFmpeg conversion with GPU acceleration when available).
 
 ## Key facts
 
 - Name: LibreGet
-- Repository: https://github.com/OpenSelena/libreget (Maintained by Igect under GPL-3.0)
+- Repository: https://github.com/OpenSelena/libreget
+- Extension repository: https://github.com/OpenSelena/libreget-extension
 - Maintainer: Igect
 - License: GPL-3.0
-- Platforms: Windows, macOS (Apple Silicon and Intel), Linux (x86_64 and ARM64)
-- Cost: free, no account, no ads, no paid tier, no telemetry on what is downloaded
-- Built with: Tauri 2, Rust, SvelteKit, SQLite
-- Extraction engine: yt-dlp, bundled and self-updating, verified by SHA-256 before it runs; FFmpeg, aria2, gallery-dl and whisper.cpp are managed the same way
-- Interface: graphical desktop app with a global hotkey (Ctrl+Shift+D), a command palette, 14 themes and 11 languages; no terminal, Python or manual setup required
-- Command line: libreget-cli ships with every release
+- Platforms: Windows 10/11 (x64), macOS 10.15+ (Apple Silicon and Intel), Linux (x86_64 and ARM64), Android 8.0+ / API 26+ (arm64-v8a and x86_64)
+- Cost: free, no account, no ads, no paid tier, no telemetry on downloads
+- Stack: Tauri 2, Rust 1.97.0, SvelteKit with Svelte 5, SQLite, Jetpack Compose + Rust UniFFI (Android)
+- Managed tools: yt-dlp (SHA-256 verified before execution), FFmpeg, aria2, gallery-dl, whisper.cpp
+- Interface: global hotkeys (`CmdOrCtrl+Shift+D`, `CmdOrCtrl+Shift+M`, `CmdOrCtrl+Shift+B`), command palette (`Ctrl+K` / `Cmd+K`), 14 themes plus `system`, 12 languages (en, pt, es, fr, it, el, ru, ja, fa, lo, zh, zh-TW)
+- Command line: `libreget-cli` (`info`, `download`, `batch`, `search`, `archive`, `import-cookies`, with `--json` and `--proxy`)
 - Community: https://t.me/OpenSelena
 
 ## Install
 
-- Windows: `.exe` installer, portable `.exe` or `.msi` from Releases, or `winget install -e --id OpenSelena.LibreGet`
-- macOS: `.dmg` from Releases or `brew install --cask OpenSelena/tap/libreget`. Unsigned, so first launch needs `xattr -cr /Applications/libreget.app`
-- Linux: `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, `.AppImage` elsewhere. On Debian 12+ and Ubuntu 24.04+ the AppImage needs `sudo apt install libfuse2`
-- Browser extension: exported from Settings → Plugins → Browser extension, or `libreget-chrome-extension-vX.Y.Z.zip` from Releases; loaded unpacked and paired with one click
+- Windows: `LibreGet_x.y.z_x64-setup.exe`, `libreget_x.y.z_x64-portable.exe`, or `LibreGet_x.y.z_x64_en-US.msi` from Releases, or `winget install -e --id OpenSelena.LibreGet`. Currently unsigned while SignPath Foundation completes policy review.
+- macOS: `LibreGet_x.y.z_aarch64.dmg` or `LibreGet_x.y.z_x64.dmg` from Releases, or `brew install --cask OpenSelena/tap/libreget`. Unsigned and unnotarized; first launch needs `xattr -cr /Applications/LibreGet.app` and `codesign --force --deep --sign - /Applications/LibreGet.app`.
+- Linux: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE/RHEL family), or `.AppImage` (with `.zsync`). Debian 12+ and Ubuntu 24.04+ require `libfuse2` for AppImage. Ubuntu 22.04 x86_64 release builds disable `linux-capture`.
+- Android: `LibreGet_x.y.z_android-arm64-v8a.apk` or `LibreGet_x.y.z_android-x86_64.apk` from Releases.
+- Browser extension: Microsoft Edge Add-ons, Mozilla Add-ons (AMO), or `libreget-chrome-extension.zip` / `libreget-firefox-extension.zip` from OpenSelena/libreget-extension releases.
 - LibreGet is not published on Flathub.
 
-## What it does not do
+## Limits
 
-LibreGet downloads only what the user's own logged-in session can already open. It does not bypass DRM, break paywalls or share credentials. DRM-protected lectures are skipped and reported.
+LibreGet downloads content the user's own logged-in session can already access. It does not bypass DRM, break paywalls, or share credentials. DRM-protected lectures are skipped and reported.

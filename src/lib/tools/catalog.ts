@@ -21,8 +21,7 @@ export type PlatformFilter = "all" | "cross" | OsName;
 
 export type ToolIconSpec = {
   /**
-   * `brand:<arquivo em static/brands>`, `glyph:<arquivo em static/icons>` ou
-   * `app:<arquivo .png em static/apps>` (ícone de app pronto, sem gradiente).
+   * `brand:<file in static/brands>` or `glyph:<file in static/icons>`.
    */
   icon: string;
   from: string;
@@ -77,8 +76,8 @@ export const CATEGORIES: ToolCategory[] = [
   { id: "video", icon: "glyph:film-slate", ...P.purple, order: 20, keywords: ["video", "vídeo", "edicao", "edição", "editor", "editar", "capcut", "cortar", "timeline", "render"] },
   { id: "audio", icon: "glyph:music-notes", ...P.pink, order: 22, keywords: ["audio", "áudio", "som", "sound", "volume", "loudness", "lufs", "normalizar", "normalize", "ruido", "ruído", "noise", "podcast", "microfone", "mic"] },
   { id: "instagram", icon: "brand:instagram", from: "#8A3AB9", via: "#E1306C", to: "#FCAF45", order: 30, keywords: ["instagram", "insta", "ig", "seguidores", "followers", "reels", "stories", "unfollow", "baixar", "download"] },
-  { id: "x", icon: "app:x", from: "#1D9BF0", to: "#0F6FB8", order: 32, keywords: ["x", "twitter", "tweet", "post", "thread", "grok", "xai", "bookmarks", "favoritos", "seguidores", "followers", "unfollow", "arquivo", "archive"] },
-  { id: "pinterest", icon: "app:pinterest", from: "#FF5B6E", to: "#E60023", order: 35, keywords: ["pinterest", "pin", "pins", "board", "boards", "secao", "seção", "section", "moodboard", "inspiracao", "inspiração", "ideias", "ideas"] },
+  { id: "x", icon: "brand:x", from: "#3A3A40", to: "#141418", order: 32, keywords: ["x", "twitter", "tweet", "post", "thread", "grok", "xai", "bookmarks", "favoritos", "seguidores", "followers", "unfollow", "arquivo", "archive"] },
+  { id: "pinterest", icon: "brand:pinterest", from: "#FF5B6E", to: "#E60023", order: 35, keywords: ["pinterest", "pin", "pins", "board", "boards", "secao", "seção", "section", "moodboard", "inspiracao", "inspiração", "ideias", "ideas"] },
   { id: "spotify", icon: "brand:spotify", from: "#3BE477", to: "#1DB954", order: 40, keywords: ["spotify", "spicetify", "musica", "música", "music", "tema", "theme", "playlist"] },
   { id: "pdf", icon: "glyph:file-pdf", ...P.red, order: 50, keywords: ["pdf", "documento", "document", "pagina", "página", "page", "juntar", "merge"] },
   { id: "system", icon: "glyph:broom", ...P.teal, order: 60, keywords: ["sistema", "system", "limpeza", "limpar", "clean", "cleaner", "cache", "disco", "disk", "pc", "windows", "otimizar", "optimize"] },
@@ -94,9 +93,9 @@ export const CATEGORIES: ToolCategory[] = [
   { id: "twitch", icon: "brand:twitch", from: "#A970FF", to: "#6441A5", order: 36, keywords: ["twitch", "stream", "live", "vod", "clip", "clipe", "chat", "emote", "canal"] },
   { id: "music", icon: "glyph:music-notes", from: "#FF5E7A", to: "#E0203F", order: 42, keywords: ["musica", "música", "music", "playlist", "m3u", "m3u8", "pls", "letra", "lyrics", "lrc", "spotify", "historico", "histórico", "history", "biblioteca", "library", "faixas", "tracks", "mp3", "flac"] },
   { id: "reddit", icon: "brand:reddit", from: "#FF7043", to: "#FF4500", order: 34, keywords: ["reddit", "sub", "subreddit", "thread", "post", "comentarios", "comentários", "comments", "v.redd.it", "i.redd.it", "galeria", "gallery", "gdpr", "export", "dados", "data"] },
-  { id: "bilibili", icon: "glyph:chats-circle", from: "#4FC3F7", to: "#00A1D6", order: 38, keywords: ["bilibili", "bili", "b23", "danmaku", "comentario", "comentário", "comment", "bullet", "bullet chat", "china", "chines", "chinês", "bangumi"] },
+  { id: "bilibili", icon: "brand:bilibili", from: "#4FC3F7", to: "#00A1D6", order: 38, keywords: ["bilibili", "bili", "b23", "danmaku", "comentario", "comentário", "comment", "bullet", "bullet chat", "china", "chines", "chinês", "bangumi"] },
   { id: "games", icon: "glyph:cube", from: "#6E8CFF", to: "#3D5BF0", order: 46, keywords: ["games", "jogos", "jogo", "game", "switch", "nintendo", "steam", "proton", "linux", "clipe", "clip", "print", "screenshot", "captura", "capture", "shadowplay", "game bar", "obs", "protondb", "biblioteca", "library"] },
-  { id: "linkedin", icon: "glyph:users-three", from: "#3B9CE8", to: "#0A66C2", order: 44, keywords: ["linkedin", "export", "dados", "data", "conexoes", "conexões", "connections", "mensagens", "messages", "perfil", "profile", "gdpr", "lgpd", "privacidade", "privacy", "curriculo", "currículo"] },
+  { id: "linkedin", icon: "brand:linkedin", from: "#3B9CE8", to: "#0A66C2", order: 44, keywords: ["linkedin", "export", "dados", "data", "conexoes", "conexões", "connections", "mensagens", "messages", "perfil", "profile", "gdpr", "lgpd", "privacidade", "privacy", "curriculo", "currículo"] },
 ];
 
 export const TOOLS: ToolEntry[] = [
@@ -138,7 +137,7 @@ export const TOOLS: ToolEntry[] = [
   { id: "x-bookmarks", category: "x", icon: "glyph:bookmark-simple", ...P.yellow, platforms: ALL_OS, status: "beta", runner: "x-bookmarks", keywords: ["favoritos", "bookmarks", "salvos", "saved", "exportar", "export", "pastas", "folders", "json", "csv", "markdown", "html"] },
   { id: "x-unfollow", category: "x", icon: "glyph:user-minus", ...P.red, platforms: ALL_OS, status: "beta", runner: "x-unfollow", keywords: ["unfollow", "quem nao me segue", "quem não me segue", "nao segue de volta", "não segue de volta", "not following back", "seguidores", "followers", "seguindo", "following", "deixar de seguir", "whitelist"] },
   { id: "x-archive", category: "x", icon: "glyph:folder-open", ...P.brown, platforms: ALL_OS, status: "ready", runner: "x-archive", keywords: ["arquivo", "archive", "baixar seus dados", "your data", "zip", "tweets.js", "historico", "histórico", "estatisticas", "estatísticas", "offline"] },
-  { id: "x-grok", category: "x", icon: "app:grok", from: "#2B2B2B", to: "#0A0A0A", platforms: ALL_OS, status: "beta", runner: "x-grok", keywords: ["grok", "xai", "ia", "ai", "chat", "resumir", "summarize", "busca no x", "x search", "live search", "api key", "perguntar"] },
+  { id: "x-grok", category: "x", icon: "glyph:chats-circle", from: "#3A3A40", to: "#141418", platforms: ALL_OS, status: "beta", runner: "x-grok", keywords: ["grok", "xai", "ia", "ai", "chat", "resumir", "summarize", "busca no x", "x search", "live search", "api key", "perguntar"] },
 
   // ── Instagram ────────────────────────────────────────────────────────
   // Tudo pela sessão web (cookies capturados pela extensão). Estudos 67-68.

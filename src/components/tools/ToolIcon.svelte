@@ -14,40 +14,35 @@
     muted = false,
   }: { icon: string; from: string; to: string; via?: string; size?: number; muted?: boolean } = $props();
 
-  let kind = $derived(icon.startsWith("brand:") ? "brand" : icon.startsWith("app:") ? "app" : "glyph");
+  let kind = $derived(icon.startsWith("brand:") ? "brand" : "glyph");
   let name = $derived(icon.slice(icon.indexOf(":") + 1));
-  let url = $derived(kind === "brand" ? `/brands/${name}.svg` : kind === "app" ? `/apps/${name}-128.webp` : `/icons/${name}.svg`);
-  let appSrcset = $derived(`/apps/${name}-128.webp 1x, /apps/${name}-256.webp 2x`);
+  let url = $derived(kind === "brand" ? `/brands/${name}.svg` : `/icons/${name}.svg`);
   let glyphSize = $derived(Math.round(size * (kind === "brand" ? 0.52 : 0.58)));
   let gradient = $derived(
     via ? `linear-gradient(135deg, ${from} 0%, ${via} 55%, ${to} 100%)` : `linear-gradient(180deg, ${from}, ${to})`,
   );
 </script>
 
-{#if kind === "app"}
-  <img class="tool-app" class:muted src={url} srcset={appSrcset} alt="" width={size} height={size} draggable="false" aria-hidden="true" />
-{:else}
-  <span
-    class="tool-icon"
-    class:muted
-    style:width="{size}px"
-    style:height="{size}px"
-    style:border-radius="{Math.round(size * 0.225)}px"
-    style:background={gradient}
-    aria-hidden="true"
-  >
-    <img
-      class="tool-glyph-img"
-      src={url}
-      alt=""
-      width={glyphSize}
-      height={glyphSize}
-      draggable="false"
-      loading="lazy"
-      decoding="async"
-    />
-  </span>
-{/if}
+<span
+  class="tool-icon"
+  class:muted
+  style:width="{size}px"
+  style:height="{size}px"
+  style:border-radius="{Math.round(size * 0.225)}px"
+  style:background={gradient}
+  aria-hidden="true"
+>
+  <img
+    class="tool-glyph-img"
+    src={url}
+    alt=""
+    width={glyphSize}
+    height={glyphSize}
+    draggable="false"
+    loading="lazy"
+    decoding="async"
+  />
+</span>
 
 <style>
   .tool-icon {
@@ -71,19 +66,6 @@
     border-radius: inherit;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 55%);
     pointer-events: none;
-  }
-
-  .tool-app {
-    display: block;
-    flex-shrink: 0;
-    object-fit: contain;
-    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.3));
-    transition: transform var(--duration-fast) var(--ease-out);
-  }
-
-  .tool-app.muted {
-    filter: saturate(0.55) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.3));
-    opacity: 0.72;
   }
 
   .tool-icon.muted {
