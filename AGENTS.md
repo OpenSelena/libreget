@@ -78,7 +78,7 @@ GitHub Issues at OpenSelena/libreget via the `gh` CLI. See `docs/agents/issue-tr
 
 ### Issue labels
 
-Type (`bug`, `enhancement`, `documentation`), area (`downloads`, `extension`, `i18n`, `ui`, `macos`, `windows`), and status (`needs-info`, `wontfix`, `duplicate`, `invalid`, `question`, `help wanted`, `good first issue`). See `docs/agents/triage-labels.md`.
+Type (`bug`, `enhancement`, `documentation`, `regression`, `security`), area (`downloads`, `extension`, `i18n`, `ui`, `macos`, `windows`, `linux`, `android`, `cli`, `plugins`, `packaging`), and status (`needs-info`, `blocked`, `wontfix`, `duplicate`, `invalid`, `question`, `help wanted`, `good first issue`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
