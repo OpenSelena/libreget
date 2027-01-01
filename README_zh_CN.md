@@ -9,7 +9,7 @@ mcp 服务器, nami 归档, tauri, rust, svelte.
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet：粘贴链接，获取文件。吉祥物将视频、音乐、PDF、图片、课程和种子文件发送到文件夹。" width="100%" />
+  <img src="assets/readme/hero.webp" alt="LibreGet：粘贴链接，获取文件。带有 Paste 按钮的链接输入框、Windows、macOS、Linux 和 Android 图标，以及橙色下载框旁的企鹅吉祥物。" width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>

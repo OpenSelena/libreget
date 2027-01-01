@@ -10,7 +10,7 @@ ctf tools, mcp server, nami archiver, tauri, rust, svelte.
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet: リンクを貼ってファイルを取得。動画、音楽、PDF、画像、講座、トレントをフォルダーへ保存します。" width="100%" />
+  <img src="assets/readme/hero.webp" alt="LibreGet: リンクを貼ってファイルを取得。URLバーとPasteボタン、Windows・macOS・Linux・Androidのアイコン、オレンジ色のダウンロードボックスの横にいるペンギンのマスコット。" width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>

@@ -10,7 +10,7 @@ ctf tools, mcp server, nami archiver, tauri, rust, svelte.
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet: grab a link, get the file. The mascot sends video, music, PDF, image, course, and torrent files into a folder." width="100%" />
+  <img src="assets/readme/hero.webp" alt="LibreGet: grab a link, get the file. URL bar with Paste button, Windows, macOS, Linux, and Android icons, and the penguin mascot beside an orange download box." width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>

@@ -9,7 +9,7 @@ comprimir imagem, comprimir video, video para gif, ferramentas ctf, servidor mcp
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet: cole um link e salve o arquivo. O mascote envia vídeos, músicas, PDFs, imagens, cursos e torrents para uma pasta." width="100%" />
+  <img src="assets/readme/hero.webp" alt="LibreGet: cole um link e salve o arquivo. Barra de URL com botão Paste, ícones do Windows, macOS, Linux e Android e o mascote pinguim ao lado de uma caixa de download laranja." width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>

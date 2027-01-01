@@ -10,7 +10,7 @@ LibreGet: бесплатный загрузчик медиа и набор ут�
 -->
 
 <p align="center">
-  <img src="assets/readme/hero.png" alt="LibreGet: вставьте ссылку и получите файл. Маскот отправляет видео, музыку, PDF, изображения, курсы и торренты в папку." width="100%" />
+  <img src="assets/readme/hero.webp" alt="LibreGet: вставьте ссылку и получите файл. Поле URL с кнопкой Paste, значки Windows, macOS, Linux и Android и маскот-пингвин рядом с оранжевой коробкой загрузки." width="100%" />
 </p>
 
 <h1 align="center">LibreGet</h1>
