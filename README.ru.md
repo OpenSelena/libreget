@@ -144,8 +144,6 @@ yt-dlp, FFmpeg, aria2 и gallery-dl устанавливаются и обнов
   </tr>
 </table>
 
-Примечание о Linux x86_64: сборка Ubuntu 22.04 компилируется без функции `linux-capture` (`--no-default-features`), так как в ней старые заголовки PipeWire.
-
 ### Предупреждения при первом запуске
 
 Релизы для Windows пока не подписаны, поскольку SignPath Foundation завершает проверку политики `release-signing`. Сборки для macOS не подписаны и не нотаризованы. При первом запуске ОС покажет предупреждение.
@@ -358,7 +356,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Стабилизация видео.** Двухпроходная стабилизация vidstab.
 - **Фото в стикер.** Подготовка фото или клипа под лимиты стикеров WhatsApp и Telegram.
 - **Автосубтитры** и **Синтез речи.** Переход к инструментам раздела речи.
-- **Запись экрана.** Запись экрана и звука через FFmpeg с буфером повтора. *бета* (Недоступно в сборке Ubuntu 22.04 x86_64.)
+- **Запись экрана.** Запись экрана и звука через FFmpeg с буфером повтора. *бета*
 - **Редактор таймлайна.** Плитка-заглушка. *в планах*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="Аудио" /> Аудио (2)
@@ -679,16 +677,16 @@ Debian и Ubuntu: `.deb`. Fedora, openSUSE и семейство RHEL: `.rpm`. �
 
 ## Командная строка
 
-`libreget-cli` публикуется в каждом релизе для Windows (`x86_64-pc-windows-msvc`), macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) и Linux (`x86_64-unknown-linux-gnu`). Скачайте `libreget-cli-<version>-<target>` из [последнего релиза](https://github.com/OpenSelena/libreget/releases/latest).
+`libreget-cli` публикуется в каждом релизе для Windows (`x86_64-pc-windows-msvc`), macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) и Linux (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`). Скачайте `libreget-cli-<version>-<target>` из [последнего релиза](https://github.com/OpenSelena/libreget/releases/latest).
 
 ```bash
-libreget info <url>                                # заголовок, форматы и размер
-libreget download <url> -q 1080 -o ~/Videos
-libreget download <url> --audio-only --subs en,ru
-libreget batch links.txt -m 3                      # по одному URL в строке, 3 потока
-libreget search "rust async" -n 20 --json          # поиск YouTube/SoundCloud (NDJSON)
-libreget archive <url> --dest ~/Archive --max-gb 5 # докачиваемый архив канала/плейлиста/выборки
-libreget import-cookies cookies.txt                # формат Netscape
+libreget-cli info <url>                                # заголовок, форматы и размер
+libreget-cli download <url> -q 1080 -o ~/Videos
+libreget-cli download <url> --audio-only --subs en,ru
+libreget-cli batch links.txt -m 3                      # по одному URL в строке, 3 потока
+libreget-cli search "rust async" -n 20 --json          # поиск YouTube/SoundCloud (NDJSON)
+libreget-cli archive <url> --dest ~/Archive --max-gb 5 # докачиваемый архив канала/плейлиста/выборки
+libreget-cli import-cookies cookies.txt                # формат Netscape
 ```
 
 Глобальные флаги: `--json` и `--proxy <url>`.

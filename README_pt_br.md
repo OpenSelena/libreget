@@ -143,8 +143,6 @@ Baixe os arquivos na [última release](https://github.com/OpenSelena/libreget/re
   </tr>
 </table>
 
-Observação sobre Linux x86_64: o build de release do Ubuntu 22.04 compila sem a feature `linux-capture` (`--no-default-features`) porque os headers do PipeWire nessa base são mais antigos do que o backend de captura exige.
-
 ### Avisos na primeira abertura
 
 As builds de Windows estão sem assinatura enquanto a SignPath Foundation conclui a revisão da política `release-signing`. As builds de macOS não são assinadas nem notarizadas. Cada sistema exibe um aviso na primeira execução.
@@ -357,7 +355,7 @@ Legenda de status: sem marca significa pronta, *beta* significa funcional mas ai
 - **Estabilizar vídeo.** Estabilização vidstab em duas passagens.
 - **Foto para figurinha.** Formate foto ou clipe para os limites de sticker do WhatsApp ou Telegram.
 - **Legendas automáticas** e **Texto para fala.** Atalhos para as ferramentas de Fala e legendas.
-- **Gravar tela.** Grave tela e áudio do sistema com FFmpeg e buffer de replay. *beta* (Indisponível no build Ubuntu 22.04 x86_64.)
+- **Gravar tela.** Grave tela e áudio do sistema com FFmpeg e buffer de replay. *beta*
 - **Editor de linha do tempo.** Bloco reservado. *planejada*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="Áudio" /> Áudio (2)
@@ -678,16 +676,16 @@ Debian e Ubuntu: `.deb`. Fedora, openSUSE e família RHEL: `.rpm`. Outras distri
 
 ## Linha de comando
 
-O `libreget-cli` sai em todas as releases para Windows (`x86_64-pc-windows-msvc`), macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) e Linux (`x86_64-unknown-linux-gnu`). Baixe `libreget-cli-<versão>-<alvo>` na [última release](https://github.com/OpenSelena/libreget/releases/latest).
+O `libreget-cli` sai em todas as releases para Windows (`x86_64-pc-windows-msvc`), macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) e Linux (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`). Baixe `libreget-cli-<versão>-<alvo>` na [última release](https://github.com/OpenSelena/libreget/releases/latest).
 
 ```bash
-libreget info <url>                                # título, formatos e tamanho
-libreget download <url> -q 1080 -o ~/Videos
-libreget download <url> --audio-only --subs en,pt
-libreget batch links.txt -m 3                      # uma URL por linha, 3 simultâneas
-libreget search "rust async" -n 20 --json          # busca no YouTube/SoundCloud (NDJSON)
-libreget archive <url> --dest ~/Archive --max-gb 5 # arquivo retomável de canal/playlist/busca
-libreget import-cookies cookies.txt                # formato Netscape
+libreget-cli info <url>                                # título, formatos e tamanho
+libreget-cli download <url> -q 1080 -o ~/Videos
+libreget-cli download <url> --audio-only --subs en,pt
+libreget-cli batch links.txt -m 3                      # uma URL por linha, 3 simultâneas
+libreget-cli search "rust async" -n 20 --json          # busca no YouTube/SoundCloud (NDJSON)
+libreget-cli archive <url> --dest ~/Archive --max-gb 5 # arquivo retomável de canal/playlist/busca
+libreget-cli import-cookies cookies.txt                # formato Netscape
 ```
 
 Flags globais: `--json` e `--proxy <url>`.

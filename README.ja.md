@@ -144,8 +144,6 @@ yt-dlp、FFmpeg、aria2、gallery-dl はアプリ内からインストール・�
   </tr>
 </table>
 
-Linux x86_64 リリースに関する注意: Ubuntu 22.04 ビルドは PipeWire ヘッダーのバージョン制約のため、`linux-capture` 機能なし（`--no-default-features`）でコンパイルされます。
-
 ### 初回起動時の警告
 
 Windows リリースは SignPath Foundation による `release-signing` ポリシー審査完了まで未署名です。macOS ビルドは未署名かつ未公証です。初回起動時に OS の警告が表示されます。
@@ -358,7 +356,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **手ぶれ補正。** 2 パス vidstab 補正。
 - **写真からステッカー。** WhatsApp / Telegram の制限に収まるステッカーを作成。
 - **自動キャプション** と **テキスト読み上げ。** 音声と字幕ツールへのショートカット。
-- **画面録画。** FFmpeg による画面・システム音声録画とリプレイバッファー。*beta*（Ubuntu 22.04 x86_64 リリースビルドでは無効。）
+- **画面録画。** FFmpeg による画面・システム音声録画とリプレイバッファー。*beta*
 - **タイムラインエディター。** プレースホルダー。*planned*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="オーディオ" /> オーディオ (2)
@@ -679,16 +677,16 @@ Debian / Ubuntu は `.deb`、Fedora / openSUSE / RHEL 系は `.rpm`、その他�
 
 ## コマンドライン
 
-`libreget-cli` は各リリースに Windows（`x86_64-pc-windows-msvc`）、macOS（`aarch64-apple-darwin`、`x86_64-apple-darwin`）、Linux（`x86_64-unknown-linux-gnu`）向けで同梱されます。[最新リリース](https://github.com/OpenSelena/libreget/releases/latest)から `libreget-cli-<version>-<target>` を取得してください。
+`libreget-cli` は各リリースに Windows（`x86_64-pc-windows-msvc`）、macOS（`aarch64-apple-darwin`、`x86_64-apple-darwin`）、Linux（`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`）向けで同梱されます。[最新リリース](https://github.com/OpenSelena/libreget/releases/latest)から `libreget-cli-<version>-<target>` を取得してください。
 
 ```bash
-libreget info <url>                                # タイトル、形式、サイズ確認
-libreget download <url> -q 1080 -o ~/Videos
-libreget download <url> --audio-only --subs en,ja
-libreget batch links.txt -m 3                      # 1 行 1 URL、並列 3
-libreget search "rust async" -n 20 --json          # YouTube/SoundCloud 検索 (NDJSON)
-libreget archive <url> --dest ~/Archive --max-gb 5 # 再開可能なチャンネル/プレイリスト/検索アーカイブ
-libreget import-cookies cookies.txt                # Netscape 形式
+libreget-cli info <url>                                # タイトル、形式、サイズ確認
+libreget-cli download <url> -q 1080 -o ~/Videos
+libreget-cli download <url> --audio-only --subs en,ja
+libreget-cli batch links.txt -m 3                      # 1 行 1 URL、並列 3
+libreget-cli search "rust async" -n 20 --json          # YouTube/SoundCloud 検索 (NDJSON)
+libreget-cli archive <url> --dest ~/Archive --max-gb 5 # 再開可能なチャンネル/プレイリスト/検索アーカイブ
+libreget-cli import-cookies cookies.txt                # Netscape 形式
 ```
 
 グローバルフラグ: `--json`、`--proxy <url>`。

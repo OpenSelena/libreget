@@ -143,8 +143,6 @@ yt-dlp、FFmpeg、aria2 和 gallery-dl 都可在应用内安装和更新。桌�
   </tr>
 </table>
 
-Linux x86_64 构建说明：Ubuntu 22.04 发布构建禁用了 `linux-capture` 特性（`--no-default-features`），因为该系统的 PipeWire 头文件版本低于录屏后端要求。
-
 ### 首次启动提示
 
 Windows 发布版在 SignPath Foundation 完成 `release-signing` 策略审核前暂未签名。macOS 构建未签名且未公证。各系统首次启动会显示一次警告。
@@ -357,7 +355,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **视频防抖。** 两遍 vidstab 稳定处理。
 - **照片转贴纸。** 生成符合 WhatsApp 或 Telegram 限制的贴纸。
 - **自动字幕** 与 **文字转语音。** 跳转至语音与字幕工具。
-- **录屏。** 用 FFmpeg 录制屏幕和系统音频，含回放缓冲。*beta*（Ubuntu 22.04 x86_64 构建不可用。）
+- **录屏。** 用 FFmpeg 录制屏幕和系统音频，含回放缓冲。*beta*
 - **时间线编辑器。** 占位方块。*计划中*
 
 ### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="音频" /> 音频（2）
@@ -678,16 +676,16 @@ Debian 和 Ubuntu：`.deb`。Fedora、openSUSE 和 RHEL 系：`.rpm`。其他发
 
 ## 命令行
 
-`libreget-cli` 随每次版本发布，覆盖 Windows（`x86_64-pc-windows-msvc`）、macOS（`aarch64-apple-darwin`、`x86_64-apple-darwin`）和 Linux（`x86_64-unknown-linux-gnu`）。从[最新版本](https://github.com/OpenSelena/libreget/releases/latest)下载 `libreget-cli-<版本>-<目标>`。
+`libreget-cli` 随每次版本发布，覆盖 Windows（`x86_64-pc-windows-msvc`）、macOS（`aarch64-apple-darwin`、`x86_64-apple-darwin`）和 Linux（`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`）。从[最新版本](https://github.com/OpenSelena/libreget/releases/latest)下载 `libreget-cli-<版本>-<目标>`。
 
 ```bash
-libreget info <url>                                # 标题、格式与大小
-libreget download <url> -q 1080 -o ~/Videos
-libreget download <url> --audio-only --subs en,zh
-libreget batch links.txt -m 3                      # 每行一条 URL，并发 3 个
-libreget search "rust async" -n 20 --json          # YouTube/SoundCloud 搜索（NDJSON）
-libreget archive <url> --dest ~/Archive --max-gb 5 # 可续传的频道/播放列表/种子归档
-libreget import-cookies cookies.txt                # Netscape 格式
+libreget-cli info <url>                                # 标题、格式与大小
+libreget-cli download <url> -q 1080 -o ~/Videos
+libreget-cli download <url> --audio-only --subs en,zh
+libreget-cli batch links.txt -m 3                      # 每行一条 URL，并发 3 个
+libreget-cli search "rust async" -n 20 --json          # YouTube/SoundCloud 搜索（NDJSON）
+libreget-cli archive <url> --dest ~/Archive --max-gb 5 # 可续传的频道/播放列表/种子归档
+libreget-cli import-cookies cookies.txt                # Netscape 格式
 ```
 
 全局参数：`--json` 与 `--proxy <url>`。

@@ -27,7 +27,7 @@ Embedded desktop plugins (`src-tauri/plugins/`): Courses (`v1.4.1`: Hotmart, Ude
 
 - Windows: `LibreGet_x.y.z_x64-setup.exe`, `libreget_x.y.z_x64-portable.exe`, or `LibreGet_x.y.z_x64_en-US.msi` from Releases, or `winget install -e --id OpenSelena.LibreGet`. Currently unsigned while SignPath Foundation completes policy review.
 - macOS: `LibreGet_x.y.z_aarch64.dmg` or `LibreGet_x.y.z_x64.dmg` from Releases, or `brew install --cask OpenSelena/tap/libreget`. Unsigned and unnotarized; first launch needs `xattr -cr /Applications/LibreGet.app` and `codesign --force --deep --sign - /Applications/LibreGet.app`.
-- Linux: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE/RHEL family), or `.AppImage` (with `.zsync`). Debian 12+ and Ubuntu 24.04+ require `libfuse2` for AppImage. Ubuntu 22.04 x86_64 release builds disable `linux-capture`.
+- Linux: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE/RHEL family), or `.AppImage` (with `.zsync`). Debian 12+ and Ubuntu 24.04+ require `libfuse2` for AppImage.
 - Android: `LibreGet_x.y.z_android-arm64-v8a.apk` or `LibreGet_x.y.z_android-x86_64.apk` from Releases.
 - Browser extension: Microsoft Edge Add-ons, Mozilla Add-ons (AMO), or `libreget-chrome-extension.zip` / `libreget-firefox-extension.zip` from OpenSelena/libreget-extension releases.
 - LibreGet is not published on Flathub.
