@@ -740,7 +740,7 @@ LibreGet 基于以下项目构建：
 - [librqbit](https://github.com/ikatson/rqbit)（种子）
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp)（本地转写）
 - [Tauri 2](https://tauri.app/)、[Rust](https://www.rust-lang.org/) 和 [SvelteKit](https://kit.svelte.dev/)（Svelte 5）
-- [cat-catch](https://github.com/xifangczy/cat-catch)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FixTweet/FxTwitter) 和 [Spicetify](https://spicetify.app/)
+- [cat-catch](https://github.com/xifangczy/cat-catch)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FxEmbed/FxEmbed) 和 [Spicetify](https://spicetify.app/)
 
 LibreGet 是 [OmniGet](https://github.com/tonhowtf/omniget) 的独立分支，与 OmniGet 或 Antonio Leandro 无隶属关系。维护和发布由 [Igect](https://github.com/igect) 负责。
 

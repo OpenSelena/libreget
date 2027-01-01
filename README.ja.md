@@ -741,7 +741,7 @@ LibreGet は以下を利用しています:
 - トレント用の [librqbit](https://github.com/ikatson/rqbit)
 - ローカル文字起こし用の [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
 - [Tauri 2](https://tauri.app/)、[Rust](https://www.rust-lang.org/)、[SvelteKit](https://kit.svelte.dev/)（Svelte 5）
-- [cat-catch](https://github.com/xifangczy/cat-catch)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FixTweet/FxTwitter)、[Spicetify](https://spicetify.app/)
+- [cat-catch](https://github.com/xifangczy/cat-catch)、[SponsorBlock](https://sponsor.ajay.app/)、[Return YouTube Dislike](https://returnyoutubedislike.com/)、[FxTwitter](https://github.com/FxEmbed/FxEmbed)、[Spicetify](https://spicetify.app/)
 
 LibreGet は [OmniGet](https://github.com/tonhowtf/omniget) の独立フォークであり、OmniGet や Antonio Leandro とは無関係です。保守とリリースは [Igect](https://github.com/igect) が行っています。
 

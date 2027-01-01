@@ -741,7 +741,7 @@ LibreGet builds on:
 - [librqbit](https://github.com/ikatson/rqbit) for torrents
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for local transcription
 - [Tauri 2](https://tauri.app/), [Rust](https://www.rust-lang.org/), and [SvelteKit](https://kit.svelte.dev/) with Svelte 5
-- [cat-catch](https://github.com/xifangczy/cat-catch), [SponsorBlock](https://sponsor.ajay.app/), [Return YouTube Dislike](https://returnyoutubedislike.com/), [FxTwitter](https://github.com/FixTweet/FixTwitter), and [Spicetify](https://spicetify.app/)
+- [cat-catch](https://github.com/xifangczy/cat-catch), [SponsorBlock](https://sponsor.ajay.app/), [Return YouTube Dislike](https://returnyoutubedislike.com/), [FxTwitter](https://github.com/FxEmbed/FxEmbed), and [Spicetify](https://spicetify.app/)
 
 LibreGet is an independent fork of [OmniGet](https://github.com/tonhowtf/omniget) and is not affiliated with OmniGet or Antonio Leandro. Maintenance and releases are handled by [Igect](https://github.com/igect).
 

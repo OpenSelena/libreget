@@ -741,7 +741,7 @@ LibreGet использует:
 - [librqbit](https://github.com/ikatson/rqbit) для торрентов
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) для локальной транскрибации
 - [Tauri 2](https://tauri.app/), [Rust](https://www.rust-lang.org/) и [SvelteKit](https://kit.svelte.dev/) с Svelte 5
-- [cat-catch](https://github.com/xifangczy/cat-catch), [SponsorBlock](https://sponsor.ajay.app/), [Return YouTube Dislike](https://returnyoutubedislike.com/), [FxTwitter](https://github.com/FixTweet/FxTwitter) и [Spicetify](https://spicetify.app/)
+- [cat-catch](https://github.com/xifangczy/cat-catch), [SponsorBlock](https://sponsor.ajay.app/), [Return YouTube Dislike](https://returnyoutubedislike.com/), [FxTwitter](https://github.com/FxEmbed/FxEmbed) и [Spicetify](https://spicetify.app/)
 
 LibreGet является независимым форком [OmniGet](https://github.com/tonhowtf/omniget) и не связан с OmniGet или Antonio Leandro. Поддержкой и релизами занимается [Igect](https://github.com/igect).
 
