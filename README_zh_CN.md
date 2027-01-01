@@ -123,22 +123,22 @@ yt-dlp、FFmpeg、aria2 和 gallery-dl 都可在应用内安装和更新。桌�
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>LibreGet_x.y.z_x64-setup.exe</code>（安装版）<br/><code>libreget_x.y.z_x64-portable.exe</code>（免安装）<br/><code>LibreGet_x.y.z_x64_en-US.msi</code>（MSI 安装包）</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64-setup.exe"><code>LibreGet_1.0.2_x64-setup.exe</code></a>（安装版）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/libreget_1.0.2_x64-portable.exe"><code>libreget_1.0.2_x64-portable.exe</code></a>（免安装）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64_en-US.msi"><code>LibreGet_1.0.2_x64_en-US.msi</code></a>（MSI 安装包）</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td><code>LibreGet_x.y.z_aarch64.dmg</code>（Apple Silicon）<br/><code>LibreGet_x.y.z_x64.dmg</code>（Intel）</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.dmg"><code>LibreGet_1.0.2_aarch64.dmg</code></a>（Apple Silicon）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64.dmg"><code>LibreGet_1.0.2_x64.dmg</code></a>（Intel）</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td><code>LibreGet_x.y.z_amd64.deb</code>、<code>LibreGet_x.y.z_arm64.deb</code>（Debian、Ubuntu）<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>、<code>LibreGet-x.y.z-1.aarch64.rpm</code>（Fedora、openSUSE、RHEL 系）<br/><code>LibreGet_x.y.z_amd64.AppImage</code>、<code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.deb"><code>LibreGet_1.0.2_amd64.deb</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_arm64.deb"><code>LibreGet_1.0.2_arm64.deb</code></a>（Debian、Ubuntu）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.x86_64.rpm"><code>LibreGet-1.0.2-1.x86_64.rpm</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.aarch64.rpm"><code>LibreGet-1.0.2-1.aarch64.rpm</code></a>（Fedora、openSUSE、RHEL 系）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.AppImage"><code>LibreGet_1.0.2_amd64.AppImage</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.AppImage"><code>LibreGet_1.0.2_aarch64.AppImage</code></a></td>
     <td>AppImage 通过配套的 <code>.zsync</code> 文件更新</td>
   </tr>
   <tr>
     <td><b>Android 8.0+（API 26+）</b></td>
-    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-arm64-v8a.apk"><code>LibreGet_1.0.2_android-arm64-v8a.apk</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-x86_64.apk"><code>LibreGet_1.0.2_android-x86_64.apk</code></a></td>
     <td>使用 Jetpack Compose 和 Rust 原生构建（<code>android-native/</code>）</td>
   </tr>
 </table>
@@ -202,15 +202,47 @@ sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav   # Arch
 
 LibreGet 为主流平台提供原生提取器，其余站点交给 [yt-dlp](https://github.com/yt-dlp/yt-dlp)（1,800+ 站点）和 [gallery-dl](https://github.com/mikf/gallery-dl)（250+ 图库站点）。
 
-| 类别 | 站点与格式 |
-|---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="在线课程" /> 在线课程 | 通过内置 Courses 插件支持 Hotmart、Udemy、Kiwify 和 Skool。Hotmart 支持 OIDC 登录（含 `check_token` 回退）。Udemy 支持章节选择、DRM 数量预览、VTT 转 SRT、课程附件和续传前末尾零字节裁剪。 |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="视频与音频" /> 视频与音频 | YouTube（视频、播放列表、频道、从头录直播、章节、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（录像、剪辑、直播）、Vimeo、Bluesky、Threads、Pinterest、抖音、小红书 |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili（已登录） | 按会员等级支持 4K、HDR、杜比视界、Hi-Res 无损和杜比全景声。弹幕支持 XML、ASS、JSON，支持 Kodi/Jellyfin 的 NFO、自定义命名模板，以及 14 种 URL 类型（视频、番剧、课程、空间、收藏夹、合集、系列、每周必看、稍后再看、历史记录、活动页）。 |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="图片画廊" /> 图片画廊 | 通过 gallery-dl 下载 250+ 站点的完整画廊和主页（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono 等） |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="批量与 Nami" /> 批量与 Nami | 支持粘贴多条链接或载入 `.txt`。内置 Nami 归档器支持在 Instagram、TikTok、X、Facebook 等平台执行主页和批量下载，带断点检查、筛选、Cookie 和归档去重。 |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="文件与传输" /> 文件与传输 | 通过 `librqbit` 下载 `.torrent` 和磁力链接，支持 HTTP 直链、HLS/DASH 清单，以及两台 LibreGet 间通过口令词点对点传文件 |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | 通过内置 Telegram 插件下载你所在频道与群组的照片、视频、文件和音频，保存至 `{download_dir}/LibreGram/{channel_name}/` |
+<table>
+  <tr>
+    <th align="left" colspan="2">类别</th>
+    <th align="left">站点与格式</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="absmiddle" alt="在线课程" /></td>
+    <td valign="middle"><b>在线课程</b></td>
+    <td valign="middle">通过内置 Courses 插件支持 Hotmart、Udemy、Kiwify 和 Skool。Hotmart 支持 OIDC 登录（含 <code>check_token</code> 回退）。Udemy 支持章节选择、DRM 数量预览、VTT 转 SRT、课程附件和续传前末尾零字节裁剪。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="18" height="18" align="absmiddle" alt="视频与音频" /></td>
+    <td valign="middle"><b>视频与音频</b></td>
+    <td valign="middle">YouTube（视频、播放列表、频道、从头录直播、章节、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（录像、剪辑、直播）、Vimeo、Bluesky、Threads、Pinterest、抖音、小红书</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="absmiddle" alt="Bilibili" /></td>
+    <td valign="middle"><b>Bilibili（已登录）</b></td>
+    <td valign="middle">按会员等级支持 4K、HDR、杜比视界、Hi-Res 无损和杜比全景声。弹幕支持 XML、ASS、JSON，支持 Kodi/Jellyfin 的 NFO、自定义命名模板，以及 14 种 URL 类型（视频、番剧、课程、空间、收藏夹、合集、系列、每周必看、稍后再看、历史记录、活动页）。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="absmiddle" alt="图片画廊" /></td>
+    <td valign="middle"><b>图片画廊</b></td>
+    <td valign="middle">通过 gallery-dl 下载 250+ 站点的完整画廊和主页（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono 等）</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="absmiddle" alt="批量与 Nami" /></td>
+    <td valign="middle"><b>批量与 Nami</b></td>
+    <td valign="middle">支持粘贴多条链接或载入 <code>.txt</code>。内置 Nami 归档器支持在 Instagram、TikTok、X、Facebook 等平台执行主页和批量下载，带断点检查、筛选、Cookie 和归档去重。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="18" height="18" align="absmiddle" alt="文件与传输" /></td>
+    <td valign="middle"><b>文件与传输</b></td>
+    <td valign="middle">通过 <code>librqbit</code> 下载 <code>.torrent</code> 和磁力链接，支持 HTTP 直链、HLS/DASH 清单，以及两台 LibreGet 间通过口令词点对点传文件</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="absmiddle" alt="Telegram" /></td>
+    <td valign="middle"><b>Telegram</b></td>
+    <td valign="middle">通过内置 Telegram 插件下载你所在频道与群组的照片、视频、文件和音频，保存至 <code>{download_dir}/LibreGram/{channel_name}/</code></td>
+  </tr>
+</table>
 
 可复用的全局选项包括默认画质、纯音频格式（MP3、M4A、Opus、FLAC、WAV）、字幕语言与格式（SRT、VTT、ASS，内嵌或外挂）、封面与元数据嵌入、文件名模板、按平台分类、跳过已有文件、按章节拆分、限速、并发下载数和代理。规则可将指定频道或域名路由到固定目录和画质。关注频道可在后台检查更新并自动下载。
 
@@ -289,7 +321,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
   </tr>
 </table>
 
-### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube（11）
+### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="absmiddle" alt="YouTube" /> YouTube（11）
 
 - **下载视频。** 粘贴链接并选择画质、格式和字幕（复用主界面引擎）。
 - **元数据。** 仅保存信息、简介和封面。
@@ -303,7 +335,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **真实截图。** 查看 CDN 上 25%、50%、75% 处的画面帧。
 - **强制 H.264。** 说明如何用浏览器扩展开关保持 YouTube 使用 H.264。
 
-### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="语音与字幕" /> 语音与字幕（8）
+### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="语音与字幕" /> 语音与字幕（8）
 
 - **转写。** 用 whisper.cpp 离线生成字幕，模型按需下载，macOS 支持 Metal 加速。
 - **文字转语音。** 使用微软 Edge 语音生成配音和同步字幕。
@@ -312,7 +344,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **声音克隆**、**声音设计** 和 **人声分离。** 对接本机 VoiceStudio 实例。*beta*
 - **听写。** 按全局快捷键说话，将 whisper 识别结果输入到光标处。*beta*
 
-### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="视频编辑" /> 视频编辑（14）
+### <img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="20" height="20" align="absmiddle" alt="视频编辑" /> 视频编辑（14）
 
 - **剪片段。** 截取本地视频片段并送入下载队列。
 - **转换。** 通过 Convert 插件修改容器、编码或分辨率。
@@ -328,12 +360,12 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **录屏。** 用 FFmpeg 录制屏幕和系统音频，含回放缓冲。*beta*（Ubuntu 22.04 x86_64 构建不可用。）
 - **时间线编辑器。** 占位方块。*计划中*
 
-### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="音频" /> 音频（2）
+### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="音频" /> 音频（2）
 
 - **响度标准化。** 两遍 EBU R128 响度归一化。
 - **降噪。** 使用 RNNoise 在本地减少底噪、风扇声和环境噪声。
 
-### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram（24）
+### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="absmiddle" alt="Instagram" /> Instagram（24）
 
 基于浏览器扩展捕获的 Instagram 会话运行。读取会限速控制，写操作遇限流立即停止。
 
@@ -362,7 +394,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **发布。** 通过会话或 Graph API 发布照片、轮播、Reel、视频或快拍。*beta*
 - **定时发布。** 在 LibreGet 保持打开期间按计划发布。*beta*
 
-### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter（10）
+### <picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.simpleicons.org/x/FFFFFF" /><img src="https://cdn.simpleicons.org/x/000000" width="20" height="20" align="absmiddle" alt="X" /></picture> X / Twitter（10）
 
 公开数据通过 FxTwitter API 获取，无需登录。私有数据（书签、关注列表、Grok）使用 Cookie 管理器中的 X 会话。
 
@@ -377,13 +409,13 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **你的 X 存档。** 离线解析官方数据压缩包。
 - **Grok。** 通过 xAI API 或 X 会话带实时搜索提问或总结推文串。*beta*
 
-### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit（3）
+### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="absmiddle" alt="Reddit" /> Reddit（3）
 
 - **下载帖子。** 保存带音频的 v.redd.it 视频、画廊、单图和外链。
 - **归档帖子。** 保存帖子与评论为 Markdown、HTML 和原始 JSON。
 - **读取数据导出。** 离线汇总官方 Reddit 数据压缩包。
 
-### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest（10）
+### <img src="https://cdn.simpleicons.org/pinterest/E60023" width="20" height="20" align="absmiddle" alt="Pinterest" /> Pinterest（10）
 
 公开 Pin 与画板无需登录，私密画板和取消收藏需要 Cookie。
 
@@ -398,30 +430,30 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **离线画廊、PDF、CSV。** 导出可搜索 HTML 画廊、PDF 情绪板或 CSV。
 - **关键词灵感。** 提取搜索建议、细化词和热门词。
 
-### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch（2）
+### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="absmiddle" alt="Twitch" /> Twitch（2）
 
 - **表情包。** 按平台分组下载 Twitch、BTTV、FFZ 和 7TV 频道表情与徽章。
 - **VOD 聊天。** 将回放聊天导出为 JSON、CSV 和字幕并标记高峰时刻。
 
-### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili（2）
+### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="absmiddle" alt="Bilibili" /> Bilibili（2）
 
 视频下载位于主界面，以下两个工具专门处理弹幕。
 
 - **弹幕导出。** 无需下载视频即可保存 XML、ASS 或 JSON 弹幕。
 - **压制弹幕。** 将弹幕渲染到本地视频并导出 MP4。
 
-### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify（2）
+### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="absmiddle" alt="Spotify" /> Spotify（2）
 
 - **主题与配色。** 为 Spotify 桌面端应用 Spicetify 主题。*beta*
 - **扩展。** 安装 Spicetify 扩展和 Marketplace 自定义应用。*beta*
 
-### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="音乐" /> 音乐（3）
+### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="音乐" /> 音乐（3）
 
 - **播放列表转 M3U。** 将导出歌单匹配本地音频并生成 `.m3u8` 和 `.pls`。
 - **同步歌词。** 从 LRCLIB 获取歌词并在音轨旁保存 `.lrc`。
 - **Spotify 历史。** 离线查看完整 Spotify 数据导出。
 
-### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn（4）
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%232E8CE6" width="20" height="20" align="absmiddle" alt="LinkedIn" /> LinkedIn（4）
 
 无需登录，直接在本地解析官方 LinkedIn 数据导出包。
 
@@ -430,13 +462,13 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **消息。** 浏览对话并导出到本地文件。
 - **主页评分。** 离线检查资料完整度。
 
-### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="游戏" /> 游戏（3）
+### <img src="https://api.iconify.design/ph/game-controller.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="游戏" /> 游戏（3）
 
 - **Switch 相册。** 从 Nintendo Switch SD 卡导入截图与视频并按游戏和日期命名。
 - **剪辑整理。** 将 Game Bar、ShadowPlay、OBS 和 Steam 录制按游戏分文件夹。
 - **Linux 兼容性。** 查询单个游戏或 Steam 库的 ProtonDB 等级。
 
-### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF（13）
+### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23F04850" width="20" height="20" align="absmiddle" alt="PDF" /> PDF（13）
 
 - **合并。** 按自定义顺序合并多个 PDF。
 - **拆分。** 提取页面或拆分成多个文件。
@@ -452,7 +484,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **安全 PDF。** 将页面栅格化以移除脚本和表单。
 - **PDF 转 Markdown。** 导出保留标题、列表与表格的 Markdown。
 
-### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="文档" /> 文档（5）
+### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="文档" /> 文档（5）
 
 - **SlideShare 转 PDF。** 下载幻灯片并合成单一 PDF。
 - **Google 文档导出。** 将公开 Docs、Slides、Sheets 导出为 PDF、DOCX、PPTX 或 XLSX。
@@ -460,7 +492,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **图片画廊。** 通过 gallery-dl 下载 250+ 站点的画廊和主页。
 - **Scribd。** 占位方块。*计划中*
 
-### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="图片" /> 图片（9）
+### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="absmiddle" alt="图片" /> 图片（9）
 
 - **放大。** 在 Vulkan GPU 上运行 Real-ESRGAN 进行 2x、3x 或 4x 放大。*beta*
 - **缩放图片。** 按宽高、适配或百分比批量缩放，可选转换格式。
@@ -472,7 +504,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **精灵图。** 切分图集、打包带图集坐标的帧或批量调整尺寸。
 - **OCR。** 从图片和幻灯片提取文字。*beta*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="系统" /> 系统（10，仅 Windows 工具已标注）
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="absmiddle" alt="系统" /> 系统（10，仅 Windows 工具已标注）
 
 - **清理缓存。** 按系统扫描临时文件、日志和缓存，确认后再删除。
 - **磁盘分析。** 通过树图和大文件列表查看空间占用并移至回收站。
@@ -485,7 +517,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **注册表清理。** 扫描孤立项并在删除前生成 `.reg` 备份。仅 Windows。*beta*
 - **软件更新器。** 通过 winget、Chocolatey 和 Scoop 批量更新程序。仅 Windows。*beta*
 
-### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="文件" /> 文件（5）
+### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="20" height="20" align="absmiddle" alt="文件" /> 文件（5）
 
 - **重复文件。** 通过哈希查找完全相同的文件。
 - **批量重命名。** 应用前预览正则、编号与大小写规则。
@@ -493,20 +525,20 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **查找文件。** Windows 用 Everything，macOS 用 Spotlight，Linux 用 fd。
 - **保持唤醒。** 长任务期间阻止系统休眠。
 
-### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="下载" /> 下载（2）
+### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="下载" /> 下载（2）
 
 - **加速下载。** 通过 aria2 以最多 16 线程下载大文件并支持续传和校验。
 - **HLS / DASH 清单。** 使用 FFmpeg、Referer 和 Cookie 将 `.m3u8` 或 `.mpd` 存为 MP4。
 
-### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="自动化" /> 自动化（1）
+### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="自动化" /> 自动化（1）
 
 - **自动点击器。** 支持自定义速度、全局热键、次数上限和随机间隔。*beta*
 
-### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="手机" /> 手机（1）
+### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="手机" /> 手机（1）
 
 - **发送到手机。** 向已配对的 KDE Connect 设备发送文件、链接和文字。
 
-### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="AI" /> AI（6）
+### <img src="https://api.iconify.design/ph/sparkle.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="AI" /> AI（6）
 
 - **比较价格。** 基于 LiteLLM 与 models.dev 对比不同服务商模型价格。
 - **AI 花费。** 按天、模型和任务追踪本地花费。
@@ -515,7 +547,7 @@ Tools 中的每个方块都对应一条独立 Rust 命令（JSON 输入输出）
 - **API 密钥。** 本地保管密钥并测试连接、查余额（OpenRouter、DeepSeek、SiliconFlow、New API），支持导出到 Claude Code、Codex、Cherry Studio、opencode 或 `.env`。
 - **MCP 服务器。** 通过本地桥接和扩展配对令牌以 Model Context Protocol 暴露 37 个 LibreGet 工具。参见[面向 AI 代理的 MCP 服务器](#面向-ai-代理的-mcp-服务器)。*beta*
 
-### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF 与分析" /> CTF 与分析（6）
+### <img src="https://api.iconify.design/ph/sword.svg?color=%238B949E" width="20" height="20" align="absmiddle" alt="CTF 与分析" /> CTF 与分析（6）
 
 用于哈希校验、文件检查和古典密码题的离线工具。
 
@@ -557,15 +589,15 @@ AI 工具使用**设置 > AI** 中配置的服务商（OpenAI、Anthropic 或 Ol
   <img src="assets/readme/marketplace.webp" alt="LibreGet Marketplace 列出 Media Converter v1.0.3、Course Downloader v1.4.1 和 Telegram Downloader v1.2.1，含作者、说明、开关和 Uninstall 按钮" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses（`v1.4.1`）
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Courses" /> Courses（`v1.4.1`）
 
 支持 **Hotmart**、**Udemy**、**Kiwify** 和 **Skool**。可通过应用内 WebView、扩展 Cookie 或受支持的账号凭据登录。Hotmart 支持 OIDC 登录（保留 `check_token` 回退），并列出免费课程、Club 专享访问和外链。Udemy 在开始前显示章节大纲和 DRM 课时数量，支持 VTT 转 SRT、HLS 更高清晰度探测、续传前末尾零字节裁剪和课程资源下载。DRM 保护课时会被跳过并报告。
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram（`v1.2.1`）
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="absmiddle" alt="Telegram" /> Telegram（`v1.2.1`）
 
 支持二维码或手机号登录。浏览已加入的频道和群组，按照片、视频、文档或音频筛选，搜索文件并跟踪下载进度。文件保存至 `{download_dir}/LibreGram/{channel_name}/`。
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert（`v1.0.3`）
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Convert" /> Convert（`v1.0.3`）
 
 离线 FFmpeg 音视频转换（容器、编码、分辨率、码率、压缩），在系统支持时启用 GPU 硬件加速。
 

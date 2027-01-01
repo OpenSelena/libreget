@@ -124,22 +124,22 @@ yt-dlp、FFmpeg、aria2、gallery-dl はアプリ内からインストール・�
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>LibreGet_x.y.z_x64-setup.exe</code>（インストーラー）<br/><code>libreget_x.y.z_x64-portable.exe</code>（インストール不要）<br/><code>LibreGet_x.y.z_x64_en-US.msi</code>（MSI インストーラー）</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64-setup.exe"><code>LibreGet_1.0.2_x64-setup.exe</code></a>（インストーラー）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/libreget_1.0.2_x64-portable.exe"><code>libreget_1.0.2_x64-portable.exe</code></a>（インストール不要）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64_en-US.msi"><code>LibreGet_1.0.2_x64_en-US.msi</code></a>（MSI インストーラー）</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td><code>LibreGet_x.y.z_aarch64.dmg</code>（Apple Silicon）<br/><code>LibreGet_x.y.z_x64.dmg</code>（Intel）</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.dmg"><code>LibreGet_1.0.2_aarch64.dmg</code></a>（Apple Silicon）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64.dmg"><code>LibreGet_1.0.2_x64.dmg</code></a>（Intel）</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td><code>LibreGet_x.y.z_amd64.deb</code>、<code>LibreGet_x.y.z_arm64.deb</code>（Debian、Ubuntu）<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>、<code>LibreGet-x.y.z-1.aarch64.rpm</code>（Fedora、openSUSE、RHEL 系）<br/><code>LibreGet_x.y.z_amd64.AppImage</code>、<code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.deb"><code>LibreGet_1.0.2_amd64.deb</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_arm64.deb"><code>LibreGet_1.0.2_arm64.deb</code></a>（Debian、Ubuntu）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.x86_64.rpm"><code>LibreGet-1.0.2-1.x86_64.rpm</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.aarch64.rpm"><code>LibreGet-1.0.2-1.aarch64.rpm</code></a>（Fedora、openSUSE、RHEL 系）<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.AppImage"><code>LibreGet_1.0.2_amd64.AppImage</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.AppImage"><code>LibreGet_1.0.2_aarch64.AppImage</code></a></td>
     <td>AppImage は対応する <code>.zsync</code> ファイルで更新</td>
   </tr>
   <tr>
     <td><b>Android 8.0+（API 26+）</b></td>
-    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-arm64-v8a.apk"><code>LibreGet_1.0.2_android-arm64-v8a.apk</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-x86_64.apk"><code>LibreGet_1.0.2_android-x86_64.apk</code></a></td>
     <td>Jetpack Compose と Rust によるネイティブアプリ（<code>android-native/</code>）</td>
   </tr>
 </table>
@@ -203,15 +203,47 @@ Downloads ページはダウンローダーから速度、フェーズ、残り�
 
 主要プラットフォームにはネイティブエクストラクターを使い、その他は [yt-dlp](https://github.com/yt-dlp/yt-dlp)（1,800+ サイト）と [gallery-dl](https://github.com/mikf/gallery-dl)（250+ ギャラリーサイト）へ委譲します。
 
-| カテゴリ | サイトと形式 |
-|---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="オンライン講座" /> オンライン講座 | 組み込み Courses プラグイン経由で Hotmart、Udemy、Kiwify、Skool に対応。Hotmart は OIDC ログイン（`check_token` フォールバック付き）。Udemy はセクション選択、DRM 件数プレビュー、VTT から SRT 変換、教材ファイル取得、再開時の末尾ゼロトリムに対応。 |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="動画と音声" /> 動画と音声 | YouTube（動画、プレイリスト、チャンネル、ライブ冒頭から、チャプター、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（VOD、クリップ、ライブ）、Vimeo、Bluesky、Threads、Pinterest、Douyin、Xiaohongshu |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili（ログイン時） | 契約プランに応じて 4K、HDR、Dolby Vision、Hi-Res ロスレス、Dolby Atmos に対応。XML/ASS/JSON 弾幕、Kodi/Jellyfin 向け NFO、命名テンプレート、14 種類の URL 種別（動画、番組、cheese 講座、スペース、お気に入り、コレクション、シリーズ、週間人気、後で見る、履歴、フェスティバル）。 |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="画像ギャラリー" /> 画像ギャラリー | gallery-dl 経由で 250+ サイトのギャラリーやプロフィールを取得（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono など） |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="一括と Nami" /> 一括と Nami | 複数 URL の貼り付けや `.txt` 読み込みに対応。内蔵の Nami アーカイバーは Instagram、TikTok、X、Facebook などのプロフィール・一括ダウンロードをチェックポイント、フィルター、Cookie、重複排除付きで処理します。 |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="ファイルと転送" /> ファイルと転送 | `librqbit` による `.torrent` / マグネットリンク、直接 HTTP ファイル、HLS/DASH マニフェスト、単語コードを使った 2 台の LibreGet 間 P2P 転送 |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | 組み込み Telegram プラグインで参加チャンネル・グループの写真、動画、ファイル、音声を `{download_dir}/LibreGram/{channel_name}/` に保存 |
+<table>
+  <tr>
+    <th align="left" colspan="2">カテゴリ</th>
+    <th align="left">サイトと形式</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="absmiddle" alt="オンライン講座" /></td>
+    <td valign="middle"><b>オンライン講座</b></td>
+    <td valign="middle">組み込み Courses プラグイン経由で Hotmart、Udemy、Kiwify、Skool に対応。Hotmart は OIDC ログイン（<code>check_token</code> フォールバック付き）。Udemy はセクション選択、DRM 件数プレビュー、VTT から SRT 変換、教材ファイル取得、再開時の末尾ゼロトリムに対応。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="18" height="18" align="absmiddle" alt="動画と音声" /></td>
+    <td valign="middle"><b>動画と音声</b></td>
+    <td valign="middle">YouTube（動画、プレイリスト、チャンネル、ライブ冒頭から、チャプター、SponsorBlock）、Instagram、TikTok、X/Twitter、Reddit、Twitch（VOD、クリップ、ライブ）、Vimeo、Bluesky、Threads、Pinterest、Douyin、Xiaohongshu</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="absmiddle" alt="Bilibili" /></td>
+    <td valign="middle"><b>Bilibili（ログイン時）</b></td>
+    <td valign="middle">契約プランに応じて 4K、HDR、Dolby Vision、Hi-Res ロスレス、Dolby Atmos に対応。XML/ASS/JSON 弾幕、Kodi/Jellyfin 向け NFO、命名テンプレート、14 種類の URL 種別（動画、番組、cheese 講座、スペース、お気に入り、コレクション、シリーズ、週間人気、後で見る、履歴、フェスティバル）。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="absmiddle" alt="画像ギャラリー" /></td>
+    <td valign="middle"><b>画像ギャラリー</b></td>
+    <td valign="middle">gallery-dl 経由で 250+ サイトのギャラリーやプロフィールを取得（DeviantArt、Pixiv、ArtStation、Flickr、Tumblr、Imgur、Kemono など）</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="absmiddle" alt="一括と Nami" /></td>
+    <td valign="middle"><b>一括と Nami</b></td>
+    <td valign="middle">複数 URL の貼り付けや <code>.txt</code> 読み込みに対応。内蔵の Nami アーカイバーは Instagram、TikTok、X、Facebook などのプロフィール・一括ダウンロードをチェックポイント、フィルター、Cookie、重複排除付きで処理します。</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="18" height="18" align="absmiddle" alt="ファイルと転送" /></td>
+    <td valign="middle"><b>ファイルと転送</b></td>
+    <td valign="middle"><code>librqbit</code> による <code>.torrent</code> / マグネットリンク、直接 HTTP ファイル、HLS/DASH マニフェスト、単語コードを使った 2 台の LibreGet 間 P2P 転送</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="absmiddle" alt="Telegram" /></td>
+    <td valign="middle"><b>Telegram</b></td>
+    <td valign="middle">組み込み Telegram プラグインで参加チャンネル・グループの写真、動画、ファイル、音声を <code>{download_dir}/LibreGram/{channel_name}/</code> に保存</td>
+  </tr>
+</table>
 
 既定画質、音声形式（MP3、M4A、Opus、FLAC、WAV）、字幕言語・形式（SRT、VTT、ASS、埋め込み/別ファイル）、サムネイルとメタデータ埋め込み、ファイル名テンプレート、プラットフォーム別整理、既存スキップ、チャプター分割、速度制限、同時実行数、プロキシを設定できます。ルールでチャンネルやホストごとに保存先と画質を振り分けられ、フォローチャンネルはバックグラウンドで新着を確認して自動ダウンロードできます。
 
@@ -290,7 +322,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
   </tr>
 </table>
 
-### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube (11)
+### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="absmiddle" alt="YouTube" /> YouTube (11)
 
 - **動画のダウンロード。** ホームと同じエンジンで画質、形式、字幕を選択して保存します。
 - **メタデータ。** 動画なしで情報、説明文、サムネイルを保存します。
@@ -304,7 +336,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **本当のサムネイル。** CDN 上の 25%、50%、75% 地点フレームを表示します。
 - **Force H.264。** YouTube を VP9 / AV1 ではなく H.264 に固定する拡張機能スイッチの案内です。
 
-### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="音声と字幕" /> 音声と字幕 (8)
+### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="音声と字幕" /> 音声と字幕 (8)
 
 - **文字起こし。** whisper.cpp によるオフライン字幕生成（モデルはオンデマンド取得、macOS で Metal 加速）。
 - **テキスト読み上げ。** Microsoft Edge 音声と同期字幕の生成。
@@ -313,7 +345,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **声のクローン**、**声のデザイン**、**ボーカルの分離。** ローカルの VoiceStudio と連携。*beta*
 - **音声入力。** グローバルホットキーで話し、whisper の文字起こしをカーソル位置へ入力。*beta*
 
-### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="動画編集" /> 動画編集 (14)
+### <img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="20" height="20" align="absmiddle" alt="動画編集" /> 動画編集 (14)
 
 - **クリップ切り出し。** ローカル動画の一部を切り出してダウンロードキューへ送ります。
 - **変換。** Convert プラグインでコンテナ、コーデック、解像度を変更します。
@@ -329,12 +361,12 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **画面録画。** FFmpeg による画面・システム音声録画とリプレイバッファー。*beta*（Ubuntu 22.04 x86_64 リリースビルドでは無効。）
 - **タイムラインエディター。** プレースホルダー。*planned*
 
-### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="オーディオ" /> オーディオ (2)
+### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="オーディオ" /> オーディオ (2)
 
 - **ラウドネス正規化。** 2 パス EBU R128 正規化。
 - **ノイズ除去。** RNNoise によるローカルでのヒス・ファン・環境音低減。
 
-### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram (24)
+### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="absmiddle" alt="Instagram" /> Instagram (24)
 
 ブラウザ拡張機能で取得したセッションで動作します。読み取り間隔を調整し、書き込みはレート制限検知で停止します。
 
@@ -363,7 +395,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **投稿。** セッションまたは Graph API で写真、カルーセル、リール、動画、ストーリー投稿。*beta*
 - **予約投稿。** LibreGet 起動中に日時指定で投稿。*beta*
 
-### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter (10)
+### <picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.simpleicons.org/x/FFFFFF" /><img src="https://cdn.simpleicons.org/x/000000" width="20" height="20" align="absmiddle" alt="X" /></picture> X / Twitter (10)
 
 公開データはログイン不要で FxTwitter API を使用します。非公開データ（ブックマーク、フォロー、X 上の Grok）は Cookie マネージャーの X セッションを使います。
 
@@ -378,13 +410,13 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **X アーカイブ。** 公式 zip をオフライン解析。
 - **Grok。** xAI API または X セッションでライブ検索やスレッド要約。*beta*
 
-### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit (3)
+### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="absmiddle" alt="Reddit" /> Reddit (3)
 
 - **投稿のダウンロード。** 音声付き v.redd.it 動画、ギャラリー、単画像、外部リンク。
 - **スレッドアーカイブ。** 投稿とコメントを Markdown、HTML、JSON で保存。
 - **データエクスポート閲覧。** Reddit 公式 zip をオフライン要約。
 
-### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest (10)
+### <img src="https://cdn.simpleicons.org/pinterest/E60023" width="20" height="20" align="absmiddle" alt="Pinterest" /> Pinterest (10)
 
 公開ピンとボードはログイン不要です。Cookie はシークレットボードと保存解除のみ必要です。
 
@@ -399,30 +431,30 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **オフラインギャラリー、PDF、CSV。** 検索可能 HTML、PDF ムードボード、CSV 出力。
 - **キーワード候補。** 検索候補、絞り込み語、頻出語を取得。
 
-### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch (2)
+### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="absmiddle" alt="Twitch" /> Twitch (2)
 
 - **エモートパック。** Twitch、BTTV、FFZ、7TV のエモートとバッジを提供元別に保存。
 - **VOD チャット。** リプレイチャットをピーク付き JSON、CSV、字幕で出力。
 
-### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili (2)
+### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="absmiddle" alt="Bilibili" /> Bilibili (2)
 
 動画ダウンロードはホーム画面から行います。ここは弾幕専用ツールです。
 
 - **弾幕エクスポート。** 動画を保存せず XML、ASS、JSON で出力。
 - **弾幕焼き込み。** ローカル動画へ弾幕を描画し MP4 出力。
 
-### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify (2)
+### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="absmiddle" alt="Spotify" /> Spotify (2)
 
 - **テーマとカラー。** Spotify デスクトップへ Spicetify テーマ適用。*beta*
 - **拡張機能。** Spicetify 拡張機能と Marketplace カスタムアプリ導入。*beta*
 
-### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="音楽" /> 音楽 (3)
+### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="音楽" /> 音楽 (3)
 
 - **プレイリストから M3U。** 出力プレイリストとローカル音声を照合し `.m3u8` / `.pls` を作成。
 - **同期歌詞。** LRCLIB から歌詞を取得し `.lrc` を保存。
 - **Spotify 履歴。** Spotify データエクスポートをオフライン解析。
 
-### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%232E8CE6" width="20" height="20" align="absmiddle" alt="LinkedIn" /> LinkedIn (4)
 
 ログインせず公式 LinkedIn データエクスポートをローカルで解析します。
 
@@ -431,13 +463,13 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **メッセージ。** 会話閲覧とローカル出力。
 - **プロフィールスコア。** オフライン充実度チェック。
 
-### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="ゲーム" /> ゲーム (3)
+### <img src="https://api.iconify.design/ph/game-controller.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="ゲーム" /> ゲーム (3)
 
 - **Switch アルバム。** Nintendo Switch SD カードからゲーム名と日付付きで取り込み。
 - **クリップ整理。** Game Bar、ShadowPlay、OBS、Steam の録画をゲーム別整理。
 - **Linux で動く？** 単一ゲームまたは Steam ライブラリ全体の ProtonDB 評価取得。
 
-### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF (13)
+### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23F04850" width="20" height="20" align="absmiddle" alt="PDF" /> PDF (13)
 
 - **結合。** 任意順序で複数 PDF を結合。
 - **分割。** ページ抽出または複数ファイルへ分割。
@@ -453,7 +485,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **安全 PDF。** ラスタライズによりスクリプトとフォームを除去。
 - **PDF から Markdown。** 見出し・リスト・表付き Markdown 出力。
 
-### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="ドキュメント" /> ドキュメント (5)
+### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="ドキュメント" /> ドキュメント (5)
 
 - **SlideShare から PDF。** スライドを保存して 1 つの PDF に結合。
 - **Google ドキュメント出力。** 公開 Docs / Slides / Sheets を PDF、DOCX、PPTX、XLSX 出力。
@@ -461,7 +493,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **画像ギャラリー。** gallery-dl 経由で 250+ サイトを取得。
 - **Scribd。** プレースホルダー。*planned*
 
-### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="画像" /> 画像 (9)
+### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="absmiddle" alt="画像" /> 画像 (9)
 
 - **アップスケール。** Vulkan GPU 上で Real-ESRGAN 2x / 3x / 4x。*beta*
 - **リサイズ。** 幅、高さ、フィット、割合による一括変換。
@@ -473,7 +505,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **スプライトシート。** 分割、アトラス付きパッキング、一括リサイズ。
 - **OCR。** 画像とスライドから文字抽出。*beta*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="システム" /> システム (10、Windows 専用は明記)
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="absmiddle" alt="システム" /> システム (10、Windows 専用は明記)
 
 - **キャッシュ掃除。** OS ごとに一時ファイル、ログ、キャッシュを一覧確認後に削除。
 - **ディスクアナライザー。** ツリーマップと大容量ファイル一覧、ゴミ箱移動対応。
@@ -486,7 +518,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **レジストリクリーナー。** `.reg` バックアップ作成後に孤立エントリ削除。Windows のみ。*beta*
 - **ソフトウェアアップデーター。** winget、Chocolatey、Scoop で一括更新。Windows のみ。*beta*
 
-### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="ファイル" /> ファイル (5)
+### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="20" height="20" align="absmiddle" alt="ファイル" /> ファイル (5)
 
 - **重複。** ハッシュ一致による同一ファイル検出。
 - **一括リネーム。** 正規表現、連番、大文字小文字変換の事前プレビュー。
@@ -494,20 +526,20 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **ファイル検索。** Windows は Everything、macOS は Spotlight、Linux は fd を使用。
 - **スリープ防止。** 長時間処理中のスリープを防止。
 
-### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="ダウンロード" /> ダウンロード (2)
+### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="ダウンロード" /> ダウンロード (2)
 
 - **高速ダウンロード。** aria2 で最大 16 接続、再開、チェックサム検証。
 - **HLS / DASH マニフェスト。** カスタム Referer と Cookie 付きで `.m3u8` / `.mpd` を MP4 保存。
 
-### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="自動化" /> 自動化 (1)
+### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="自動化" /> 自動化 (1)
 
 - **オートクリッカー。** 速度、グローバルホットキー、回数制限、ランダム間隔を設定可能。*beta*
 
-### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="スマートフォン" /> スマートフォン (1)
+### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="スマートフォン" /> スマートフォン (1)
 
 - **スマートフォンへ送信。** ペアリング済み KDE Connect 端末へファイル、リンク、テキスト送信。
 
-### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="AI" /> AI (6)
+### <img src="https://api.iconify.design/ph/sparkle.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="AI" /> AI (6)
 
 - **価格比較。** LiteLLM / models.dev データで各社 LLM 料金を比較。
 - **AI 支出。** 日別・モデル別・タスク別のローカル記録。
@@ -516,7 +548,7 @@ Tools の各タイルは [`src/lib/tools/catalog.ts`](src/lib/tools/catalog.ts) 
 - **API キー。** ローカル保存、接続テスト、残高確認（OpenRouter、DeepSeek、SiliconFlow、New API）、Claude Code / Codex / Cherry Studio / opencode / `.env` 出力。
 - **MCP サーバー。** 拡張機能用ペアリングトークン付きローカルブリッジで 37 ツールを公開。[AI エージェント向け MCP サーバー](#ai-エージェント向け-mcp-サーバー)を参照。*beta*
 
-### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF と解析" /> CTF と解析 (6)
+### <img src="https://api.iconify.design/ph/sword.svg?color=%238B949E" width="20" height="20" align="absmiddle" alt="CTF と解析" /> CTF と解析 (6)
 
 ハッシュ検査、ファイル調査、古典暗号向けのオフラインツールです。
 
@@ -558,15 +590,15 @@ AI ツールは **Settings > AI** のプロバイダー（OpenAI、Anthropic、O
   <img src="assets/readme/marketplace.webp" alt="Media Converter v1.0.3、Course Downloader v1.4.1、Telegram Downloader v1.2.1 を表示する LibreGet Marketplace" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses (`v1.4.1`)
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Courses" /> Courses (`v1.4.1`)
 
 **Hotmart**、**Udemy**、**Kiwify**、**Skool** に対応。アプリ内 WebView、拡張機能の Cookie、または対応箇所でのアカウント情報でログインします。Hotmart は OIDC ログイン（`check_token` フォールバック付き）に対応し、無料商品、クラブ限定アクセス、外部リンクも一覧表示します。Udemy は開始前にセクション選択と DRM 講義数を表示し、VTT から SRT への変換、HLS 高解像度確認、末尾ゼロトリム再開、コース資料保存を行います。DRM 保護講義はスキップされ報告されます。
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram (`v1.2.1`)
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="absmiddle" alt="Telegram" /> Telegram (`v1.2.1`)
 
 QR コードまたは電話番号でログインします。参加チャンネル・グループを閲覧し、写真、動画、ドキュメント、音声で絞り込み、検索・進捗付きダウンロードを実行できます。保存先は `{download_dir}/LibreGram/{channel_name}/` です。
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert (`v1.0.3`)
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Convert" /> Convert (`v1.0.3`)
 
 オフラインで FFmpeg による動画・音声変換（コンテナ、コーデック、解像度、ビットレート、圧縮）を実行します。対応環境では GPU アクセラレーションを使います。
 

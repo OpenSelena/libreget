@@ -124,22 +124,22 @@ Download builds from the [latest release](https://github.com/OpenSelena/libreget
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>LibreGet_x.y.z_x64-setup.exe</code> (installer)<br/><code>libreget_x.y.z_x64-portable.exe</code> (no install)<br/><code>LibreGet_x.y.z_x64_en-US.msi</code> (MSI installer)</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64-setup.exe"><code>LibreGet_1.0.2_x64-setup.exe</code></a> (installer)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/libreget_1.0.2_x64-portable.exe"><code>libreget_1.0.2_x64-portable.exe</code></a> (no install)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64_en-US.msi"><code>LibreGet_1.0.2_x64_en-US.msi</code></a> (MSI installer)</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td><code>LibreGet_x.y.z_aarch64.dmg</code> (Apple Silicon)<br/><code>LibreGet_x.y.z_x64.dmg</code> (Intel)</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.dmg"><code>LibreGet_1.0.2_aarch64.dmg</code></a> (Apple Silicon)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64.dmg"><code>LibreGet_1.0.2_x64.dmg</code></a> (Intel)</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td><code>LibreGet_x.y.z_amd64.deb</code>, <code>LibreGet_x.y.z_arm64.deb</code> (Debian, Ubuntu)<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>, <code>LibreGet-x.y.z-1.aarch64.rpm</code> (Fedora, openSUSE, RHEL family)<br/><code>LibreGet_x.y.z_amd64.AppImage</code>, <code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.deb"><code>LibreGet_1.0.2_amd64.deb</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_arm64.deb"><code>LibreGet_1.0.2_arm64.deb</code></a> (Debian, Ubuntu)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.x86_64.rpm"><code>LibreGet-1.0.2-1.x86_64.rpm</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.aarch64.rpm"><code>LibreGet-1.0.2-1.aarch64.rpm</code></a> (Fedora, openSUSE, RHEL family)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.AppImage"><code>LibreGet_1.0.2_amd64.AppImage</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.AppImage"><code>LibreGet_1.0.2_aarch64.AppImage</code></a></td>
     <td>AppImage updates via matching <code>.zsync</code> files</td>
   </tr>
   <tr>
     <td><b>Android 8.0+ (API 26+)</b></td>
-    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-arm64-v8a.apk"><code>LibreGet_1.0.2_android-arm64-v8a.apk</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-x86_64.apk"><code>LibreGet_1.0.2_android-x86_64.apk</code></a></td>
     <td>Built natively with Jetpack Compose and Rust (<code>android-native/</code>)</td>
   </tr>
 </table>
@@ -203,15 +203,47 @@ Copy a link anywhere and press **Ctrl+Shift+D** (**Cmd+Shift+D** on macOS) to st
 
 LibreGet uses native extractors for major platforms and delegates the rest to [yt-dlp](https://github.com/yt-dlp/yt-dlp) (1,800+ sites) and [gallery-dl](https://github.com/mikf/gallery-dl) (250+ image gallery sites).
 
-| Category | Sites and formats |
-|---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="Online courses" /> Online courses | Hotmart, Udemy, Kiwify, and Skool through the embedded Courses plugin. Hotmart uses OIDC login (with `check_token` fallback). Udemy supports section selection, DRM count preview, VTT-to-SRT conversion, course resources, and resume trimming. |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="Video and audio" /> Video and audio | YouTube (videos, playlists, channels, live from start, chapters, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VODs, clips, live), Vimeo, Bluesky, Threads, Pinterest, Douyin, Xiaohongshu |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili (signed in) | 4K, HDR, Dolby Vision, Hi-Res lossless, and Dolby Atmos depending on your subscription. Danmaku in XML, ASS, or JSON, NFO files for Kodi and Jellyfin, custom naming templates, and 14 URL kinds (video, bangumi, cheese courses, space, favorites, collection, series, popular week, watch later, history, festival). |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="Image galleries" /> Image galleries | Galleries and profiles from 250+ sites via gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono, and more) |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="Bulk and Nami" /> Bulk and Nami | Paste multiple URLs or load a `.txt` file. The built-in Nami archiver handles profile and bulk downloads across supported platforms (including Instagram, TikTok, X, and Facebook) with checkpoints, filters, cookies, and archive deduplication. |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="Files and transfer" /> Files and transfer | `.torrent` files and magnet links via `librqbit`, direct HTTP files, HLS and DASH manifests, and peer-to-peer file transfer between two LibreGet installs using a word code |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | Photos, videos, files, and audio from channels and groups you belong to, saved into `{download_dir}/LibreGram/{channel_name}/` through the embedded Telegram plugin |
+<table>
+  <tr>
+    <th align="left" colspan="2">Category</th>
+    <th align="left">Sites and formats</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="absmiddle" alt="Online courses" /></td>
+    <td valign="middle"><b>Online courses</b></td>
+    <td valign="middle">Hotmart, Udemy, Kiwify, and Skool through the embedded Courses plugin. Hotmart uses OIDC login (with <code>check_token</code> fallback). Udemy supports section selection, DRM count preview, VTT-to-SRT conversion, course resources, and resume trimming.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="18" height="18" align="absmiddle" alt="Video and audio" /></td>
+    <td valign="middle"><b>Video and audio</b></td>
+    <td valign="middle">YouTube (videos, playlists, channels, live from start, chapters, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VODs, clips, live), Vimeo, Bluesky, Threads, Pinterest, Douyin, Xiaohongshu</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="absmiddle" alt="Bilibili" /></td>
+    <td valign="middle"><b>Bilibili (signed in)</b></td>
+    <td valign="middle">4K, HDR, Dolby Vision, Hi-Res lossless, and Dolby Atmos depending on your subscription. Danmaku in XML, ASS, or JSON, NFO files for Kodi and Jellyfin, custom naming templates, and 14 URL kinds (video, bangumi, cheese courses, space, favorites, collection, series, popular week, watch later, history, festival).</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="absmiddle" alt="Image galleries" /></td>
+    <td valign="middle"><b>Image galleries</b></td>
+    <td valign="middle">Galleries and profiles from 250+ sites via gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono, and more)</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="absmiddle" alt="Bulk and Nami" /></td>
+    <td valign="middle"><b>Bulk and Nami</b></td>
+    <td valign="middle">Paste multiple URLs or load a <code>.txt</code> file. The built-in Nami archiver handles profile and bulk downloads across supported platforms (including Instagram, TikTok, X, and Facebook) with checkpoints, filters, cookies, and archive deduplication.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="18" height="18" align="absmiddle" alt="Files and transfer" /></td>
+    <td valign="middle"><b>Files and transfer</b></td>
+    <td valign="middle"><code>.torrent</code> files and magnet links via <code>librqbit</code>, direct HTTP files, HLS and DASH manifests, and peer-to-peer file transfer between two LibreGet installs using a word code</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="absmiddle" alt="Telegram" /></td>
+    <td valign="middle"><b>Telegram</b></td>
+    <td valign="middle">Photos, videos, files, and audio from channels and groups you belong to, saved into <code>{download_dir}/LibreGram/{channel_name}/</code> through the embedded Telegram plugin</td>
+  </tr>
+</table>
 
 Reusable settings include default quality, audio-only format (MP3, M4A, Opus, FLAC, or WAV), subtitle languages and format (SRT, VTT, ASS, embedded or sidecar), thumbnail and metadata embedding, filename template, organize by platform, skip existing files, split by chapters, speed limit, concurrent downloads, and proxy. Rules route matching channels or hosts to a chosen folder and quality. Followed channels check for new uploads in the background and can download them automatically.
 
@@ -290,7 +322,7 @@ Status labels: no label means ready, *beta* means working but not tested across 
   </tr>
 </table>
 
-### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube (11)
+### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="absmiddle" alt="YouTube" /> YouTube (11)
 
 - **Download video.** Paste a link and pick quality, format, and subtitles using the Home engine.
 - **Metadata.** Save info, description, and thumbnail without the video.
@@ -304,7 +336,7 @@ Status labels: no label means ready, *beta* means working but not tested across 
 - **Real thumbnail.** Inspect CDN frames at 25%, 50%, and 75% instead of the uploaded cover.
 - **Force H.264.** Guide for the browser extension switch that keeps YouTube on H.264 instead of VP9 or AV1.
 
-### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Speech and subtitles" /> Speech and subtitles (8)
+### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="Speech and subtitles" /> Speech and subtitles (8)
 
 - **Transcribe.** Convert audio or video to subtitles offline with whisper.cpp. Models download on demand, with Metal acceleration on macOS.
 - **Text to speech.** Generate speech using Microsoft Edge voices with a synced subtitle file.
@@ -313,7 +345,7 @@ Status labels: no label means ready, *beta* means working but not tested across 
 - **Clone a voice**, **Design a voice**, and **Isolate vocals.** Connect to a local VoiceStudio instance. *beta*
 - **Dictation.** Press a global hotkey, speak, and type whisper output at the cursor. *beta*
 
-### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="Video editing" /> Video editing (14)
+### <img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="20" height="20" align="absmiddle" alt="Video editing" /> Video editing (14)
 
 - **Cut a clip.** Trim a section from a local video file and send the output to the Downloads queue.
 - **Convert.** Change container, codec, or resolution, or compress through the Convert plugin.
@@ -329,12 +361,12 @@ Status labels: no label means ready, *beta* means working but not tested across 
 - **Record screen.** Capture screen and system audio with FFmpeg and a replay buffer. *beta* (Unavailable in the Ubuntu 22.04 x86_64 release build.)
 - **Timeline editor.** Placeholder tile. *planned*
 
-### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="Audio" /> Audio (2)
+### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="Audio" /> Audio (2)
 
 - **Normalize loudness.** Two-pass EBU R128 loudness normalization.
 - **Remove noise.** Reduce hiss, fan, and room noise locally with RNNoise.
 
-### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram (24)
+### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="absmiddle" alt="Instagram" /> Instagram (24)
 
 Runs with your Instagram session captured by the browser extension. Reads are paced, and write actions stop when a rate limit appears.
 
@@ -363,7 +395,7 @@ Runs with your Instagram session captured by the browser extension. Reads are pa
 - **Publish.** Upload a photo, carousel, reel, video, or story via session or Graph API. *beta*
 - **Schedule posts.** Queue posts for scheduled times while LibreGet stays open. *beta*
 
-### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter (10)
+### <picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.simpleicons.org/x/FFFFFF" /><img src="https://cdn.simpleicons.org/x/000000" width="20" height="20" align="absmiddle" alt="X" /></picture> X / Twitter (10)
 
 Public data uses the FxTwitter API without login. Private data (bookmarks, follow lists, and Grok on X) uses your X session from the cookie manager.
 
@@ -378,13 +410,13 @@ Public data uses the FxTwitter API without login. Private data (bookmarks, follo
 - **Your X archive.** Parse the official data zip offline (stats, top posts, likes, follow lists).
 - **Grok.** Query Grok with live X search or summarize threads through the xAI API or your X session. *beta*
 
-### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit (3)
+### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="absmiddle" alt="Reddit" /> Reddit (3)
 
 - **Download post.** Save v.redd.it video with audio, galleries, single images, and external links.
 - **Archive thread.** Save a post and comments as Markdown, HTML, and raw JSON.
 - **Read my data export.** Summarize the official Reddit data zip offline.
 
-### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest (10)
+### <img src="https://cdn.simpleicons.org/pinterest/E60023" width="20" height="20" align="absmiddle" alt="Pinterest" /> Pinterest (10)
 
 Public pins and boards work without login. Cookies are required only for secret boards and unsaving pins.
 
@@ -399,30 +431,30 @@ Public pins and boards work without login. Cookies are required only for secret 
 - **Offline gallery, PDF, CSV.** Export a board as searchable HTML, a PDF moodboard, or CSV.
 - **Keyword ideas.** Pull search suggestions, refinements, and common terms from top pins.
 
-### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch (2)
+### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="absmiddle" alt="Twitch" /> Twitch (2)
 
 - **Emote pack.** Download channel emotes and badges from Twitch, BTTV, FFZ, and 7TV grouped by provider.
 - **VOD chat.** Export VOD or clip chat replay as JSON, CSV, and subtitles with activity peaks marked.
 
-### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili (2)
+### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="absmiddle" alt="Bilibili" /> Bilibili (2)
 
 Video downloads live on the Home screen. These two tools handle danmaku comments.
 
 - **Danmaku export.** Save danmaku as XML, ASS, or JSON without downloading the video.
 - **Burn danmaku.** Render comments onto a local clip and export an MP4.
 
-### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify (2)
+### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="absmiddle" alt="Spotify" /> Spotify (2)
 
 - **Themes and colors.** Apply Spicetify themes to the Spotify desktop client. *beta*
 - **Extensions.** Install Spicetify extensions and Marketplace custom apps. *beta*
 
-### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Music" /> Music (3)
+### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="Music" /> Music (3)
 
 - **Playlist to M3U.** Match an exported playlist against local audio files and write `.m3u8` and `.pls`.
 - **Synced lyrics.** Fetch lyrics from LRCLIB and save `.lrc` files beside each track.
 - **Spotify history.** Inspect your full Spotify data export offline.
 
-### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%232E8CE6" width="20" height="20" align="absmiddle" alt="LinkedIn" /> LinkedIn (4)
 
 Parses the official LinkedIn data export archive locally without logging in.
 
@@ -431,13 +463,13 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Messages.** Browse conversations and export them to local files.
 - **Profile score.** Check profile completeness offline.
 
-### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="Games" /> Games (3)
+### <img src="https://api.iconify.design/ph/game-controller.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="Games" /> Games (3)
 
 - **Switch album.** Import screenshots and clips from a Nintendo Switch SD card, named by game and date.
 - **Clip organizer.** Sort Game Bar, ShadowPlay, OBS, and Steam captures into folders by game.
 - **Runs on Linux?** Check ProtonDB compatibility tiers for one game or your Steam library.
 
-### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF (13)
+### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23F04850" width="20" height="20" align="absmiddle" alt="PDF" /> PDF (13)
 
 - **Merge.** Combine multiple PDFs in custom order.
 - **Split.** Extract pages or split a PDF into separate files.
@@ -453,7 +485,7 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Safe PDF.** Rasterize pages to strip scripts and forms.
 - **PDF to Markdown.** Export structured Markdown with headings, lists, and tables.
 
-### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Documents" /> Documents (5)
+### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="Documents" /> Documents (5)
 
 - **SlideShare to PDF.** Download SlideShare slides and combine them into one PDF.
 - **Google Docs export.** Export public Docs, Slides, and Sheets as PDF, DOCX, PPTX, or XLSX.
@@ -461,7 +493,7 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Image galleries.** Download galleries and profiles from 250+ sites via gallery-dl.
 - **Scribd.** Placeholder tile. *planned*
 
-### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="Images" /> Images (9)
+### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="absmiddle" alt="Images" /> Images (9)
 
 - **Upscale.** Run Real-ESRGAN on a Vulkan GPU at 2x, 3x, or 4x. *beta*
 - **Resize images.** Batch resize by width, height, fit, or percent with optional format conversion.
@@ -473,7 +505,7 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Spritesheet.** Slice sheets into frames, pack frames with an atlas, or batch resize.
 - **OCR.** Extract text from images and slides. *beta*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="System" /> System (10, Windows-only tools noted)
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="absmiddle" alt="System" /> System (10, Windows-only tools noted)
 
 - **Clean caches.** Scan temp files, logs, and app caches per OS and review before deleting.
 - **Disk analyzer.** Inspect storage with a treemap and largest-files list, with send-to-trash support.
@@ -486,7 +518,7 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Registry cleaner.** Scan orphaned entries and write a `.reg` backup before removal. Windows only. *beta*
 - **Software updater.** Update programs in bulk through winget, Chocolatey, and Scoop. Windows only. *beta*
 
-### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="Files" /> Files (5)
+### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="20" height="20" align="absmiddle" alt="Files" /> Files (5)
 
 - **Duplicates.** Find byte-identical files by hash.
 - **Bulk rename.** Preview regex, counter, and case renames before applying.
@@ -494,20 +526,20 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **Find files.** Search via Everything on Windows, Spotlight on macOS, or fd on Linux.
 - **Keep awake.** Prevent system sleep during long tasks.
 
-### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Downloads" /> Downloads (2)
+### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="Downloads" /> Downloads (2)
 
 - **Accelerated download.** Download large files with up to 16 connections, resume, and checksums via aria2.
 - **HLS / DASH manifest.** Save `.m3u8` or `.mpd` streams to MP4 with FFmpeg, custom Referer, and cookies.
 
-### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="Automation" /> Automation (1)
+### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Automation" /> Automation (1)
 
 - **Auto clicker.** Automated clicking with configurable speed, global hotkey, limits, and random intervals. *beta*
 
-### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="Phone" /> Phone (1)
+### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Phone" /> Phone (1)
 
 - **Send to phone.** Send files, links, and text to a paired KDE Connect device.
 
-### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="AI" /> AI (6)
+### <img src="https://api.iconify.design/ph/sparkle.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="AI" /> AI (6)
 
 - **Compare prices.** Compare LLM pricing across providers using LiteLLM and models.dev data.
 - **AI spending.** Track local AI spending by day, model, and task.
@@ -516,7 +548,7 @@ Parses the official LinkedIn data export archive locally without logging in.
 - **API keys.** Store keys and accounts locally, test connections, check balances (OpenRouter, DeepSeek, SiliconFlow, New API), and export configs to Claude Code, Codex, Cherry Studio, opencode, or `.env`.
 - **MCP server.** Expose 37 LibreGet tools over the Model Context Protocol on the local bridge behind the extension pairing token. See [MCP server for AI agents](#mcp-server-for-ai-agents). *beta*
 
-### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF and analysis" /> CTF and analysis (6)
+### <img src="https://api.iconify.design/ph/sword.svg?color=%238B949E" width="20" height="20" align="absmiddle" alt="CTF and analysis" /> CTF and analysis (6)
 
 Offline utilities for hash checks, file inspection, and classic cipher puzzles.
 
@@ -558,15 +590,15 @@ The three core plugins live in `src-tauri/plugins/` and compile directly into th
   <img src="assets/readme/marketplace.webp" alt="LibreGet Marketplace listing Media Converter v1.0.3, Course Downloader v1.4.1, and Telegram Downloader v1.2.1 with author, description, enable switches, and Uninstall buttons" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses (`v1.4.1`)
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Courses" /> Courses (`v1.4.1`)
 
 Supports **Hotmart**, **Udemy**, **Kiwify**, and **Skool**. Sign in through the in-app webview, extension cookies, or credentials where supported. Hotmart supports OIDC login (with `check_token` fallback) and lists free products, club-only access, and external links. Udemy displays the outline for section selection and DRM lecture counts before starting, converts VTT captions to SRT, checks HLS for higher resolutions, trims trailing zero bytes before resuming partial files, and downloads course resources. DRM-protected lectures are skipped and reported.
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram (`v1.2.1`)
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="absmiddle" alt="Telegram" /> Telegram (`v1.2.1`)
 
 Sign in with a QR code or phone number. Browse joined channels and groups, filter by photo, video, document, or audio, search files, and download individual items or batches with progress tracking. Files save to `{download_dir}/LibreGram/{channel_name}/`.
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert (`v1.0.3`)
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Convert" /> Convert (`v1.0.3`)
 
 Offline FFmpeg conversion for video and audio (container, codec, resolution, bitrate, and compression) with GPU hardware acceleration when supported by the system.
 

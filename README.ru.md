@@ -124,22 +124,22 @@ yt-dlp, FFmpeg, aria2 и gallery-dl устанавливаются и обнов
   </tr>
   <tr>
     <td><b>Windows 10 / 11</b></td>
-    <td><code>LibreGet_x.y.z_x64-setup.exe</code> (установщик)<br/><code>libreget_x.y.z_x64-portable.exe</code> (без установки)<br/><code>LibreGet_x.y.z_x64_en-US.msi</code> (MSI-пакет)</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64-setup.exe"><code>LibreGet_1.0.2_x64-setup.exe</code></a> (установщик)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/libreget_1.0.2_x64-portable.exe"><code>libreget_1.0.2_x64-portable.exe</code></a> (без установки)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64_en-US.msi"><code>LibreGet_1.0.2_x64_en-US.msi</code></a> (MSI-пакет)</td>
     <td><code>winget install -e --id OpenSelena.LibreGet</code></td>
   </tr>
   <tr>
     <td><b>macOS 10.15+</b></td>
-    <td><code>LibreGet_x.y.z_aarch64.dmg</code> (Apple Silicon)<br/><code>LibreGet_x.y.z_x64.dmg</code> (Intel)</td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.dmg"><code>LibreGet_1.0.2_aarch64.dmg</code></a> (Apple Silicon)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_x64.dmg"><code>LibreGet_1.0.2_x64.dmg</code></a> (Intel)</td>
     <td><code>brew install --cask OpenSelena/tap/libreget</code></td>
   </tr>
   <tr>
     <td><b>Linux</b></td>
-    <td><code>LibreGet_x.y.z_amd64.deb</code>, <code>LibreGet_x.y.z_arm64.deb</code> (Debian, Ubuntu)<br/><code>LibreGet-x.y.z-1.x86_64.rpm</code>, <code>LibreGet-x.y.z-1.aarch64.rpm</code> (Fedora, openSUSE, семейство RHEL)<br/><code>LibreGet_x.y.z_amd64.AppImage</code>, <code>LibreGet_x.y.z_aarch64.AppImage</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.deb"><code>LibreGet_1.0.2_amd64.deb</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_arm64.deb"><code>LibreGet_1.0.2_arm64.deb</code></a> (Debian, Ubuntu)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.x86_64.rpm"><code>LibreGet-1.0.2-1.x86_64.rpm</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet-1.0.2-1.aarch64.rpm"><code>LibreGet-1.0.2-1.aarch64.rpm</code></a> (Fedora, openSUSE, семейство RHEL)<br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_amd64.AppImage"><code>LibreGet_1.0.2_amd64.AppImage</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_aarch64.AppImage"><code>LibreGet_1.0.2_aarch64.AppImage</code></a></td>
     <td>AppImage обновляется через соответствующие файлы <code>.zsync</code></td>
   </tr>
   <tr>
     <td><b>Android 8.0+ (API 26+)</b></td>
-    <td><code>LibreGet_x.y.z_android-arm64-v8a.apk</code><br/><code>LibreGet_x.y.z_android-x86_64.apk</code></td>
+    <td><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-arm64-v8a.apk"><code>LibreGet_1.0.2_android-arm64-v8a.apk</code></a><br/><a href="https://github.com/OpenSelena/libreget/releases/download/v1.0.2/LibreGet_1.0.2_android-x86_64.apk"><code>LibreGet_1.0.2_android-x86_64.apk</code></a></td>
     <td>Нативное приложение на Jetpack Compose и Rust (<code>android-native/</code>)</td>
   </tr>
 </table>
@@ -203,15 +203,47 @@ sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav   # Arch
 
 LibreGet использует нативные экстракторы для основных платформ и передаёт остальные [yt-dlp](https://github.com/yt-dlp/yt-dlp) (1 800+ сайтов) и [gallery-dl](https://github.com/mikf/gallery-dl) (250+ галерей).
 
-| Категория | Сайты и форматы |
-|---|---|
-| <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="center" alt="Онлайн-курсы" /> Онлайн-курсы | Hotmart, Udemy, Kiwify и Skool через встроенный плагин Courses. Hotmart использует OIDC-вход (с резервом `check_token`). Udemy поддерживает выбор разделов, подсчёт DRM-уроков, конвертацию VTT в SRT, ресурсы курса и обрезку нулевого хвоста при докачке. |
-| <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="18" height="18" align="center" alt="Видео и аудио" /> Видео и аудио | YouTube (видео, плейлисты, каналы, эфир с начала, главы, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VOD, клипы, эфир), Vimeo, Bluesky, Threads, Pinterest, Douyin, Xiaohongshu |
-| <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="center" alt="Bilibili" /> Bilibili (с входом) | 4K, HDR, Dolby Vision, Hi-Res без потерь и Dolby Atmos согласно подписке. Данмаку в XML, ASS или JSON, NFO для Kodi и Jellyfin, шаблоны имён и 14 типов URL (видео, бангуми, курсы cheese, профиль, избранное, коллекции, серии, недельный топ, посмотреть позже, история, фестиваль). |
-| <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="center" alt="Галереи изображений" /> Галереи изображений | Галереи и профили с 250+ сайтов через gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono и другие) |
-| <img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="center" alt="Пакетно и Nami" /> Пакетно и Nami | Вставьте список ссылок или загрузите `.txt`. Встроенный архиватор Nami скачивает профили и пакеты (включая Instagram, TikTok, X и Facebook) с контрольными точками, фильтрами, cookies и дедупликацией по архиву. |
-| <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="18" height="18" align="center" alt="Файлы и передача" /> Файлы и передача | Файлы `.torrent` и magnet-ссылки через `librqbit`, прямые HTTP-файлы, манифесты HLS и DASH и P2P-передача файлов между двумя установками LibreGet по коду из слов |
-| <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="center" alt="Telegram" /> Telegram | Фото, видео, файлы и аудио из ваших каналов и групп, сохраняемые в `{download_dir}/LibreGram/{channel_name}/` через встроенный плагин Telegram |
+<table>
+  <tr>
+    <th align="left" colspan="2">Категория</th>
+    <th align="left">Сайты и форматы</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="18" height="18" align="absmiddle" alt="Онлайн-курсы" /></td>
+    <td valign="middle"><b>Онлайн-курсы</b></td>
+    <td valign="middle">Hotmart, Udemy, Kiwify и Skool через встроенный плагин Courses. Hotmart использует OIDC-вход (с резервом <code>check_token</code>). Udemy поддерживает выбор разделов, подсчёт DRM-уроков, конвертацию VTT в SRT, ресурсы курса и обрезку нулевого хвоста при докачке.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="18" height="18" align="absmiddle" alt="Видео и аудио" /></td>
+    <td valign="middle"><b>Видео и аудио</b></td>
+    <td valign="middle">YouTube (видео, плейлисты, каналы, эфир с начала, главы, SponsorBlock), Instagram, TikTok, X/Twitter, Reddit, Twitch (VOD, клипы, эфир), Vimeo, Bluesky, Threads, Pinterest, Douyin, Xiaohongshu</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="18" height="18" align="absmiddle" alt="Bilibili" /></td>
+    <td valign="middle"><b>Bilibili (с входом)</b></td>
+    <td valign="middle">4K, HDR, Dolby Vision, Hi-Res без потерь и Dolby Atmos согласно подписке. Данмаку в XML, ASS или JSON, NFO для Kodi и Jellyfin, шаблоны имён и 14 типов URL (видео, бангуми, курсы cheese, профиль, избранное, коллекции, серии, недельный топ, посмотреть позже, история, фестиваль).</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="18" height="18" align="absmiddle" alt="Галереи изображений" /></td>
+    <td valign="middle"><b>Галереи изображений</b></td>
+    <td valign="middle">Галереи и профили с 250+ сайтов через gallery-dl (DeviantArt, Pixiv, ArtStation, Flickr, Tumblr, Imgur, Kemono и другие)</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/stack.svg?color=%23FFB340" width="18" height="18" align="absmiddle" alt="Пакетно и Nami" /></td>
+    <td valign="middle"><b>Пакетно и Nami</b></td>
+    <td valign="middle">Вставьте список ссылок или загрузите <code>.txt</code>. Встроенный архиватор Nami скачивает профили и пакеты (включая Instagram, TikTok, X и Facebook) с контрольными точками, фильтрами, cookies и дедупликацией по архиву.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="18" height="18" align="absmiddle" alt="Файлы и передача" /></td>
+    <td valign="middle"><b>Файлы и передача</b></td>
+    <td valign="middle">Файлы <code>.torrent</code> и magnet-ссылки через <code>librqbit</code>, прямые HTTP-файлы, манифесты HLS и DASH и P2P-передача файлов между двумя установками LibreGet по коду из слов</td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle" width="36"><img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="18" height="18" align="absmiddle" alt="Telegram" /></td>
+    <td valign="middle"><b>Telegram</b></td>
+    <td valign="middle">Фото, видео, файлы и аудио из ваших каналов и групп, сохраняемые в <code>{download_dir}/LibreGram/{channel_name}/</code> через встроенный плагин Telegram</td>
+  </tr>
+</table>
 
 Доступны постоянные параметры: качество по умолчанию, формат аудио (MP3, M4A, Opus, FLAC, WAV), языки и формат субтитров (SRT, VTT, ASS, встроенные или рядом), встраивание обложки и метаданных, шаблон имени, сортировка по платформам, пропуск существующих, деление по главам, лимит скорости, число параллельных загрузок и прокси. Правила направляют каналы и хосты в выбранную папку и качество. Отслеживаемые каналы проверяются в фоне и могут качать новинки автоматически.
 
@@ -290,7 +322,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
   </tr>
 </table>
 
-### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="center" alt="YouTube" /> YouTube (11)
+### <img src="https://cdn.simpleicons.org/youtube/FF0000" width="20" height="20" align="absmiddle" alt="YouTube" /> YouTube (11)
 
 - **Скачать видео.** Тот же движок, что на главном экране, с выбором качества, формата и субтитров.
 - **Метаданные.** Сохраняет описание, сведения и обложку без видео.
@@ -304,7 +336,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Настоящая обложка.** Кадры CDN на 25%, 50% и 75%.
 - **Принудительно H.264.** Подсказка по переключателю расширения для удержания H.264 вместо VP9/AV1.
 
-### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Речь и субтитры" /> Речь и субтитры (8)
+### <img src="https://api.iconify.design/ph/waveform.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="Речь и субтитры" /> Речь и субтитры (8)
 
 - **Распознавание речи.** Офлайн-субтитры через whisper.cpp (модели скачиваются по запросу, Metal на macOS).
 - **Текст в речь.** Голоса Microsoft Edge с синхронными субтитрами.
@@ -313,7 +345,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Клонирование голоса**, **Дизайн голоса** и **Выделение вокала.** Подключение к локальному VoiceStudio. *бета*
 - **Диктовка.** Глобальная клавиша и ввод распознанного whisper текста в позицию курсора. *бета*
 
-### <img src="https://api.iconify.design/ph/film-slate.svg?color=%238E3FD8" width="20" height="20" align="center" alt="Видеомонтаж" /> Видеомонтаж (14)
+### <img src="https://api.iconify.design/ph/film-slate.svg?color=%23A05BF0" width="20" height="20" align="absmiddle" alt="Видеомонтаж" /> Видеомонтаж (14)
 
 - **Вырезать клип.** Обрезка локального видео с отправкой результата в очередь.
 - **Конвертировать.** Смена контейнера, кодека или разрешения через плагин Convert.
@@ -329,12 +361,12 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Запись экрана.** Запись экрана и звука через FFmpeg с буфером повтора. *бета* (Недоступно в сборке Ubuntu 22.04 x86_64.)
 - **Редактор таймлайна.** Плитка-заглушка. *в планах*
 
-### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23E0203F" width="20" height="20" align="center" alt="Аудио" /> Аудио (2)
+### <img src="https://api.iconify.design/ph/speaker-high.svg?color=%23F0405A" width="20" height="20" align="absmiddle" alt="Аудио" /> Аудио (2)
 
 - **Нормализация громкости.** Двухпроходный EBU R128.
 - **Подавление шума.** Локальное снижение шипения и шума через RNNoise.
 
-### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="center" alt="Instagram" /> Instagram (24)
+### <img src="https://cdn.simpleicons.org/instagram/E4405F" width="20" height="20" align="absmiddle" alt="Instagram" /> Instagram (24)
 
 Работает через сессию Instagram из расширения. Чтение идёт с задержками, запись останавливается при лимите запросов.
 
@@ -363,7 +395,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Публикация.** Фото, карусель, рилс, видео или история через сессию или Graph API. *бета*
 - **Планирование.** Очередь публикаций, пока LibreGet открыт. *бета*
 
-### <img src="https://cdn.simpleicons.org/x/000000/ffffff" width="20" height="20" align="center" alt="X" /> X / Twitter (10)
+### <picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.simpleicons.org/x/FFFFFF" /><img src="https://cdn.simpleicons.org/x/000000" width="20" height="20" align="absmiddle" alt="X" /></picture> X / Twitter (10)
 
 Публичные данные идут через FxTwitter API без входа. Приватные (закладки, подписки, Grok в X) используют сессию из менеджера cookies.
 
@@ -378,13 +410,13 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Ваш архив X.** Офлайн-разбор официального ZIP.
 - **Grok.** Запросы с живым поиском по X или резюме тредов через xAI API либо сессию X. *бета*
 
-### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="center" alt="Reddit" /> Reddit (3)
+### <img src="https://cdn.simpleicons.org/reddit/FF4500" width="20" height="20" align="absmiddle" alt="Reddit" /> Reddit (3)
 
 - **Скачать пост.** Видео v.redd.it со звуком, галереи, одиночные изображения и внешние ссылки.
 - **Архив треда.** Пост и комментарии в Markdown, HTML и JSON.
 - **Чтение экспорта данных.** Офлайн-сводка официального ZIP Reddit.
 
-### <img src="https://cdn.simpleicons.org/pinterest/BD081C" width="20" height="20" align="center" alt="Pinterest" /> Pinterest (10)
+### <img src="https://cdn.simpleicons.org/pinterest/E60023" width="20" height="20" align="absmiddle" alt="Pinterest" /> Pinterest (10)
 
 Публичные пины и доски работают без входа. Cookies нужны только для секретных досок и снятия сохранения.
 
@@ -399,30 +431,30 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Офлайн-галерея, PDF, CSV.** HTML-галерея с поиском, PDF-мудборд или таблица.
 - **Идеи ключевых слов.** Подсказки, уточнения и частые термины.
 
-### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="center" alt="Twitch" /> Twitch (2)
+### <img src="https://cdn.simpleicons.org/twitch/9146FF" width="20" height="20" align="absmiddle" alt="Twitch" /> Twitch (2)
 
 - **Пакет эмоутов.** Эмоуты и значки Twitch, BTTV, FFZ и 7TV по провайдерам.
 - **Чат VOD.** Повтор чата в JSON, CSV и субтитрах с отметками пиков активности.
 
-### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="center" alt="Bilibili" /> Bilibili (2)
+### <img src="https://cdn.simpleicons.org/bilibili/00A1D6" width="20" height="20" align="absmiddle" alt="Bilibili" /> Bilibili (2)
 
 Видео загружается с главного экрана. Здесь находятся два инструмента для данмаку.
 
 - **Экспорт данмаку.** XML, ASS или JSON без загрузки видео.
 - **Вшивание данмаку.** Наложение комментариев на локальный клип в MP4.
 
-### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="center" alt="Spotify" /> Spotify (2)
+### <img src="https://cdn.simpleicons.org/spotify/1DB954" width="20" height="20" align="absmiddle" alt="Spotify" /> Spotify (2)
 
 - **Темы и цвета.** Темы Spicetify для десктопного клиента Spotify. *бета*
 - **Расширения.** Установка расширений и приложений Spicetify Marketplace. *бета*
 
-### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="center" alt="Музыка" /> Музыка (3)
+### <img src="https://api.iconify.design/ph/music-notes.svg?color=%23FF5E7A" width="20" height="20" align="absmiddle" alt="Музыка" /> Музыка (3)
 
 - **Плейлист в M3U.** Сопоставление экспортированного плейлиста с локальными файлами и запись `.m3u8` / `.pls`.
 - **Синхронные тексты.** Получение текстов с LRCLIB и сохранение `.lrc` рядом с треком.
 - **История Spotify.** Офлайн-просмотр полного экспорта данных Spotify.
 
-### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%230A66C2" width="20" height="20" align="center" alt="LinkedIn" /> LinkedIn (4)
+### <img src="https://api.iconify.design/simple-icons/linkedin.svg?color=%232E8CE6" width="20" height="20" align="absmiddle" alt="LinkedIn" /> LinkedIn (4)
 
 Офлайн-разбор официального архива экспорта LinkedIn без входа.
 
@@ -431,13 +463,13 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Сообщения.** Просмотр диалогов и локальный экспорт.
 - **Оценка профиля.** Проверка полноты офлайн.
 
-### <img src="https://api.iconify.design/ph/game-controller.svg?color=%233D5BF0" width="20" height="20" align="center" alt="Игры" /> Игры (3)
+### <img src="https://api.iconify.design/ph/game-controller.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="Игры" /> Игры (3)
 
 - **Альбом Switch.** Импорт скриншотов и клипов с SD-карты Nintendo Switch с именами по игре и дате.
 - **Организатор клипов.** Сортировка записей Game Bar, ShadowPlay, OBS и Steam по папкам игр.
 - **Запустится на Linux?** Рейтинг ProtonDB для игры или всей библиотеки Steam.
 
-### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23E0303A" width="20" height="20" align="center" alt="PDF" /> PDF (13)
+### <img src="https://api.iconify.design/ph/file-pdf.svg?color=%23F04850" width="20" height="20" align="absmiddle" alt="PDF" /> PDF (13)
 
 - **Объединить.** Склейка PDF в заданном порядке.
 - **Разделить.** Извлечение страниц или разбиение на файлы.
@@ -453,7 +485,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Безопасный PDF.** Растеризация страниц для удаления скриптов и форм.
 - **PDF в Markdown.** Экспорт заголовков, списков и таблиц.
 
-### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Документы" /> Документы (5)
+### <img src="https://api.iconify.design/ph/file-text.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="Документы" /> Документы (5)
 
 - **SlideShare в PDF.** Скачивание слайдов и сборка в один PDF.
 - **Экспорт Google Docs.** Публичные Docs, Slides и Sheets в PDF, DOCX, PPTX или XLSX.
@@ -461,7 +493,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Галереи изображений.** 250+ сайтов через gallery-dl.
 - **Scribd.** Плитка-заглушка. *в планах*
 
-### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="center" alt="Изображения" /> Изображения (9)
+### <img src="https://api.iconify.design/ph/images.svg?color=%23E0A800" width="20" height="20" align="absmiddle" alt="Изображения" /> Изображения (9)
 
 - **Увеличение.** Real-ESRGAN на Vulkan GPU (2x, 3x, 4x). *бета*
 - **Изменение размера.** Пакетное масштабирование и конвертация формата.
@@ -473,7 +505,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Спрайт-лист.** Нарезка, упаковка с атласом и пакетное изменение размера.
 - **OCR.** Извлечение текста из изображений и слайдов. *бета*
 
-### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="center" alt="Система" /> Система (10, только для Windows отмечены)
+### <img src="https://api.iconify.design/ph/broom.svg?color=%231A9EB5" width="20" height="20" align="absmiddle" alt="Система" /> Система (10, только для Windows отмечены)
 
 - **Очистка кэшей.** Просмотр временных файлов, логов и кэшей перед удалением.
 - **Анализ диска.** Карта-дерево, крупные файлы и отправка в корзину.
@@ -486,7 +518,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Очистка реестра.** Поиск осиротевших записей и резервная копия `.reg`. Только Windows. *бета*
 - **Обновление ПО.** Пакетное обновление через winget, Chocolatey и Scoop. Только Windows. *бета*
 
-### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23A66A24" width="20" height="20" align="center" alt="Файлы" /> Файлы (5)
+### <img src="https://api.iconify.design/ph/folder-simple.svg?color=%23C8842E" width="20" height="20" align="absmiddle" alt="Файлы" /> Файлы (5)
 
 - **Дубликаты.** Побайтово одинаковые файлы по хешу.
 - **Массовое переименование.** Предпросмотр regex, счётчиков и регистра.
@@ -494,20 +526,20 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **Поиск файлов.** Everything на Windows, Spotlight на macOS, fd на Linux.
 - **Предотвращение сна.** Защита от засыпания во время долгих задач.
 
-### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="center" alt="Загрузки" /> Загрузки (2)
+### <img src="https://api.iconify.design/ph/cloud-arrow-down.svg?color=%231E6FE8" width="20" height="20" align="absmiddle" alt="Загрузки" /> Загрузки (2)
 
 - **Ускоренная загрузка.** До 16 соединений, докачка и контрольные суммы через aria2.
 - **Манифест HLS / DASH.** Сохранение `.m3u8` / `.mpd` в MP4 с FFmpeg, Referer и cookies.
 
-### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="center" alt="Автоматизация" /> Автоматизация (1)
+### <img src="https://api.iconify.design/ph/cursor-click.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Автоматизация" /> Автоматизация (1)
 
 - **Авто-кликер.** Скорость, горячая клавиша, лимиты и случайные интервалы. *бета*
 
-### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="center" alt="Телефон" /> Телефон (1)
+### <img src="https://api.iconify.design/ph/device-mobile.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Телефон" /> Телефон (1)
 
 - **Отправить на телефон.** Файлы, ссылки и текст на сопряжённое устройство KDE Connect.
 
-### <img src="https://api.iconify.design/ph/sparkle.svg?color=%233D5BF0" width="20" height="20" align="center" alt="ИИ" /> ИИ (6)
+### <img src="https://api.iconify.design/ph/sparkle.svg?color=%235C7CFF" width="20" height="20" align="absmiddle" alt="ИИ" /> ИИ (6)
 
 - **Сравнение цен.** Цены LLM по данным LiteLLM и models.dev.
 - **Расходы на ИИ.** Локальный учёт по дням, моделям и задачам.
@@ -516,7 +548,7 @@ Cookies попадают в **Настройки > Cookies**, где их исп
 - **API-ключи.** Локальное хранилище, тест связи, баланс (OpenRouter, DeepSeek, SiliconFlow, New API) и экспорт в Claude Code, Codex, Cherry Studio, opencode или `.env`.
 - **MCP-сервер.** Публикует 37 инструментов по Model Context Protocol через локальный мост за токеном расширения. См. [MCP-сервер для ИИ-агентов](#mcp-сервер-для-ии-агентов). *бета*
 
-### <img src="https://api.iconify.design/ph/sword.svg?color=%236F6F75" width="20" height="20" align="center" alt="CTF и анализ" /> CTF и анализ (6)
+### <img src="https://api.iconify.design/ph/sword.svg?color=%238B949E" width="20" height="20" align="absmiddle" alt="CTF и анализ" /> CTF и анализ (6)
 
 Офлайн-утилиты для проверки хешей, анализа файлов и классических шифров.
 
@@ -558,15 +590,15 @@ Cookies попадают в **Настройки > Cookies**, где их исп
   <img src="assets/readme/marketplace.webp" alt="Marketplace LibreGet со списком Media Converter v1.0.3, Course Downloader v1.4.1 и Telegram Downloader v1.2.1" width="900" />
 </p>
 
-### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="center" alt="Courses" /> Courses (`v1.4.1`)
+### <img src="https://api.iconify.design/ph/graduation-cap.svg?color=%23F28500" width="20" height="20" align="absmiddle" alt="Courses" /> Courses (`v1.4.1`)
 
 Поддерживает **Hotmart**, **Udemy**, **Kiwify** и **Skool**. Вход через встроенный webview, cookies из расширения или учётные данные там, где поддерживается. Hotmart использует OIDC (с резервом `check_token`) и показывает бесплатные курсы, доступ Club и внешние ссылки. Udemy отображает план курса для выбора разделов и числа DRM-лекций, переводит VTT в SRT, проверяет высокие разрешения HLS, обрезает нулевой хвост при докачке и скачивает материалы курса. Уроки с DRM пропускаются с уведомлением.
 
-### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="center" alt="Telegram" /> Telegram (`v1.2.1`)
+### <img src="https://cdn.simpleicons.org/telegram/2CA5E0" width="20" height="20" align="absmiddle" alt="Telegram" /> Telegram (`v1.2.1`)
 
 Вход по QR-коду или телефону. Просмотр каналов и групп, фильтры по фото, видео, документам и аудио, поиск и загрузка отдельных файлов или пакетов. Файлы сохраняются в `{download_dir}/LibreGram/{channel_name}/`.
 
-### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="center" alt="Convert" /> Convert (`v1.0.3`)
+### <img src="https://api.iconify.design/ph/arrows-clockwise.svg?color=%232AA845" width="20" height="20" align="absmiddle" alt="Convert" /> Convert (`v1.0.3`)
 
 Офлайн-конвертация видео и аудио через FFmpeg (контейнер, кодек, разрешение, битрейт, сжатие) с аппаратным GPU-ускорением при поддержке системой.
 
