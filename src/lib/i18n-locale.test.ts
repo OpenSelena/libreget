@@ -27,6 +27,8 @@ describe("resolveSupportedLocale", () => {
     expect(resolveSupportedLocale("el-GR")).toBe("el");
     expect(resolveSupportedLocale("fa-IR")).toBe("fa");
     expect(resolveSupportedLocale("lo-LA")).toBe("lo");
+    expect(resolveSupportedLocale("tr-TR")).toBe("tr");
+    expect(resolveSupportedLocale("tr")).toBe("tr");
     expect(resolveSupportedLocale("en-US")).toBe("en");
     expect(resolveSupportedLocale("en-GB")).toBe("en");
   });

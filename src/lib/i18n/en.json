@@ -3692,7 +3692,8 @@
       "lang_es": "Español",
       "lang_el": "Ελληνικά",
       "lang_fa": "فارسی",
-      "lang_lo": "ລາວ"
+      "lang_lo": "ລາວ",
+      "lang_tr": "Türkçe"
     },
     "download": {
       "default_output_dir": "Default folder",

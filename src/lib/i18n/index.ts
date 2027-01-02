@@ -72,6 +72,11 @@ const config = {
       key: "",
       loader: async () => (await import("./lo.json")).default,
     },
+    {
+      locale: "tr",
+      key: "",
+      loader: async () => (await import("./tr.json")).default,
+    },
   ],
 };
 
@@ -90,6 +95,7 @@ export const SUPPORTED_LOCALES = [
   "es",
   "fa",
   "lo",
+  "tr",
 ] as const;
 
 export function resolveSupportedLocale(lang: string | null | undefined): string | null {

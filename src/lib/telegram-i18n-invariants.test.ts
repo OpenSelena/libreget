@@ -15,6 +15,7 @@ const LOCALES = [
   "es",
   "fa",
   "lo",
+  "tr",
 ];
 
 const BANNED_HARDCODED_PORTUGUESE_STRINGS = [
@@ -54,7 +55,7 @@ describe("Telegram i18n Invariants & Safety Net", () => {
   const i18nDir = path.resolve(__dirname, "i18n");
   const enData = JSON.parse(fs.readFileSync(path.join(i18nDir, "en.json"), "utf8"));
 
-  it("enforces 100% key parity across all 12 locale files with en.json", () => {
+  it("enforces 100% key parity across all 13 locale files with en.json", () => {
     function collectKeys(obj: any, prefix = "", targetSet: Set<string>): void {
       for (const k of Object.keys(obj)) {
         const full = prefix ? `${prefix}.${k}` : k;
