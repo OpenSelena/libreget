@@ -1,6 +1,7 @@
 {
   "error": {
     "cause": {
+      "bot_check": "Sign in to confirm you're not a bot.",
       "po_token_required": "YouTube запросил токен подтверждения происхождения (PO token), прежде чем отдать это видео.",
       "sabr_only": "YouTube предложил только потоки, которые этот плеер пока не умеет сохранять.",
       "rate_limited": "Сайт ограничивает частоту загрузок с вашего подключения.",

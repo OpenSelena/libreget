@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use serde::Serialize;
 
+use crate::core::errors::{is_bot_check, BOT_CHECK_MESSAGE};
 use crate::core::log_hook;
 use crate::models::media::{DownloadResult, FormatInfo};
 use crate::models::progress::{ProgressUpdate, StreamInfo};
@@ -5275,6 +5276,9 @@ pub(crate) fn is_terminal_ytdlp_error(stderr_lower: &str) -> bool {
 }
 
 fn translate_ytdlp_error(stderr: &str) -> anyhow::Error {
+    if is_bot_check(stderr) {
+        return anyhow!(BOT_CHECK_MESSAGE);
+    }
     let lower = stderr.to_lowercase();
 
     if lower.contains("errno 22")
@@ -6441,6 +6445,34 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  yt-dlp.exe\n\
     #[test]
     fn extract_id_non_youtube() {
         assert_eq!(extract_id_from_url("https://vimeo.com/123456"), None);
+    }
+
+    #[test]
+    fn translate_bot_check_without_exposing_extractor_details() {
+        for wording in ["you're", "you’re", "you are"] {
+            let stderr = format!(
+                "WARNING: HTTP Error 403\nERROR: [youtube] abc: Sign in to confirm {wording} not a bot. Use --cookies-from-browser https://example.invalid/?token=test"
+            );
+            let msg = translate_ytdlp_error(&stderr).to_string();
+            assert_eq!(msg, "Sign in to confirm you're not a bot.");
+            assert_eq!(
+                crate::core::errors::classify_download_error(&msg),
+                ("auth_required", BOT_CHECK_MESSAGE)
+            );
+        }
+    }
+
+    #[test]
+    fn distinguish_bot_check_from_other_sign_in_prompts() {
+        for error in [
+            "ERROR: [youtube] abc: Sign in to confirm your age",
+            "ERROR: Login required",
+            "WARNING: Sign in to confirm you're not a bot\nERROR: Login required",
+        ] {
+            assert!(translate_ytdlp_error(error)
+                .to_string()
+                .contains("requires login"));
+        }
     }
 
     #[test]

@@ -13,6 +13,21 @@ pub fn is_link_expired_error(error: &str) -> bool {
         || lower.contains("expired link")
 }
 
+pub const BOT_CHECK_MESSAGE: &str = "Sign in to confirm you're not a bot.";
+
+/// Prefer the final yt-dlp error over warnings from earlier extraction attempts.
+pub fn is_bot_check(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    let error = lower
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with("error:"))
+        .unwrap_or(&lower);
+    error.contains("sign in to confirm you're not a bot")
+        || error.contains("sign in to confirm you’re not a bot")
+        || error.contains("sign in to confirm you are not a bot")
+}
+
 /// Categorias que não adianta tentar de novo: a fonte está quebrada ou o
 /// pós-processamento falhou por falta de dados, não por azar de rede.
 pub fn is_terminal_category(category: &str) -> bool {
@@ -63,6 +78,10 @@ pub fn classify_download_error(error: &str) -> (&str, &str) {
     // vai abrir de novo.
     if is_link_expired_error(error) {
         return ("link_expired", LINK_EXPIRED_MESSAGE);
+    }
+
+    if is_bot_check(error) {
+        return ("auth_required", BOT_CHECK_MESSAGE);
     }
 
     // 5xx e temporaire por definicao: diferente de 403/404, tentar de novo

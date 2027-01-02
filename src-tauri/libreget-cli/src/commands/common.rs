@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
+use libreget_core::core::errors::{is_bot_check, BOT_CHECK_MESSAGE};
 use libreget_core::core::http_client;
 use libreget_core::core::registry::PlatformRegistry;
 use libreget_core::core::ytdlp;
@@ -154,6 +155,12 @@ pub async fn resolve_media_info(
             let generic: Arc<dyn PlatformDownloader> = Arc::new(GenericYtdlpDownloader::new());
             match generic.get_media_info(url).await {
                 Ok(info) => Ok((generic, info)),
+                Err(fallback_error)
+                    if is_bot_check(&primary_error.to_string())
+                        || is_bot_check(&fallback_error.to_string()) =>
+                {
+                    Err(anyhow!(BOT_CHECK_MESSAGE))
+                }
                 Err(fallback_error) => Err(fallback_error).with_context(|| {
                     format!(
                         "{} extractor failed first: {}; generic fallback also failed",

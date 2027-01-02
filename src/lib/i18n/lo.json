@@ -1,6 +1,7 @@
 {
   "error": {
     "cause": {
+      "bot_check": "Sign in to confirm you're not a bot.",
       "po_token_required": "YouTube ຮ້ອງຂໍໂທເຄັນຢືນຢັນແຫຼ່ງທີ່ມາ (proof-of-origin) ກ່ອນສົ່ງວິດີໂອນີ້.",
       "sabr_only": "YouTube ສະເໜີພຽງສະຕຣີມທີ່ເຄື່ອງຫຼິ້ນນີ້ຍັງບັນທຶກບໍ່ໄດ້.",
       "rate_limited": "ເວັບໄຊກຳລັງຈຳກັດຄວາມຖີ່ການດາວໂຫຼດຈາກການເຊື່ອມຕໍ່ຂອງທ່ານ.",

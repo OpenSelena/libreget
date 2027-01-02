@@ -2182,7 +2182,9 @@ async fn spawn_download_inner(
                 format!("[libreget] download failed: {}", raw_err),
             );
             let (category, hint) = libreget_core::core::errors::classify_download_error(&raw_err);
-            let user_msg = if category != "unknown" {
+            let user_msg = if hint == libreget_core::core::errors::BOT_CHECK_MESSAGE {
+                hint.to_string()
+            } else if category != "unknown" {
                 format!("{} ({})", hint, raw_err)
             } else {
                 raw_err.clone()

@@ -1,6 +1,7 @@
 {
   "error": {
     "cause": {
+      "bot_check": "Sign in to confirm you're not a bot.",
       "po_token_required": "YouTube 在提供此视频前要求出示来源证明令牌（PO Token）。",
       "sabr_only": "YouTube 只提供了此播放器暂时还无法保存的流。",
       "rate_limited": "该网站正在限制你当前连接的下载频率。",

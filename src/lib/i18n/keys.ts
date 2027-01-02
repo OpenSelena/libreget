@@ -368,6 +368,7 @@ export type TranslationKeys =
   | 'downloads.vop.trim_start'
   | 'downloads.vop.voice_boost'
 
+  | 'error.cause.bot_check'
   | 'error.cause.disk_full'
   | 'error.cause.extractor_outdated'
   | 'error.cause.needs_login'

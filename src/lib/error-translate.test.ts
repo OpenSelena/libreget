@@ -26,6 +26,12 @@ describe("translateBackendError", () => {
   it("strips the 'Failed to get formats:' prefix before matching", () => {
     expect(
       translateBackendError(
+        "Failed to get formats: Sign in to confirm you're not a bot.",
+        mockT,
+      ),
+    ).toBe("T[error.cause.bot_check]");
+    expect(
+      translateBackendError(
         "Failed to get formats: Video unavailable or removed.",
         mockT,
       ),

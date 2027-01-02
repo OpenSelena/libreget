@@ -54,6 +54,14 @@ pub struct Diagnosis {
 /// porque um diagnostico errado manda o usuario para a solucao errada e ele
 /// perde mais tempo do que se nao houvesse diagnostico nenhum.
 pub fn diagnose(stderr: &str) -> Option<Diagnosis> {
+    // A verification prompt alone does not establish a missing PO token.
+    if libreget_core::core::errors::is_bot_check(stderr) {
+        return Some(Diagnosis {
+            cause_key: "error.cause.bot_check",
+            remedy: Remedy::WaitAndRetry,
+            detail: None,
+        });
+    }
     let s = stderr.to_lowercase();
 
     // Mais especificas primeiro. Varias destas terminam em 403 ou em
@@ -131,6 +139,7 @@ pub fn diagnose(stderr: &str) -> Option<Diagnosis> {
 /// Existe para o teste travar: causa nova sem chave correspondente vira texto
 /// cru na interface, que e a forma mais visivel de regressao de i18n.
 pub const ALL_CAUSE_KEYS: &[&str] = &[
+    "error.cause.bot_check",
     "error.cause.po_token_required",
     "error.cause.sabr_only",
     "error.cause.rate_limited",
@@ -154,6 +163,11 @@ mod tests {
         let casos = [
             (
                 "ERROR: [youtube] abc: Sign in to confirm you're not a bot",
+                "error.cause.bot_check",
+                Remedy::WaitAndRetry,
+            ),
+            (
+                "ERROR: [youtube] abc: A PO token is required for this client",
                 "error.cause.po_token_required",
                 Remedy::SetUpPotProvider,
             ),
@@ -237,6 +251,7 @@ mod tests {
         // Causa nova sem chave vira texto cru na interface.
         let amostras = [
             "sign in to confirm you're not a bot",
+            "a po token is required",
             "forcing sabr streaming",
             "http error 429",
             "no space left on device",
