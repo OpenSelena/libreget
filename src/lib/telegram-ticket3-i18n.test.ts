@@ -15,6 +15,7 @@ const LOCALES = [
   "es",
   "fa",
   "lo",
+  "tr",
 ];
 
 const REQUIRED_DRAWER_KEYS = [
@@ -151,7 +152,7 @@ const REQUIRED_SEARCH_KEYS = [
 describe("Telegram Ticket 03 i18n Dictionary Parity", () => {
   const i18nDir = path.resolve(__dirname, "i18n");
 
-  it("all 12 locales contain telegram.channel_drawer with required keys", () => {
+  it("all 13 locales contain telegram.channel_drawer with required keys", () => {
     for (const locale of LOCALES) {
       const filePath = path.join(i18nDir, `${locale}.json`);
       expect(fs.existsSync(filePath), `Locale file ${locale}.json must exist`).toBe(true);
@@ -172,7 +173,7 @@ describe("Telegram Ticket 03 i18n Dictionary Parity", () => {
     }
   });
 
-  it("all 12 locales contain telegram.cloner with required keys", () => {
+  it("all 13 locales contain telegram.cloner with required keys", () => {
     for (const locale of LOCALES) {
       const filePath = path.join(i18nDir, `${locale}.json`);
       const data = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -191,7 +192,7 @@ describe("Telegram Ticket 03 i18n Dictionary Parity", () => {
     }
   });
 
-  it("all 12 locales contain telegram.global_search with required keys", () => {
+  it("all 13 locales contain telegram.global_search with required keys", () => {
     for (const locale of LOCALES) {
       const filePath = path.join(i18nDir, `${locale}.json`);
       const data = JSON.parse(fs.readFileSync(filePath, "utf8"));

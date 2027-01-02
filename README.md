@@ -612,7 +612,7 @@ Offline FFmpeg conversion for video and audio (container, codec, resolution, bit
 - System tray icon, launch at login, start minimized, and prevent sleep during active downloads.
 - Editable yt-dlp command history on completed and failed downloads.
 - 14 themes (`dark`, `light`, 4 Catppuccin flavors, `one-dark-pro`, `dracula`, 3 NyxVamp variants, and 3 E-ink variants), plus `system`.
-- 12 languages: English, Portuguese, Spanish, French, Italian, Greek, Russian, Japanese, Persian, Lao, Simplified Chinese, and Traditional Chinese.
+- 13 languages: English, Portuguese, Spanish, French, Italian, Greek, Russian, Japanese, Persian, Lao, Turkish, Simplified Chinese, and Traditional Chinese.
 - Desktop builds for Windows (x64), macOS (Apple Silicon and Intel), and Linux (x86_64 and ARM64), plus native Android APKs (`arm64-v8a` and `x86_64`).
 
 ---

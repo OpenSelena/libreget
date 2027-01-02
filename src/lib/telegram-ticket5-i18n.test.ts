@@ -15,6 +15,7 @@ const LOCALES = [
   "es",
   "fa",
   "lo",
+  "tr",
 ];
 
 const NON_EN_LOCALES = LOCALES.filter((l) => l !== "en");
@@ -59,7 +60,7 @@ function getDeepValue(obj: any, pathStr: string): string | undefined {
 describe("Telegram Ticket 05 i18n Browser Translations Parity", () => {
   const i18nDir = path.resolve(__dirname, "i18n");
 
-  it("all 12 locales have study.library.telegram defined with full key parity", () => {
+  it("all 13 locales have study.library.telegram defined with full key parity", () => {
     const enPath = path.join(i18nDir, "en.json");
     const enData = JSON.parse(fs.readFileSync(enPath, "utf8"));
     const enBrowser = enData?.study?.library?.telegram;
