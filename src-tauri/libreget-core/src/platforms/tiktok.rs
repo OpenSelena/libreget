@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use async_trait::async_trait;
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE, REFERER};
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::core::direct_downloader;
@@ -13,6 +14,32 @@ use crate::platforms::traits::PlatformDownloader;
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const SHORT_LINK_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)";
+
+// HttpFetcher appends this to the complete filename when saving resume state.
+// Leave room for it as well as the extension and the largest slide number.
+fn direct_stem(title: &str, longest_suffix: &str) -> String {
+    let limit = 255 - ".part.resume.json.tmp".len() - longest_suffix.len();
+    let stem = sanitize_filename::sanitize(title);
+    if !stem.is_empty() && stem.len() <= limit {
+        return stem;
+    }
+
+    // Keep distinct captions with the same long prefix from overwriting each other.
+    let tag = hex::encode(&Sha256::digest(title.as_bytes())[..8]);
+    if stem.is_empty() {
+        return format!("tiktok_{tag}");
+    }
+    let end = stem.floor_char_boundary(limit - tag.len() - 1);
+    format!("{}_{tag}", &stem[..end])
+}
+
+fn photo_suffix(index: usize, count: usize) -> String {
+    if count == 1 {
+        ".jpg".to_string()
+    } else {
+        format!("_photo_{index}.jpg")
+    }
+}
 
 pub struct TikTokDownloader {
     client: reqwest::Client,
@@ -533,7 +560,7 @@ impl PlatformDownloader for TikTokDownloader {
                     .ok_or_else(|| anyhow!("No video URL available"))?;
 
                 if quality.format == "tiktok_direct" {
-                    let filename = format!("{}.mp4", sanitize_filename::sanitize(&info.title));
+                    let filename = format!("{}.mp4", direct_stem(&info.title, ".mp4"));
                     let output = opts.output_dir.join(&filename);
 
                     let result = direct_downloader::download_direct_with_headers(
@@ -595,17 +622,10 @@ impl PlatformDownloader for TikTokDownloader {
                 let mut total_bytes = 0u64;
                 let count = info.available_qualities.len();
                 let mut last_path = opts.output_dir.clone();
+                let stem = direct_stem(&info.title, &photo_suffix(count, count));
 
                 for (i, quality) in info.available_qualities.iter().enumerate() {
-                    let filename = if count == 1 {
-                        format!("{}.jpg", sanitize_filename::sanitize(&info.title))
-                    } else {
-                        format!(
-                            "{}_photo_{}.jpg",
-                            sanitize_filename::sanitize(&info.title),
-                            i + 1
-                        )
-                    };
+                    let filename = format!("{stem}{}", photo_suffix(i + 1, count));
                     let output = opts.output_dir.join(&filename);
                     let (tx, _rx) = mpsc::channel(8);
 
@@ -639,7 +659,7 @@ impl PlatformDownloader for TikTokDownloader {
                     .first()
                     .ok_or_else(|| anyhow!("No audio URL available"))?;
 
-                let filename = format!("{}.mp3", sanitize_filename::sanitize(&info.title));
+                let filename = format!("{}.mp3", direct_stem(&info.title, ".mp3"));
                 let output = opts.output_dir.join(&filename);
 
                 let bytes = direct_downloader::download_direct_with_headers(
@@ -667,6 +687,38 @@ impl PlatformDownloader for TikTokDownloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_names_keep_short_titles_and_reserve_resume_space() {
+        assert_eq!(photo_suffix(1, 1), ".jpg");
+        assert_eq!(direct_stem("a/b:c", ".jpg"), "abc");
+        assert!(direct_stem("///", ".jpg").starts_with("tiktok_"));
+        for suffix in [".mp4", ".mp3", ".jpg", "_photo_5.jpg", "_photo_10.jpg"] {
+            let limit = 255 - suffix.len() - ".part.resume.json.tmp".len();
+            let exact = "a".repeat(limit);
+            assert_eq!(direct_stem(&exact, suffix), exact);
+            let shortened = direct_stem(&format!("{exact}b"), suffix);
+            assert_eq!(
+                format!("{shortened}{suffix}.part.resume.json.tmp").len(),
+                255
+            );
+        }
+    }
+
+    #[test]
+    fn long_carousel_captions_keep_utf8_and_slide_numbers() {
+        let title = "Привет🌸".repeat(24);
+        let suffix = photo_suffix(10, 10);
+        let stem = direct_stem(&title, &suffix);
+        assert!(stem.starts_with("Привет🌸"));
+        assert_eq!(stem, direct_stem(&title, &suffix));
+        assert_ne!(stem, direct_stem(&format!("{title}!"), &suffix));
+        for i in [1, 9, 10] {
+            let name = format!("{stem}{}", photo_suffix(i, 10));
+            assert!(name.ends_with(&format!("_photo_{i}.jpg")));
+            assert!(format!("{name}.part.resume.json.tmp").len() <= 255);
+        }
+    }
 
     #[test]
     fn parse_ytdlp_media_info_preserves_caption_and_thumbnail() {
