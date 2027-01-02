@@ -180,12 +180,12 @@
         "desc": "LibreGet'ten ayrılmadan videoları kesin, dönüştürün, kaydedin ve birleştirin."
       },
       "instagram": {
-        "name": "instagram",
+        "name": "Instagram",
         "desc": "Takipçiler, takibi bırakanlar ve gönderi indirmeleri."
       },
       "x": {
         "name": "X / Twitter",
-        "desc": "Konular, gönderi görselleri, profil analizleri, medya, yer imleri, takipçiler, arşiviniz ve Grok."
+        "desc": "Threads, gönderi görselleri, profil analizleri, medya, yer imleri, takipçiler, arşiviniz ve Grok."
       },
       "spotify": {
         "name": "Spotify",
@@ -244,7 +244,7 @@
         "desc": "Karma, dosya imzaları, klasik şifreler ve frekans analizi, hepsi çevrimdışı."
       },
       "twitch": {
-        "name": "Seğirme",
+        "name": "Twitch",
         "desc": "Doğrudan halka açık uç noktalardan ifadeler, rozetler ve VOD sohbeti"
       },
       "music": {
@@ -387,7 +387,7 @@
       },
       "sys-updater": {
         "name": "Yazılım güncelleyici",
-        "desc": "Winget, Chocolatey ve Scoop aracılığıyla programları toplu olarak güncelleyin."
+        "desc": "winget, Chocolatey ve Scoop aracılığıyla programları toplu olarak güncelleyin."
       },
       "auto-clicker": {
         "name": "Otomatik tıklama",
@@ -463,7 +463,7 @@
       },
       "doc-gallery": {
         "name": "Resim galerileri",
-        "desc": "Gallery-dl ile 250'den fazla siteden tüm galeriler ve profiller."
+        "desc": "gallery-dl ile 250'den fazla siteden tüm galeriler ve profiller."
       },
       "doc-scribd": {
         "name": "Karalama",
@@ -510,7 +510,7 @@
         "desc": "Eşleştirilmiş bir KDE Connect cihazına dosyalar, bağlantılar ve metinler."
       },
       "sys-harden": {
-        "name": "Pencereleri Sertleştir",
+        "name": "Windows'u Sertleştir",
         "desc": "Hardentools'tan makrolar, AutoRun, komut dosyası sunucusu, UAC ve Defender ayarları geri döndürülebilir."
       },
       "speech-clone": {
@@ -1255,7 +1255,7 @@
       "sample_hide": "Yazı örneğini gizle",
       "sample_hint": "Ton ve tempoya uyacak şekilde kendi yazınızı yapıştırın.",
       "sample_placeholder": "Kendi sesinden bir iki paragraf…",
-      "not_configured": "Önce bir AI sağlayıcısı ekleyin (OpenAI, Antropik veya yerel).",
+      "not_configured": "Önce bir AI sağlayıcısı ekleyin (OpenAI, Anthropic veya yerel).",
       "open_settings": "Ayarları Aç",
       "credit": "Wikipedia / blader/humanizer'dan (MIT) desenler. İsimler, numaralar ve tırnak işaretleri bozulmadan kalır."
     },
@@ -1267,8 +1267,8 @@
       "query_placeholder": "Pinterest'te ara…",
       "term_placeholder": "Anahtar kelime, ör. yüzyıl ortası oturma odası",
       "cookies": "Çerezler",
-      "cookies_hint": "Cookies.txt veya çerez dizesi (gizli panolar/kaydı iptal etmek için)",
-      "cookies_placeholder": "cookie.txt yolu veya csrftoken=…; _pinterest_sess=…",
+      "cookies_hint": "cookies.txt veya çerez dizesi (gizli panolar/kaydı iptal etmek için)",
+      "cookies_placeholder": "cookies.txt yolu veya csrftoken=…; _pinterest_sess=…",
       "inspect": "İncelemek",
       "download": "İndirmek",
       "backup": "Yedekle",
@@ -1516,7 +1516,7 @@
       "folders": "klasörler",
       "formats": "Formatlar",
       "bm_media": "Medyayı da indirin",
-      "bm_media_hint": "Orijinal medyayı medyaya kaydeder/.",
+      "bm_media_hint": "Orijinal medyayı media/ klasörüne kaydeder.",
       "bm_max": "Sınır",
       "bm_intro": "Klasörleri ve tüm yer imlerini okur (800 API sınırı yoktur).",
       "bm_stage_folders": "Klasörler okunuyor…",
@@ -1599,7 +1599,7 @@
         "label": "Instagram hesabı",
         "checking": "Oturum kontrol ediliyor…",
         "none_title": "Instagram oturumu yok",
-        "none_desc": "Uzantıyı kullanarak instagram.com'da oturum açın veya Cookies.txt dosyasını Ayarlar → Çerezler bölümüne yapıştırın.",
+        "none_desc": "Uzantıyı kullanarak instagram.com'da oturum açın veya cookies.txt dosyasını Ayarlar → Çerezler bölümüne yapıştırın.",
         "open_site": "instagram.com'u aç",
         "cookies": "Çerezler"
       },
@@ -1866,9 +1866,9 @@
     },
     "pdf": {
       "pdfium_missing": "PDFium eksik. Tek tıklamayla indirilir.",
-      "gs_missing": "bulunamadı (brew install Ghostscript · apt install Ghostscript · Winget install ArtifexSoftware.GhostScript)",
+      "gs_missing": "bulunamadı (brew install ghostscript · apt install ghostscript · winget install ArtifexSoftware.GhostScript)",
       "soffice_missing": "LibreOffice eksik (Word için gerekli): libreoffice.org",
-      "tesseract_hint": "demleme kurulumu tesseract tesseract-lang · apt kurulumu tesseract-ocr · kanat kurulumu UB-Mannheim.TesseractOCR",
+      "tesseract_hint": "brew install tesseract tesseract-lang · apt install tesseract-ocr · winget install UB-Mannheim.TesseractOCR",
       "pages": "sayfalar",
       "merged": "birleştirilmiş",
       "no_text": "metin katmanı yok",
@@ -2084,7 +2084,7 @@
       "output_type": "metni yazın",
       "output_paste": "yapıştır (Cmd/Ctrl+V)",
       "output_clipboard": "yalnızca kopyala",
-      "output_type_hint": "İmlecin bulunduğu yere karakter karakter yazar. MacOS'ta Erişilebilirlik Gerekiyor.",
+      "output_type_hint": "İmlecin bulunduğu yere karakter karakter yazar. macOS'ta Erişilebilirlik gerekir.",
       "output_paste_hint": "Metni panoya yerleştirir ve yapıştır tuşuna basar. Uzun metinler için daha hızlı.",
       "output_clipboard_hint": "Yalnızca kopyalar; sen yapıştır.",
       "space": "sondaki boşluk",
@@ -2110,7 +2110,7 @@
       "quality": "Kalite",
       "quality_hint": "Daha düşük CRF = daha keskin/daha büyük (x264 varsayılan: 23).",
       "cursor": "imleç",
-      "default_dir": "Videolar/LibreGet",
+      "default_dir": "Videos/LibreGet",
       "perm": "macOS'un Ekran Kaydı iznine ihtiyacı var."
     },
     "vs": {
@@ -2185,11 +2185,11 @@
     "repair": {
       "mode": "Strateji",
       "mode_auto": "Ghostscript'i yeniden oluşturun",
-      "mode_gs": "Yalnızca hayalet komut dosyası",
+      "mode_gs": "Yalnızca Ghostscript",
       "mode_rebuild": "Yalnızca xref'i yeniden oluşturun",
       "run": "Tamirat",
-      "gs_found": "Hayalet komut dosyası bulundu",
-      "gs_missing": "Hayalet komut dosyası eksik. Yeniden oluşturma daha az düzeltmeyle tek başına çalışır.",
+      "gs_found": "Ghostscript bulundu",
+      "gs_missing": "Ghostscript eksik. Yeniden oluşturma daha az düzeltmeyle tek başına çalışır.",
       "opened_before": "onarımdan önce açıldı",
       "broken_before": "daha önce açılmadı",
       "objects": "nesneler",
@@ -2602,7 +2602,7 @@
     },
     "rdthread": {
       "url": "Konu bağlantısı",
-      "url_hint": "İçinde /yorumlar/ bulunan herhangi bir kalıcı bağlantı",
+      "url_hint": "İçinde /comments/ bulunan herhangi bir kalıcı bağlantı",
       "url_ph": "https://www.reddit.com/r/…/comments/…",
       "run": "Arşiv",
       "formats": "Formatlar",
@@ -2768,7 +2768,7 @@
     },
     "switchalbum": {
       "source": "Kart veya albüm klasörü",
-      "source_hint": "SD kart veya içindeki Nintendo/Albüm",
+      "source_hint": "SD kart veya içindeki Nintendo/Album",
       "dest": "Kütüphane",
       "dest_hint": "Organize yakalamalar nereye gidiyor",
       "layout": "Klasörler",
@@ -2809,7 +2809,7 @@
     },
     "cliporg": {
       "folders": "Klasörleri yakala",
-      "folders_hint": "Videolar/Yakalamalar, ShadowPlay, OBS…",
+      "folders_hint": "Videos/Captures, ShadowPlay, OBS…",
       "include_steam": "Steam ekran görüntüleri",
       "include_steam_hint": "Steam istemcisinin tuttuğu klasörleri okur",
       "steam_dirs": "Ekstra Steam kütüphaneleri",
@@ -2931,7 +2931,7 @@
       "max": "Boyut sınırı",
       "max_hint": "0, uygulamanın resmi sınırını korur",
       "pack": "Çıkartma paketi",
-      "pack_hint": "Pack.json ve tepsi simgesini yazar",
+      "pack_hint": "pack.json dosyasını ve tepsi simgesini yazar",
       "pack_name": "Paket adı",
       "pack_author": "Yazar",
       "run": "Çıkartmalar yap",
@@ -3303,7 +3303,7 @@
     "toast_replaced": "Değiştirildi. {{encoder}} aracılığıyla {{saved}} (%{{pct}}) kaydedildi"
   },
   "telegram": {
-    "title": "Telgraf",
+    "title": "Telegram",
     "checking_session": "Oturum kontrol ediliyor...",
     "login": "Oturum aç",
     "logout": "oturumu Kapat",
@@ -3406,17 +3406,17 @@
     "err_bot_file_too_large": "50 MB Bot sınırını aşıyor. Kullanıcı Oturumunu Kullanın (2 GB/4 GB'a kadar).",
     "err_rate_limit": "Hız sınırlı. Bekleyin ve tekrar deneyin.",
     "perf": {
-      "title": "Performansı İndir",
+      "title": "İndirme Performansı",
       "subtitle": "Telegram'ın dosya başına kaç paralel iş parçacığı kullandığını kontrol edin.",
       "max_threads": "Maksimum iş parçacığı",
       "threads_hint": "1 MiB parça. Daha yüksek seviyeler FLOOD_WAIT'e ulaşabilir. Varsayılan: 8.",
-      "threads_by_size": "Dosya boyutuna göre konular",
+      "threads_by_size": "Dosya boyutuna göre iş parçacıkları",
       "table_size": "Boyut",
-      "table_current_threads": "Güncel konular",
-      "cap_info": "Başlığı yansıtır ({{count}}). Daha düşük CPU tasarrufu sağlar; daha yüksek hızlar >50 MB'a kadar dosyalar.",
+      "table_current_threads": "Mevcut iş parçacıkları",
+      "cap_info": "Üst sınırı yansıtır ({{count}}). Düşük değer CPU'dan tasarruf eder; yüksek değer >50 MB dosyaları hızlandırır.",
       "bandwidth": "Bant genişliği",
-      "used_today": "{{used}} bugün kullanılıyor",
-      "of_quota": "{{quota}} arasında",
+      "used_today": "Bugün {{used}} kullanıldı",
+      "of_quota": "{{quota}} kotasından",
       "total_used": "Genel toplam: {{total}}",
       "daily_quota": "Günlük kota",
       "apply": "Uygula",
@@ -3429,12 +3429,12 @@
       "sync_last_meta": "Son: {{time}} · {{count}} güncellendi · {{ms}}ms",
       "not_synced_yet": "Henüz senkronize edilmedi.",
       "saving": "Kaydediliyor...",
-      "save": "Kaydetmek",
+      "save": "Kaydet",
       "sync_every_min": "Her {{min}} dakikada bir senkronize et",
       "sync_disabled": "Senkronizasyon devre dışı",
       "quota_toast": "Kota: {{quota}} GB/gün",
-      "usage_reset_toast": "Bugünkü kullanımın sıfırlanması",
-      "max_threads_toast": "Maksimum konu sayısı: {{count}}"
+      "usage_reset_toast": "Bugünün kullanımı sıfırlandı",
+      "max_threads_toast": "Maksimum iş parçacığı: {{count}}"
     },
     "sync": {
       "aria_status": "Senkronizasyon durumu",
@@ -3750,7 +3750,7 @@
       "continuous_lecture_numbers_desc": "Her modülde yeniden başlamak yerine dersleri modüller arasında (1, 2, 3…) sırayla numaralandırın.",
       "bilibili_section": "Bilibili",
       "bilibili_container_label": "Çıkış kabı",
-      "bilibili_container_desc": "Yüksek Çözünürlük/Atmos için MKV; Uyumluluk için MP4.",
+      "bilibili_container_desc": "Hi-Res/Atmos için MKV; uyumluluk için MP4.",
       "bilibili_danmaku_label": "Danmaku'yu indir",
       "bilibili_danmaku_desc": "Kayan yorumları kaydedin. Çerezlerde Bilibili'ye giriş yapılması gerekiyor.",
       "bilibili_danmaku_format_label": "Danmaku formatı",
@@ -4026,7 +4026,7 @@
       "user_agent_desc": "Özel Kullanıcı Aracısı. Boş = varsayılan.",
       "user_agent_placeholder": "Varsayılan tarayıcı Kullanıcı Aracısı",
       "twitter_manual_cookie": "Manuel çerez",
-      "twitter_manual_cookie_desc": "İndirme işlemi başarısız olursa buraya manuel Çerez başlığını yapıştırıp tekrar deneyebilirsiniz. Bu Twitter/X ile sınırlı değil. Örnek: oturum kimliği=...; csrftoken=...; auth_token=..."
+      "twitter_manual_cookie_desc": "İndirme işlemi başarısız olursa buraya manuel bir Cookie başlığı yapıştırıp tekrar deneyebilirsiniz. Bu yalnızca Twitter/X ile sınırlı değildir. Örnek: sessionid=...; csrftoken=...; auth_token=..."
     },
     "group_general": "Genel",
     "group_media": "Medya",
@@ -4100,7 +4100,7 @@
       "model_placeholder": "örneğin gpt-4o-mini, Claude-3-5-sonnet-en son, llama3",
       "api_key": "API anahtarı",
       "openai_key": "OpenAI API anahtarı",
-      "anthropic_key": "Antropik API anahtarı",
+      "anthropic_key": "Anthropic API anahtarı",
       "key_set": "Bir anahtar kaydedildi. Saklamak için boş bırakın.",
       "key_unset": "Henüz kaydedilen anahtar yok.",
       "local_url": "Yerel uç nokta URL'si",
@@ -4448,7 +4448,7 @@
     "roadmap_intro": "LibreGet'in sonraki sürümleri için neler planlanıyor?",
     "roadmap_platforms_title": "entegrasyonlar",
     "roadmap_features_title": "özellikler",
-    "roadmap_feature_telegram_multi_account": "Birden fazla hesabı telgrafla",
+    "roadmap_feature_telegram_multi_account": "Telegram'da birden fazla hesap",
     "roadmap_community_title": "bir fikrin var mı?",
     "roadmap_community_text": "fikir ve önerileri kabul ediyoruz! yeni bir platform veya özellik talep etmenin harika bir yoludur.",
     "roadmap_community_discord": "discord'a ulaşın:",
@@ -4603,10 +4603,10 @@
     "unknown_error": "Bilinmeyen hata",
     "ytdlp_missing": "yt-dlp kurulu değil. İndirmeleri etkinleştirmek için Ayarlar'a yükleyin.",
     "go_to_settings": "Ayarlar'a gidin",
-    "cookie_error_message": "Otomatik algılama yalnızca Firefox'u destekler. Chromium tarayıcıları için Ayarlar > İndir > Çerez dosyası bölümünden cookie.txt dosyasını içe aktarın.",
+    "cookie_error_message": "Otomatik algılama yalnızca Firefox'u destekler. Chromium tarayıcıları için cookies.txt dosyasını Ayarlar > İndir > Çerez dosyası bölümünden içe aktarın.",
     "cookie_file_label": "Çerez dosyası (cookies.txt)",
     "cookie_file_choose": "Dosya seç",
-    "cookie_file_hint": "'Cookies.txt'yi YEREL OLARAK al' gibi bir uzantı kullanarak tarayıcınızdan çerezleri dışa aktarın ve dosyayı buradan seçin. Kimliği doğrulanmış indirmelere ihtiyaç duyan Chrome/Edge kullanıcıları için bu gereklidir.",
+    "cookie_file_hint": "Tarayıcınızdan çerezleri 'Get cookies.txt LOCALLY' gibi bir uzantı kullanarak dışa aktarın ve dosyayı buradan seçin. Kimliği doğrulanmış indirmelere ihtiyaç duyan Chrome/Edge kullanıcıları için bu gereklidir.",
     "dismiss": "Azletmek"
   },
   "platforms": {
@@ -4822,7 +4822,7 @@
     "saved_cookies_hint": "Yakalanan çerezler hazır. Tek tıklamayla oturum açma.",
     "use_saved_cookies": "Kaydedilmiş çerezleri kullan ({{account}})",
     "saved_cookies_empty": "Kaydedilen hesapta çerez yok.",
-    "cookies_paste_label": "Çerezler (JSON veya cookie.txt)",
+    "cookies_paste_label": "Çerezler (JSON veya cookies.txt)",
     "cookies_paste_placeholder": "Çerezleri JSON veya .txt olarak yapıştırın"
   },
   "hotmart": {
@@ -4889,7 +4889,7 @@
     "lectures": "{{count}} dersler",
     "login_email_tab": "E-posta (Udemy.com)",
     "login_cookies_tab": "Çerezler (Kurumsal)",
-    "cookies_instructions": "Udemy Business/Enterprise hesapları için (ör. şirket.udemy.com), JSON formatında \"Yerel olarak çerezler.txt al\" gibi bir uzantı kullanarak çerezlerinizi tarayıcıdan dışa aktarın ve ardından dosyayı buraya yapıştırın veya yükleyin.",
+    "cookies_instructions": "Udemy Business/Enterprise hesapları için (ör. company.udemy.com), çerezlerinizi tarayıcıdan \"Get cookies.txt locally\" gibi bir uzantı kullanarak JSON formatında dışa aktarın, ardından dosyayı buraya yapıştırın veya yükleyin.",
     "cookies_placeholder": "JSON çerezini buraya yapıştırın...",
     "cookies_load_file": "JSON dosyasını yükle",
     "cookies_login": "Çerezlerle oturum açın",
@@ -4951,7 +4951,7 @@
         "chat_type_private": "Özel",
         "chat_type_group": "Grup",
         "chat_type_channel": "Kanal",
-        "crumb_root": "Telgraf",
+        "crumb_root": "Telegram",
         "filter_all": "Tüm",
         "filter_photo": "Fotoğraflar",
         "filter_video": "Videolar",
@@ -5038,7 +5038,7 @@
         "status_connected": "Bağlı",
         "status_checking": "Kontrol ediliyor…",
         "status_disconnected": "Bağlantı kesildi",
-        "settings_title": "Telgraf ayarları",
+        "settings_title": "Telegram ayarları",
         "settings_output_dir": "Klasörü indir",
         "settings_prune_cache": "Küçük resim önbelleğini temizle",
         "settings_logout": "Bağlantıyı kes",
@@ -5333,8 +5333,8 @@
     "quit": "Çıkış yapmak",
     "no_active_downloads": "Aktif indirme yok",
     "active_suffix": " aktif",
-    "speed_unit_kb": "KB/sn",
-    "speed_unit_mb": "MB/sn",
+    "speed_unit_kb": "KB/s",
+    "speed_unit_mb": "MB/s",
     "decimal_separator": "."
   },
   "nami": {
