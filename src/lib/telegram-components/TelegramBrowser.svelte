@@ -2802,6 +2802,7 @@
     <ResizeBar storageKey="study.library.tg.miniListWidth" min={240} max={400} defaultWidth={280} cssVar="--mini-list-width" />
     <div
       class="tg-browser tg-pane-content"
+      data-web-chat={import.meta.env.VITE_LIBREGET_WEB === "1" ? selectedChat.chat_type + ":" + selectedChat.id : undefined}
       in:fly={{ x: 24, duration: 200, easing: cubicOut, opacity: 0 }}
       out:fly={{ x: 24, duration: 160, easing: cubicOut, opacity: 0 }}
     >

@@ -179,6 +179,10 @@ Windows で実行ファイルと同じ場所に空ファイル `portable.txt`（
 
 ---
 
+### Docker
+
+リポジトリのルートで `docker compose up -d --build --wait` を実行し、[LibreGet](http://127.0.0.1:17681/) を開きます。Linux x86-64 コンテナで動作する一人用のローカルサービスです。VNC は不要です。ポートを外部に公開しないでください。初回起動前にダウンロード先を指定する方法は [Docker ガイド](docker/README.md) を参照してください。
+
 ## 最初のダウンロード
 
 1. LibreGet を起動します。初期設定で言語とテーマを選び、yt-dlp と FFmpeg をインストールします。yt-dlp は実行前に SHA-256 で検証されます。

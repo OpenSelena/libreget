@@ -27,6 +27,8 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 default = []
+# Private transport used by the Linux container's bundled relay webview.
+web-bridge = []
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "macos-private-api"] }

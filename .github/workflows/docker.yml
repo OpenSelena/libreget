@@ -1,0 +1,63 @@
+name: Docker
+
+on:
+  pull_request:
+    paths-ignore:
+      - 'README*.md'
+      - 'docs/**'
+      - 'branding/**'
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &build
+        name: Build and test the browser image
+        run: |
+          python3 -m unittest discover -s docker
+          docker compose config --quiet
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag libreget-web:test .
+          bash docker/smoke.sh libreget-web:test
+
+  publish:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *checkout
+      - *build
+      - name: Push the tested image to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="$GITHUB_REF_NAME"
+          if [[ ! "$version" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ || "$version" == latest ]]; then
+            echo 'The release tag must be a valid Docker tag other than latest.' >&2
+            exit 1
+          fi
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag libreget-web:test "$image:$version"
+          docker push "$image:$version"
+          if [[ "$PRERELEASE" == false ]]; then
+            docker tag libreget-web:test "$image:latest"
+            docker push "$image:latest"
+          fi

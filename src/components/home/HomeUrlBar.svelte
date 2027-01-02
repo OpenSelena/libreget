@@ -81,6 +81,7 @@
   <input
     bind:this={inputEl}
     class="url-input"
+    data-web-torrent={import.meta.env.VITE_LIBREGET_WEB === "1" ? "" : undefined}
     type="text"
     placeholder={$t("librebox.placeholder")}
     aria-label={$t("librebox.placeholder")}

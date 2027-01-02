@@ -4197,6 +4197,7 @@ dependencies = [
  "libreget-plugin-sdk",
  "os_info",
  "qrcode",
+ "rand 0.10.4",
  "reqwest 0.12.28",
  "sanitize-filename",
  "serde",

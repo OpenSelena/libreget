@@ -178,6 +178,10 @@ sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav   # Arch
 
 ---
 
+### Docker
+
+在仓库根目录运行 `docker compose up -d --build --wait`，然后打开 [LibreGet](http://127.0.0.1:17681/)。此本地单用户服务在 Linux x86-64 容器中运行，无需 VNC。请勿对外开放端口。首次启动前，可参阅 [Docker 指南](docker/README.md) 设置下载目录。
+
 ## 首次下载
 
 1. 启动 LibreGet。引导流程询问语言和主题，随后安装 yt-dlp 和 FFmpeg。yt-dlp 在执行前会校验 SHA-256。

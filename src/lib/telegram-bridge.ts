@@ -73,7 +73,8 @@ export type TelegramStreamInfo = {
 let cachedStreamInfo: TelegramStreamInfo | null = null;
 
 export async function telegramStreamInfo(): Promise<TelegramStreamInfo> {
-  if (cachedStreamInfo) return cachedStreamInfo;
+  // A browser tab can outlive the container and its stream listener.
+  if (cachedStreamInfo && import.meta.env.VITE_LIBREGET_WEB !== "1") return cachedStreamInfo;
   cachedStreamInfo = await pluginInvoke<TelegramStreamInfo>(
     "telegram",
     "telegram_stream_info",

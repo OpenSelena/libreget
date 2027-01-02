@@ -1,0 +1,27 @@
+# Only files needed to build the web image. Keep the downloads and local profile out.
+**
+!LICENSE
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!svelte.config.js
+!vite.config.js
+!tsconfig.json
+!scripts/generate-i18n-keys.js
+!src/**
+!static/**
+!rust-toolchain.toml
+!crates/**
+!android-native/crates/grammers-mtsender/**
+!src-tauri/**
+!docker/**
+**/target
+**/node_modules
+**/.env*
+**/__pycache__
+src-tauri/gen
+src-tauri/.tauri
+**/*.log
+**/*.db
+**/*.sqlite
+**/settings.local.json

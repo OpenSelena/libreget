@@ -1,4 +1,17 @@
 {
+  "web": {
+    "unavailable": "This action is unavailable in the browser.",
+    "invalid_request": "Invalid browser request.",
+    "disconnected": "LibreGet is not responding. Check that the container is running.",
+    "invalid_path": "Check the file name and format. Only the downloads folder and imported files are available.",
+    "file_too_large": "For files over 256 MiB, use the shared downloads folder.",
+    "name_taken": "That name is already in use.",
+    "import_file": "From computer",
+    "import_hint": "Choose files from the shared downloads folder or import up to 256 MiB per file. Imported copies are temporary.",
+    "empty": "No matching items",
+    "up": "Up one folder",
+    "name": "File name"
+  },
   "error": {
     "cause": {
       "po_token_required": "YouTube 在提供此视频前要求出示来源证明令牌（PO Token）。",

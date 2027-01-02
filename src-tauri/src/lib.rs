@@ -26,6 +26,8 @@ pub mod plugin_host;
 pub mod plugin_loader;
 pub mod storage;
 pub mod tray;
+#[cfg(all(feature = "web-bridge", target_os = "linux"))]
+mod web_bridge;
 
 struct DesktopCookieProvider;
 
@@ -322,6 +324,9 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
+            #[cfg(all(feature = "web-bridge", target_os = "linux"))]
+            app.manage(tauri::async_runtime::block_on(web_bridge::Relay::connect())?);
+
             // A janela principal e criada aqui, e nao pelo `tauri.conf.json`
             // (`"create": false`), porque so daqui da para passar
             // `.data_directory(...)` ao WebView2. O Tauri resolve esse caminho
@@ -712,6 +717,7 @@ pub fn run() {
             // replaces the previous Chrome native-messaging path, which forced
             // us to maintain a hard-coded extension-ID allowlist. Bridge auth
             // is via a per-installation token shown in the Settings UI.
+            #[cfg(not(all(feature = "web-bridge", target_os = "linux")))]
             {
                 let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -762,6 +768,12 @@ pub fn run() {
                         }
                         let _ = app_emit.emit("plugins-changed", ());
 
+                        // The container loads local plugins, but never downloads
+                        // or replaces native code in the background.
+                        if cfg!(all(feature = "web-bridge", target_os = "linux")) {
+                            return;
+                        }
+
                         let rt = match tokio::runtime::Runtime::new() {
                             Ok(rt) => rt,
                             Err(e) => {
@@ -797,6 +809,8 @@ pub fn run() {
                     .ok();
             }
 
+            // The image supplies yt-dlp and its runtime.
+            #[cfg(not(all(feature = "web-bridge", target_os = "linux")))]
             std::thread::Builder::new()
                 .name("startup-checks".into())
                 .spawn(|| {
@@ -879,6 +893,12 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(ipc_guard::guard(tauri::generate_handler![
+            #[cfg(all(feature = "web-bridge", target_os = "linux"))]
+            web_bridge::browser_queue_snapshot,
+            #[cfg(all(feature = "web-bridge", target_os = "linux"))]
+            web_bridge::receive_browser_call,
+            #[cfg(all(feature = "web-bridge", target_os = "linux"))]
+            web_bridge::send_browser_message,
             local_bridge::media_stream_url,
             commands::auth_webview::open_auth_webview,
             commands::bilibili_auth::bilibili_qr_generate,

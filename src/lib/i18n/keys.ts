@@ -4703,6 +4703,18 @@ export type TranslationKeys =
   | 'udemy.waiting_code'
   | 'udemy.waiting_code_title'
 
+  | 'web.disconnected'
+  | 'web.empty'
+  | 'web.file_too_large'
+  | 'web.import_file'
+  | 'web.import_hint'
+  | 'web.invalid_path'
+  | 'web.invalid_request'
+  | 'web.name'
+  | 'web.name_taken'
+  | 'web.unavailable'
+  | 'web.up'
+
   | 'ytdlp_missing_banner.dismiss'
   | 'ytdlp_missing_banner.open_settings'
   | 'ytdlp_missing_banner.text'

@@ -178,6 +178,10 @@ No Windows, crie um arquivo vazio chamado `portable.txt` (ou `.portable`) ao lad
 
 ---
 
+### Docker
+
+Na raiz do repositório, execute `docker compose up -d --build --wait` e abra o [LibreGet](http://127.0.0.1:17681/). O serviço local usa um contêiner Linux x86-64 para um único usuário e dispensa o VNC. Não exponha a porta à rede. Consulte o [guia do Docker](docker/README.md) para escolher a pasta de downloads antes de iniciar.
+
 ## Primeiro download
 
 1. Abra o LibreGet. A configuração inicial pergunta idioma e tema e instala yt-dlp e FFmpeg. O yt-dlp é verificado por SHA-256 antes de rodar.

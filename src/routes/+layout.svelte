@@ -171,11 +171,13 @@
     });
 
     refreshYtdlpStatus();
-    refreshUpdateInfo();
+    if (import.meta.env.VITE_LIBREGET_WEB !== "1") {
+      refreshUpdateInfo();
+      setTimeout(() => {
+        void checkAnnouncements();
+      }, 2000);
+    }
     initChangelog();
-    setTimeout(() => {
-      void checkAnnouncements();
-    }, 2000);
     reloadPluginNav();
 
     let unlistenExternalUrl: (() => void) | null = null;
@@ -366,7 +368,7 @@
   }
 
   onMount(() => {
-    void checkAutoVacuum();
+    if (import.meta.env.VITE_LIBREGET_WEB !== "1") void checkAutoVacuum();
   });
 </script>
 

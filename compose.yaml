@@ -1,0 +1,28 @@
+services:
+  libreget:
+    image: ${LIBREGET_IMAGE:-libreget-web:local}
+    build: .
+    platform: linux/amd64
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${LIBREGET_PORT:-17681}:6080"
+    environment:
+      LIBREGET_PORT: "${LIBREGET_PORT:-17681}"
+    volumes:
+      - profile:/home/desktop
+      - ${LIBREGET_DOWNLOADS:-downloads}:/home/desktop/Downloads
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    shm_size: 512m
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  profile:
+  downloads:
